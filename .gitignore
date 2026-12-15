@@ -1,0 +1,6 @@
+.agents/skills/
+.direnv/
+.envrc.local
+/result
+/result-*
+/target/

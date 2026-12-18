@@ -36,16 +36,17 @@ No executable CLI entrypoint, hardened `--source` filesystem store, atomic artif
   - `citena synth [--check | --write] [--node ID]... [--cmd ARGV...]`
   - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json]`
   - `citena provenance [--query clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json]`
-  - `citena schema export [--out DIR]`
+  - `citena schema export [--out DIR]` (emitting the authoritative offline Draft 2020-12 schema set: `citations.schema.json`, `sources.schema.json`, `ledger.schema.json`, plus IR, drift-report, `synth.lock.json`, and `PROVENANCE.json` schemas)
 - Exit codes follow an explicit `(outcome, --strict) -> exit-code` contract:
-  - **`0`:** fresh, `ambient-update`, `line_range` soft warning, or non-strict `context-drift` / `:watch` gap / `inconclusive` ledger row.
+  - **`0`:** fresh, `ambient-update`, or non-strict `context-drift` / `:watch` gap / `inconclusive` ledger row.
   - **`1`:** `quote-drift`, stale/missing/corrupt `synth.lock.json`, broken graph/cycle, `changed` or expired observation ledger, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row.
   - **`2`:** CLI usage error, YAML/JSON schema validation failure, I/O error, or path/symlink containment violation.
 - `flake.nix` exposes `packages.<system>.citena-jvm` built via `clj-nix.lib.mkCljApp` (`jdkRunner = pinnedJdk`, `nativeImage.enable = false`, `customJdk.enable = false`) and aliases `packages.<system>.citena` and `packages.<system>.default` to `citena-jvm` (keeping `devShells.default` free of the built package).
-- `test/citena/cli_test.clj` tests every subcommand, exit code (`--strict` vs default), JSON output, `--source` symlink/traversal rejection, `--out` escape rejection and atomic writes, and `synth_cmd` argv/timeout/env-scrubbing behavior.
+- `flake.nix` publishes the complete canonical offline Draft 2020-12 schema bundle (`schemas/citations.schema.json`, `schemas/sources.schema.json`, `schemas/ledger.schema.json`, plus IR, drift-report, `synth.lock.json`, and `PROVENANCE.json` schemas) as `packages.<system>.schemas` and verifies in `checks.<system>` that `citena schema export` reproduces `schemas/` and `packages.<system>.schemas` byte-for-byte so downstream clients—including data-only repositories like `agent-harness-specs` and Clojure clients like `agent-skills-citena`—consume `citena`'s canonical schemas directly rather than maintaining parallel hand-written copies.
+- `test/citena/cli_test.clj` tests every subcommand, exit code (`--strict` vs default), JSON output, `schema export` parity, `--source` symlink/traversal rejection, `--out` escape rejection and atomic writes, and `synth_cmd` argv/timeout/env-scrubbing behavior.
 
 ## Transition
 
 - Implement `citena.shell.sources`, `citena.shell.fs`, and `citena.shell.synth-cmd` with containment, atomic-write, and process-safety invariants.
 - Implement `src/citena/cli.clj` using `babashka/cli` and static AOT-safe dispatch.
-- Wire `packages.<system>.citena-jvm`, `packages.<system>.citena`, and `packages.<system>.default` in `flake.nix` (`jdkRunner = pinnedJdk`) and add CLI integration and security tests in `test/citena/cli_test.clj`.
+- Wire `packages.<system>.citena-jvm`, `packages.<system>.citena`, `packages.<system>.default`, and the `packages.<system>.schemas` vs. `citena schema export` parity check in `flake.nix` (`jdkRunner = pinnedJdk`), and add CLI integration and security tests in `test/citena/cli_test.clj`.

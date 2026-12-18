@@ -21,7 +21,7 @@ Phase 1 delivers the `citena` engine as a Clojure (JVM) library and `clj-nix` CL
 
 ## Done instead
 
-Phase 1 builds `citena` in Clojure (JVM) behind unified offline Draft 2020-12 JSON Schemas, YAML 1.2 Core Schema loading, canonical UTF-8 byte hashing, RFC 8785 JCS canonical JSON, and the `spec/fixtures/` conformance suite so all three repositories iterate together at REPL speed while keeping the implementation language ephemeral.
+Phase 1 builds `citena` in Clojure (JVM) behind authoritative offline Draft 2020-12 JSON Schemas (`packages.<system>.schemas`), YAML 1.2 Core Schema loading, canonical UTF-8 byte hashing, RFC 8785 JCS canonical JSON, and the `spec/fixtures/` conformance suite so all three repositories iterate together at REPL speed while keeping the implementation language ephemeral.
 
 ## Desired state
 
@@ -37,5 +37,5 @@ Phase 1 builds `citena` in Clojure (JVM) behind unified offline Draft 2020-12 JS
 ## Transition
 
 - Scaffold `Cargo.toml` and `crates/citena/` mirroring the pure module layout of `src/citena/` (`yaml`, `privacy`, `markdown`, `anchor`, `hash`, `drift`, `recovery`, `graph`, `rationale`, `ledger`, `ir`, `compose`, `synth`, `emit`, `cli`).
-- Port each module against `spec/fixtures/` and verify identical Draft 2020-12 JSON Schema exports and byte-exact SHA-256 hashes.
+- Port each module against `spec/fixtures/` and verify identical Draft 2020-12 JSON Schema exports (`packages.<system>.schemas`) and byte-exact SHA-256 hashes.
 - Switch `flake.nix` package outputs to `crane` and verify `nix flake check` on `aarch64-darwin` and `x86_64-linux`.

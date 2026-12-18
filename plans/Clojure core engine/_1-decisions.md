@@ -46,27 +46,38 @@ To guarantee identical SHA-256 hashes across Clojure and Rust:
 Matching border selectors solely on raw Markdown bytes preserves inline formatting (`**bold**`, `` `code` ``, links) during `transclude`, while matching solely on rendered plain text tolerates cosmetic Markdown syntax edits (`*em*` vs `_em_`) at the cost of losing formatting on transclusion.
 `citena` makes `match_mode` explicit on span selectors (`raw_markdown` default for verbatim `transclude`; `rendered_text` optional for semantic `cite`/`diverge`).
 
-## 5. Unified canonical schema across `citena`, `agent-skills-citena`, and `agent-harness-specs`
+## 5. Authoritative offline Draft 2020-12 schema exporter (`packages.<system>.schemas`)
 
-Rather than maintaining incompatible closed schemas or lossy adapters across the three repositories, `citena.schema` defines one shared contract:
+`citena` is the single authoritative owner and exporter of the canonical offline Draft 2020-12 JSON Schemas—`schemas/citations.schema.json`, `schemas/sources.schema.json`, `schemas/ledger.schema.json`, plus IR, drift-report, `synth.lock.json`, and `PROVENANCE.json` schemas—published as a first-class Nix flake package (`packages.<system>.schemas`).
+Downstream clients—including data-only repositories like `agent-harness-specs` (validating YAML manifests offline with `check-jsonschema` against the flake artifact) and Clojure clients like `agent-skills-citena` (consuming `citena.schema` via `deps.edn` and `packages.<system>.schemas` in Nix checks)—consume `citena`'s canonical schemas directly rather than maintaining parallel hand-written copies that drift out of sync.
 
-- **Hash keys:** `file_sha256`, `container_exact_sha256`, `container_norm_sha256` (optional for non-Markdown containers), and `quote_sha256` (all `sha256:<lowercase-hex>`).
+`citena.schema` defines one shared contract capturing the cross-repository requirements cleanly:
+
+- **Hash keys:** `file_sha256`, optional `container_exact_sha256` and `container_norm_sha256` (present for structural containers and omitted for whole-file anchors), and `quote_sha256` (all `sha256:<lowercase-hex>`).
 - **Optional `Work` and `sources.yaml` overlays:** `work_id` is optional on `Witness`, and claim-level `citations` may reference a named entry in a shared `sources.yaml` catalog via `source_id` plus per-claim `path`, `container`, `span`, and `hashes` overlays.
-- **Container anchors:** Markdown AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`), Phase 2 `code_form` (`symbol`), and an explicit Phase 1 `line_range` fallback (emitting a soft warning during `verify`/`drift` so `agent-harness-specs` non-Markdown citations verify cleanly before `tree-sitter` lands).
-- **Verification statuses and ledgers:** 4-state `verification_status` (`verified`, `partial`, `unverified`, `unsupported`), base observation ledger (`observed_at`, `outcome` in `confirmed | changed | inconclusive`, `artifact_hashes`, optional `max_age_days`, optional `release_range` with `since`/`changed_in`/`differs_in`/`fails_in`, plus caller-typed `:details`), and deterministic `:as-of` clock injection.
+- **Verification statuses and ledgers:** 4-state `verification_status` (`verified`, `partial`, `unverified`, `unsupported`), 3-state base observation ledger (`observed_at`, `outcome` in `confirmed | changed | inconclusive`, `artifact_hashes`, optional `max_age_days`, optional `release_range` with `since`/`changed_in`/`differs_in`/`fails_in`, plus caller-typed `:details`), and deterministic `:as-of` clock injection.
 - **Dual-audience reasons and node names:** `reasons` is always a vector of `{:audience :maintainer|:agent :text "..."}`, citation fields are always `citations`, and observation leaves are always `observation`.
 
-## 6. Authoring frontends: Hybrid B first, Hybrid A deferred
+## 6. Strict structural anchoring: why raw line-number and `line_range` anchors are excluded
+
+| Option | Strengths | Constraint that decides it |
+| --- | --- | --- |
+| **Structural containers + whole-file (Phase 1) -> `tree-sitter` `code_form` (Phase 2) (chosen)** | Phase 1 anchors Markdown via logical AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) and non-Markdown files via whole-file anchoring (`file_sha256` with border `span`); Phase 2 adds `tree-sitter` `code_form` syntax-node anchors in [Native Rust port](../Native%20Rust%20port/_0-overview.md). | Preserves clean 4-state drift isolation (`ambient-update` vs `context-drift` vs `quote-drift`) and zero brittle line-offset coupling across edits. |
+| **Raw line-number / `line_range` fallback (rejected)** | Quick to write by hand for non-Markdown source files and proposed as `line` anchors in early `agent-harness-specs` drafts. | Any unrelated insertion, deletion, or rewrapping above a cited passage shifts line numbers and turns harmless ambient edits into false `quote-drift` or silently slices unrelated lines; accommodating a `line_range` fallback would weaken `citena`'s canonical schema, leak warning and exit-code special cases across resolver, drift, CLI, and conformance specs, and incentivize fragile line-pinned citations instead of structural or border-anchored ones. |
+
+Downstream repositories citing non-Markdown files in Phase 1 therefore anchor at the whole-file level (`file_sha256` plus border-based `span` and `quote_sha256`) until Phase 2 `tree-sitter` `code_form` structural anchoring lands.
+
+## 7. Authoring frontends: Hybrid B first, Hybrid A deferred
 
 Standard CommonMark (`commonmark-java`) does not parse Pandoc/PHP-Extra `{#node-id}` block attributes; implementing Hybrid A (`*.src.md` + `{#node-id}` + sidecar YAML) in Phase 1 would require building a bespoke attribute/slot grammar before real pilots validate authoring ergonomics.
 Phase 1 implements **Hybrid B** (YAML rule tree + Markdown micro-template bodies with `{{ref:id}}` slots, matching `agent-skills-citena`'s original MVP scope) lowering into `citena.ir`; Hybrid A can be added later as an alternative frontend with an explicit EBNF if real skill/spec authoring warrants it.
 
-## 7. Non-blocking runtime matrix and `git-perf` packaging
+## 8. Non-blocking runtime matrix and `git-perf` packaging
 
 Alternative runtime variants (`TieredStopAtLevel=1`, `customJdk`, JDK 25 Leyden AOT cache, and optional GraalVM `native-image` gated off `x86_64-darwin` since GraalVM 25 dropped Intel macOS), `hyperfine`/`nix-fast-build` benchmarking, and `kaihowl/git-perf` historical tracking live in the non-blocking sibling plan [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) rather than gating `Clojure core engine/goal`.
 Redundant classic AppCDS (superseded by JDK 25 Leyden) and dated `criterium` (nanosecond loop micro-benchmarks unrelated to CLI startup) are omitted, and `kaihowl/git-perf` is packaged explicitly via a pinned `git-perf-src` flake input + `pkgs.rustPlatform.buildRustPackage` because `pkgs.git-perf` does not exist in `nixpkgs`.
 
-## 8. Extension seams for `agent-skills-citena` and downstream clients
+## 9. Extension seams for `agent-skills-citena` and downstream clients
 
 `citena.api` keeps domain-specific concepts out of core via explicit, typed extension hooks:
 

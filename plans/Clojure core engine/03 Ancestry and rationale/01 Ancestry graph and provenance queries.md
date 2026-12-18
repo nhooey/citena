@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - core-schemas-and-json-schema-export
 touches:

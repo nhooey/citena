@@ -1,0 +1,43 @@
+# Project plans
+
+This directory holds version-controlled declarative plan graphs under `plans/<plan>/`.
+Each plan organizes work by domain rather than by task kind, keeping observed reality, timeless desired invariants, and concrete transition steps inside each node.
+
+## Active plans
+
+| Plan | Ownership boundary |
+| --- | --- |
+| [Clojure core engine](Clojure%20core%20engine/_0-overview.md) | Domain-agnostic Clojure (JVM) core library (`io.github.nhooey/citena`), offline CLI (`citena`), unified offline JSON Schema 2020-12 definitions, YAML 1.2 Core Schema loader, RFC 8785 JCS canonical JSON, `clj-nix` base packaging, and language-agnostic conformance suite covering Markdown nested-envelope anchoring, 4-state drift detection, ancestry and rationale graphs, Hybrid B composition, locked synthesis, and extensible multi-output projection. |
+| [Runtime packaging and benchmarking](Runtime%20packaging%20and%20benchmarking/_0-overview.md) | Non-blocking multi-runtime Nix package matrix (`citena-jvm`, `citena-jvm-tiered1`, `citena-custom-jdk`, `citena-leyden`, and optional `citena-graal` excluding `x86_64-darwin`), `hyperfine` and `nix-fast-build` benchmarking, Nix evaluation flamegraphs, and commit-linked historical build and test statistics via `kaocha-junit-xml` and `kaihowl/git-perf`. |
+| [Native Rust port](Native%20Rust%20port/_0-overview.md) | Recorded ideal-state compromise replacing the Clojure runtime with a `<10 ms` zero-JRE Rust library and CLI passing the exact same `spec/fixtures/` conformance suite, plus Phase 2 `tree-sitter` code-form anchoring. |
+
+## Portfolio dependency map
+
+`Clojure core engine` delivers the complete domain-agnostic specification, conformance fixtures, Clojure library, and base JVM CLI so downstream clients can iterate immediately at REPL speed; `Runtime packaging and benchmarking` and `Native Rust port` branch off independently once the core contract lands:
+
+```mermaid
+flowchart LR
+  clj["Clojure core engine (library, CLI, schemas, conformance)"]
+  bench["Runtime packaging and benchmarking (variants, hyperfine, git-perf)"]
+  rust["Native Rust port (native binary, FFI, tree-sitter)"]
+
+  clj --> bench
+  clj --> rust
+```
+
+## Cross-repository boundaries
+
+`citena` owns the domain-agnostic anchoring, verification, provenance, and composition engine:
+
+- **Core engine, canonical schemas, and conformance (`citena`):** UTF-8 nested-envelope anchoring, 4-state drift detection, unified work/witness and observation-ledger schemas, dispositions and dual-audience reasons, hybrid-determinism composition IR, locked synthesis (`synth.lock.json`), multi-output emitters, and language-agnostic conformance fixtures.
+- **Skill composition and linter compilation (`agent-skills-citena`):** skill frontmatter, model-tier profiles (`frontier`, `small`, `legacy`), declarative linter-fragment emission, ablation-ledger staleness checks, and Nix hooks consuming `citena` directly via `deps.edn` and `citena.api` extension seams.
+- **Declarative harness specifications (`agent-harness-specs`):** harness-agnostic taxonomies, per-harness YAML leaves, claim-level citations (`git_span`, `web_doc`, `local_cli`, `experiment`), and experiment observation ledgers sharing the unified `citena` witness and ledger schemas.
+
+## CLI commands
+
+```bash
+plans [-C <dir>] check  [plan] [--plans <dir>] [--json] [--stale]          # validate schema, links, lifecycle, order, cycles, and staleness
+plans [-C <dir>] ready  [plan] [--plans <dir>] [--json]                    # group unblocked transitions into parallel waves
+plans [-C <dir>] status [plan] [--open] [--stale] [--plans <dir>] [--json] # render portfolio totals and domain rollups
+plans [-C <dir>] graph  [plan] [--plans <dir>] [--format mermaid|dot]      # export the cross-plan dependency DAG
+```

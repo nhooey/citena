@@ -1,0 +1,54 @@
+---
+state: proposed
+needs:
+  - Clojure core engine/goal
+  - native-rust-core-rewrite
+  - tree-sitter-code-anchoring
+---
+
+# Native Rust port
+
+## Observed state
+
+Phase 1 implements `citena` in Clojure (JVM) under [Clojure core engine](../Clojure%20core%20engine/_0-overview.md) to maximize REPL-driven iteration speed across `citena`, `agent-skills-citena`, and `agent-harness-specs` while focusing on Markdown, YAML 1.2, and JSON documents.
+Neither a native Rust implementation nor `tree-sitter` code-form anchoring exists yet.
+
+## Non-goals
+
+- Changing manifest syntax, unified JSON Schemas, UTF-8 container slicing, RFC 8785 JCS canonicalization, or `PROVENANCE.json` / `synth.lock.json` contracts during the port; downstream manifests in `agent-skills-citena` and `agent-harness-specs` must remain unchanged.
+- Rewriting declarative data repositories (`agent-harness-specs`) into Rust.
+
+## Rabbit holes
+
+> [!WARNING]
+> Do not start the Rust rewrite before `spec/fixtures/` stabilizes across real pilot compositions in `agent-skills-citena` and `agent-harness-specs`, and use empirical startup/closure measurements from [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) to decide when the port pays for itself.
+
+- Do not use archived `serde_yaml` or unsound `serde_yml`; use maintained pure-Rust `serde-saphyr` or `yaml_serde` configured for YAML 1.2 Core Schema.
+- Do not introduce language-specific drift heuristics or JSON canonicalization differences that diverge from `spec/SPEC.md` and RFC 8785 JCS (`serde_json_canonicalizer`).
+
+## Architecture and domain split
+
+This plan tracks the recorded ideal-state compromise from [Clojure core engine/_1-decisions.md](../Clojure%20core%20engine/_1-decisions.md) alongside Phase 2 source-code anchoring:
+
+- **[01 Native Rust core rewrite](01%20Native%20Rust%20core%20rewrite.md):** reimplement `citena` in Rust (`pulldown-cmark`, `serde`, `schemars`, `serde-saphyr`, `serde_json_canonicalizer`, `miette`, `crane`) passing 100% of `spec/fixtures/` byte-for-byte with `<10 ms` native startup and cross-language FFI capability.
+- **[02 Tree-sitter code anchoring](02%20Tree-sitter%20code%20anchoring.md):** extend the container anchor specification and conformance fixtures with `tree-sitter` code-form anchors across Clojure, Nix, Rust, Python, and shell source files (replacing Phase 1 `line_range` fallbacks on source files).
+
+```mermaid
+flowchart LR
+  clj["Clojure core engine"]
+  rs["01 Native Rust core rewrite"]
+  ts["02 Tree-sitter code anchoring"]
+
+  clj --> rs --> ts
+```
+
+## Desired state
+
+- A native Rust `citena` library crate and CLI binary replace the JVM runtime in `packages.<system>.citena` and `nix flake check` with `<10 ms` cold startup, a small native closure, and zero JRE dependency.
+- `citena` supports both Markdown AST container anchors (`pulldown-cmark`) and `tree-sitter` code-form anchors across Clojure, Nix, Rust, Python, and shell source files.
+- Every downstream manifest in `agent-skills-citena` and `agent-harness-specs` verifies and builds with identical hashes and outputs.
+
+### Check
+
+- The Rust implementation passes 100% of `spec/fixtures/` (Markdown and `tree-sitter` suites) with zero diffs against expected hashes, drift classifications, `PROVENANCE.json`, and composed outputs.
+- `nix flake check` passes on `aarch64-darwin` and `x86_64-linux` with no JDK in the runtime closure of `packages.<system>.citena`.

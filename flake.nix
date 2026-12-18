@@ -1,22 +1,35 @@
 {
-  description = "Skill-agnostic Rust library and CLI for nested-envelope citation anchoring, 4-state drift detection, ancestry graphs, and hybrid-determinism document composition";
+  description = "Skill-agnostic Clojure core library and CLI for nested-envelope citation anchoring, 4-state drift detection, ancestry graphs, and hybrid-determinism document composition";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    systems.url = "github:nix-systems/default";
+
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
+
+    systems.url = "github:nix-systems/default";
+
+    clj-nix = {
+      url = "github:jlesquembre/clj-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    inputs@{ flake-parts, ... }:
+    {
+      self,
+      nixpkgs,
+      flake-parts,
+      systems,
+      clj-nix,
+    }@inputs:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = import inputs.systems;
+      systems = import systems;
 
       imports = [
-        inputs.flake-parts.flakeModules.partitions
+        flake-parts.flakeModules.partitions
       ];
 
       partitionedAttrs = {
@@ -31,5 +44,24 @@
           imports = [ ./dev/flake-module.nix ];
         };
       };
+
+      perSystem =
+        {
+          pkgs,
+          lib,
+          ...
+        }:
+        let
+          schemasSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.fileFilter (file: file.hasExt "json") ./schemas;
+          };
+        in
+        {
+          packages.schemas = pkgs.runCommand "citena-schemas" { src = schemasSrc; } ''
+            mkdir -p "$out"
+            cp "$src"/schemas/*.schema.json "$out/"
+          '';
+        };
     };
 }

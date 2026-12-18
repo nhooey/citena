@@ -1,0 +1,469 @@
+{
+  "$defs" : {
+    "citena.AnchorHashes" : {
+      "additionalProperties" : false,
+      "dependentRequired" : {
+        "container_exact_sha256" : [ "container_norm_sha256" ],
+        "container_norm_sha256" : [ "container_exact_sha256" ]
+      },
+      "properties" : {
+        "container_exact_sha256" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "container_norm_sha256" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "file_sha256" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "quote_sha256" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        }
+      },
+      "required" : [ "file_sha256", "quote_sha256" ],
+      "type" : "object"
+    },
+    "citena.Audience" : {
+      "enum" : [ "maintainer", "agent" ],
+      "type" : "string"
+    },
+    "citena.BlockquoteContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "index" : {
+          "minimum" : 0,
+          "type" : "integer"
+        },
+        "kind" : {
+          "const" : "blockquote"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "index" ],
+      "type" : "object"
+    },
+    "citena.BorderSpan" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "end" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "match_mode" : {
+          "$ref" : "#/$defs/citena.MatchMode"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "prefix" : {
+          "type" : "string"
+        },
+        "start" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "suffix" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "start", "end", "match_mode" ],
+      "type" : "object"
+    },
+    "citena.Citation" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "container" : {
+          "$ref" : "#/$defs/citena.Container"
+        },
+        "disposition" : {
+          "$ref" : "#/$defs/citena.Disposition"
+        },
+        "hashes" : {
+          "$ref" : "#/$defs/citena.AnchorHashes"
+        },
+        "mode" : {
+          "$ref" : "#/$defs/citena.Mode"
+        },
+        "notes" : {
+          "type" : "string"
+        },
+        "origin" : {
+          "$ref" : "#/$defs/citena.Origin"
+        },
+        "path" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "reasons" : {
+          "$ref" : "#/$defs/citena.Reasons"
+        },
+        "release_range" : {
+          "$ref" : "#/$defs/citena.ReleaseRange"
+        },
+        "source_id" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "span" : {
+          "$ref" : "#/$defs/citena.SpanSelector"
+        },
+        "traces_to" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "verification_status" : {
+          "$ref" : "#/$defs/citena.VerificationStatus"
+        }
+      },
+      "required" : [ "source_id", "mode" ],
+      "type" : "object"
+    },
+    "citena.CodeFormContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "kind" : {
+          "const" : "code_form"
+        },
+        "language" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "node_type" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "symbol_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "minItems" : 1,
+          "type" : "array"
+        }
+      },
+      "required" : [ "kind", "language", "node_type", "symbol_path" ],
+      "type" : "object"
+    },
+    "citena.Container" : {
+      "oneOf" : [ {
+        "$ref" : "#/$defs/citena.HeadingSectionContainer"
+      }, {
+        "$ref" : "#/$defs/citena.ParagraphContainer"
+      }, {
+        "$ref" : "#/$defs/citena.ListItemContainer"
+      }, {
+        "$ref" : "#/$defs/citena.BlockquoteContainer"
+      }, {
+        "$ref" : "#/$defs/citena.FencedCodeContainer"
+      }, {
+        "$ref" : "#/$defs/citena.TableContainer"
+      }, {
+        "$ref" : "#/$defs/citena.CodeFormContainer"
+      } ]
+    },
+    "citena.Disposition" : {
+      "enum" : [ "included", "omitted", "rejected", "superseded" ],
+      "type" : "string"
+    },
+    "citena.ExactSpan" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "exact" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "match_mode" : {
+          "$ref" : "#/$defs/citena.MatchMode"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "prefix" : {
+          "type" : "string"
+        },
+        "suffix" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "exact", "match_mode" ],
+      "type" : "object"
+    },
+    "citena.FencedCodeContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "index" : {
+          "minimum" : 0,
+          "type" : "integer"
+        },
+        "kind" : {
+          "const" : "fenced_code"
+        },
+        "lang" : {
+          "type" : "string"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "index" ],
+      "type" : "object"
+    },
+    "citena.HeadingSectionContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "minItems" : 1,
+          "type" : "array"
+        },
+        "kind" : {
+          "const" : "heading_section"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "heading_path" ],
+      "type" : "object"
+    },
+    "citena.ListItemContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "index" : {
+          "minimum" : 0,
+          "type" : "integer"
+        },
+        "kind" : {
+          "const" : "list_item"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "index" ],
+      "type" : "object"
+    },
+    "citena.MatchMode" : {
+      "enum" : [ "raw_markdown", "rendered_text" ],
+      "type" : "string"
+    },
+    "citena.Mode" : {
+      "enum" : [ "transclude", "cite", "diverge" ],
+      "type" : "string"
+    },
+    "citena.Origin" : {
+      "enum" : [ "original", "derived", "untraced" ],
+      "type" : "string"
+    },
+    "citena.ParagraphContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "index" : {
+          "minimum" : 0,
+          "type" : "integer"
+        },
+        "kind" : {
+          "const" : "paragraph"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "index" ],
+      "type" : "object"
+    },
+    "citena.Reason" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "audience" : {
+          "$ref" : "#/$defs/citena.Audience"
+        },
+        "text" : {
+          "minLength" : 1,
+          "type" : "string"
+        }
+      },
+      "required" : [ "audience", "text" ],
+      "type" : "object"
+    },
+    "citena.Reasons" : {
+      "items" : {
+        "$ref" : "#/$defs/citena.Reason"
+      },
+      "type" : "array"
+    },
+    "citena.RejectedAlternative" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "option" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "reasons" : {
+          "$ref" : "#/$defs/citena.Reasons"
+        },
+        "witness_ids" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [ "option", "reasons" ],
+      "type" : "object"
+    },
+    "citena.ReleaseRange" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "changed_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "differs_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "fails_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "since" : {
+          "minLength" : 1,
+          "type" : "string"
+        }
+      },
+      "type" : "object"
+    },
+    "citena.Sha256" : {
+      "pattern" : "^sha256:[0-9a-f]{64}$",
+      "type" : "string"
+    },
+    "citena.SpanSelector" : {
+      "anyOf" : [ {
+        "$ref" : "#/$defs/citena.ExactSpan"
+      }, {
+        "$ref" : "#/$defs/citena.BorderSpan"
+      } ]
+    },
+    "citena.TableContainer" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "heading_path" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "index" : {
+          "minimum" : 0,
+          "type" : "integer"
+        },
+        "kind" : {
+          "const" : "table"
+        },
+        "occurrence" : {
+          "minimum" : 1,
+          "type" : "integer"
+        }
+      },
+      "required" : [ "kind", "index" ],
+      "type" : "object"
+    },
+    "citena.VerificationStatus" : {
+      "enum" : [ "verified", "partial", "unverified", "unsupported" ],
+      "type" : "string"
+    }
+  },
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties" : false,
+  "properties" : {
+    "citations" : {
+      "items" : {
+        "$ref" : "#/$defs/citena.Citation"
+      },
+      "type" : "array"
+    },
+    "disposition" : {
+      "$ref" : "#/$defs/citena.Disposition"
+    },
+    "origin" : {
+      "$ref" : "#/$defs/citena.Origin"
+    },
+    "reasons" : {
+      "$ref" : "#/$defs/citena.Reasons"
+    },
+    "rejected_alternatives" : {
+      "items" : {
+        "$ref" : "#/$defs/citena.RejectedAlternative"
+      },
+      "type" : "array"
+    },
+    "release_range" : {
+      "$ref" : "#/$defs/citena.ReleaseRange"
+    },
+    "schema_version" : {
+      "const" : 1
+    },
+    "traces_to" : {
+      "items" : {
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "type" : "array"
+    },
+    "verification_status" : {
+      "$ref" : "#/$defs/citena.VerificationStatus"
+    }
+  },
+  "required" : [ "schema_version", "citations" ],
+  "type" : "object"
+}

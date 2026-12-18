@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cache_base="${XDG_CACHE_HOME:-${HOME}/.cache}/citena"
+mkdir -p "${cache_base}"
+junit_dir="$(mktemp -d "${cache_base}/junit-XXXXXX")"
+junit_file="${junit_dir}/junit.xml"
+
+printf 'Writing JUnit XML to %s\n' "${junit_file}"
+exec clojure -M:test --plugin kaocha.plugin/junit-xml --junit-xml-file "${junit_file}" "$@"

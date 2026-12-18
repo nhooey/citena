@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+schemas_dir="${1:-schemas}"
+fixtures_dir="${2:-test/fixtures/schemas}"
+
+check-jsonschema --check-metaschema \
+  "${schemas_dir}/citations.schema.json" \
+  "${schemas_dir}/sources.schema.json" \
+  "${schemas_dir}/ledger.schema.json"
+
+for schema_name in citations sources ledger; do
+  schema_file="${schemas_dir}/${schema_name}.schema.json"
+  for valid_file in "${fixtures_dir}/${schema_name}.valid.json"; do
+    if [ -f "${valid_file}" ]; then
+      check-jsonschema --schemafile "${schema_file}" "${valid_file}"
+    fi
+  done
+  for invalid_file in "${fixtures_dir}/${schema_name}.invalid.json"; do
+    if [ -f "${invalid_file}" ]; then
+      if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
+        printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
+        exit 1
+      fi
+    fi
+  done
+done

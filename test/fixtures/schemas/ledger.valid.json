@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "ledger_id": "observations-main",
+  "entries": [
+    {
+      "id": "obs-1",
+      "subject": "behavior-check",
+      "observed_at": "2026-04-01T12:34:56Z",
+      "outcome": "confirmed",
+      "artifact_hashes": {
+        "fixture.md": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "max_age_days": 30,
+      "release_range": {
+        "since": "1.0.0",
+        "changed_in": "1.2.0"
+      },
+      "details": {
+        "trials": 5,
+        "notes": "stable across runs"
+      }
+    }
+  ]
+}

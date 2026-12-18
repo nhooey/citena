@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - clojure-and-nix-bootstrap
   - core-schemas-and-json-schema-export

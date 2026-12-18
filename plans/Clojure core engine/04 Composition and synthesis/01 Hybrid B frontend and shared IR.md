@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - core-schemas-and-json-schema-export
   - markdown-ast-and-utf-8-offset-adapter

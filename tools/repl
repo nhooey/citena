@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec clojure -M:dev -e "
+(require 'clojure.java.io 'nrepl.server 'cider.nrepl 'rebel-readline.main)
+(let [port-file (clojure.java.io/file \".nrepl-port\")
+      srv (nrepl.server/start-server :handler cider.nrepl/cider-nrepl-handler)]
+  (spit port-file (:port srv))
+  (println (str \"nREPL server started on port \" (:port srv) \" (wrote .nrepl-port)\"))
+  (try
+    (rebel-readline.main/-main)
+    (finally
+      (nrepl.server/stop-server srv)
+      (clojure.java.io/delete-file port-file true))))
+"

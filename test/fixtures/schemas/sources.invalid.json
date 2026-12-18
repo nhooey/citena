@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "src-bad": {
+      "witness": {
+        "witness_id": "w-bad",
+        "kind": "unknown_kind",
+        "path": "bad.md"
+      }
+    }
+  }
+}

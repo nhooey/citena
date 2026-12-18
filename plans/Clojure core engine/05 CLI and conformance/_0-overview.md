@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - public-clojure-library-facade
   - thin-cli-shell-and-source-resolution

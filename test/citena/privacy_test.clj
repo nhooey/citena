@@ -1,0 +1,144 @@
+(ns citena.privacy-test
+  (:require
+   [citena.defaults :as defaults]
+   [citena.privacy :as privacy]
+   [clojure.test :refer [deftest is testing]]))
+
+(def ^:private path-placeholder
+  (:redacted_path_placeholder (defaults/section :privacy)))
+
+(def ^:private excerpt-placeholder
+  (:redacted_excerpt_placeholder (defaults/section :privacy)))
+
+(deftest redact-witness-test
+  (let [local-w {:witness_id "w-local"
+                 :kind :local_file
+                 :path "/private/notes/secret.md"
+                 :span {:exact "confidential verbatim quote"
+                        :prefix "before "
+                        :suffix " after"
+                        :match_mode :raw_markdown}}
+        public-w {:witness_id "w-git"
+                  :kind :git_span
+                  :repo "https://example.org/org/repo.git"
+                  :rev "0123456789abcdef"
+                  :path "docs/guide.md"
+                  :span {:exact "public quote"
+                         :match_mode :raw_markdown}}
+        copyrighted-w {:witness_id "w-book"
+                       :kind :bibliographic
+                       :title "Reference Book"
+                       :copyrighted true
+                       :excerpt "protected passage"}]
+    (testing "redacts local_file paths and excerpts by default"
+      (let [r (privacy/redact-witness local-w)]
+        (is (= path-placeholder (:path r)))
+        (is (= excerpt-placeholder (get-in r [:span :exact])))
+        (is (= excerpt-placeholder (get-in r [:span :prefix])))
+        (is (= excerpt-placeholder (get-in r [:span :suffix])))
+        (is (true? (:redacted r)))))
+
+    (testing "leaves public non-copyrighted witnesses intact"
+      (is (= public-w (privacy/redact-witness public-w))))
+
+    (testing "redacts copyrighted excerpts while preserving bibliographic metadata"
+      (let [r (privacy/redact-witness copyrighted-w)]
+        (is (= "Reference Book" (:title r)))
+        (is (= excerpt-placeholder (:excerpt r)))
+        (is (true? (:redacted r)))))
+
+    (testing "preserves private fields only when :show-private is explicitly boolean true"
+      (is (= local-w (privacy/redact-witness local-w {:show-private true})))
+      (doseq [bad-flag ["false" 1 :yes]]
+        (let [r (privacy/redact-witness local-w {:show-private bad-flag})]
+          (is (= path-placeholder (:path r)) (pr-str bad-flag))
+          (is (= excerpt-placeholder (get-in r [:span :exact])) (pr-str bad-flag)))))
+
+    (testing "redacts wrapper source/citation maps carrying a nested private :witness"
+      (let [wrapper {:witness {:witness_id "w-local"
+                               :kind :local_file
+                               :path "/private/a.md"}
+                     :path "/private/a.md"
+                     :span {:exact "secret"}}
+            r (privacy/redact-witness wrapper)]
+        (is (= path-placeholder (get-in r [:witness :path])))
+        (is (= path-placeholder (:path r)))
+        (is (= excerpt-placeholder (get-in r [:span :exact])))
+        (is (true? (:redacted r)))))))
+
+(deftest redact-diff-test
+  (let [diff-entry {:witness {:witness_id "w-local"
+                              :kind :local_file
+                              :path "/private/notes/secret.md"}
+                    :expected "secret expected text"
+                    :actual "secret actual text"
+                    :diff "-secret expected\n+secret actual"
+                    :lines ["-secret expected" "+secret actual"]
+                    :hashes {:file_sha256 "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}]
+    (testing "redacts diff text and nested local_file witness while preserving hashes"
+      (let [r (privacy/redact-diff diff-entry)]
+        (is (= path-placeholder (get-in r [:witness :path])))
+        (is (= excerpt-placeholder (:expected r)))
+        (is (= excerpt-placeholder (:actual r)))
+        (is (= excerpt-placeholder (:diff r)))
+        (is (= [excerpt-placeholder] (:lines r)))
+        (is (= (:hashes diff-entry) (:hashes r)))
+        (is (true? (:redacted r)))))
+
+    (testing "preserves diff when :show-private true"
+      (is (= diff-entry (privacy/redact-diff diff-entry {:show-private true}))))))
+
+(deftest redact-provenance-test
+  (let [prov {:works {"wk-1" {:work_id "wk-1" :title "Public Spec"}}
+              :witnesses [{"witness_id" "w-local"
+                           "kind" "local_file"
+                           "path" "/private/file.txt"
+                           "quote" "private quote"}
+                          {:witness_id "w-public"
+                           :kind :web_doc
+                           :url "https://example.org/spec"
+                           :exact "public snippet"}]
+              :diffs [{:witness {:witness_id "w-local" :kind :local_file :path "/private/file.txt"}
+                       :expected "old secret"
+                       :actual "new secret"}]
+              :entries [{:witness {:witness_id "w-copy"
+                                   :kind :bibliographic
+                                   :copyrighted true}
+                         :path "catalog/entry.md"
+                         :span {:exact "verbatim protected text"}}]}]
+    (testing "recursively redacts keyword-keyed and string-keyed private data"
+      (let [r (privacy/redact-provenance prov)
+            [local-w public-w] (:witnesses r)
+            [diff-r] (:diffs r)
+            [entry-r] (:entries r)]
+        (is (= path-placeholder (get local-w "path")))
+        (is (= excerpt-placeholder (get local-w "quote")))
+        (is (= "public snippet" (:exact public-w)))
+        (is (= path-placeholder (get-in diff-r [:witness :path])))
+        (is (= excerpt-placeholder (:expected diff-r)))
+        (is (= excerpt-placeholder (get-in entry-r [:span :exact])))))
+
+    (testing "is idempotent"
+      (let [once (privacy/redact-provenance prov)
+            twice (privacy/redact-provenance once)]
+        (is (= once twice))))
+
+    (testing "bypasses redaction only when :show-private is explicitly boolean true"
+      (is (= prov (privacy/redact-provenance prov {:show-private true})))
+      (let [r (privacy/redact-provenance prov {:show-private "false"})]
+        (is (= path-placeholder (get (first (:witnesses r)) "path")))))
+
+    (testing "propagates private and local context into deeply nested descendant maps"
+      (let [nested {:witness {:witness_id "w-local"
+                              :kind :local_file
+                              :path "/private/a.md"}
+                    :recovery {:candidates [{:exact "secret candidate"
+                                             :path "/private/a.md"}]}
+                    :changes [{:expected "old secret" :actual "new secret"}]
+                    :details {:excerpt "nested secret"}}
+            r (privacy/redact-provenance nested)]
+        (is (= excerpt-placeholder (get-in r [:recovery :candidates 0 :exact])))
+        (is (= path-placeholder (get-in r [:recovery :candidates 0 :path])))
+        (is (= excerpt-placeholder (get-in r [:changes 0 :expected])))
+        (is (= excerpt-placeholder (get-in r [:changes 0 :actual])))
+        (is (= excerpt-placeholder (get-in r [:details :excerpt])))))))

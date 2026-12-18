@@ -1,6 +1,11 @@
-.agents/skills/
+.agents/skills/*
+!.agents/skills/*.preferences.md
 .direnv/
 .envrc.local
 /result
 /result-*
-/target/
+/nix-jdk
+/target
+/.clj-kondo/.cache
+/.cpcache
+/.nrepl-port

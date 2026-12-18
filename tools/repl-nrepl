@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec clojure -M:dev -m nrepl.cmdline --middleware "[cider.nrepl/cider-middleware]" "$@"

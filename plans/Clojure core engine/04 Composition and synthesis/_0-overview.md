@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - hybrid-b-frontend-and-shared-ir
   - deterministic-tree-assembly-and-heading-rebasing

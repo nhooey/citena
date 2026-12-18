@@ -1,0 +1,132 @@
+{
+  "$defs" : {
+    "citena.Audience" : {
+      "enum" : [ "maintainer", "agent" ],
+      "type" : "string"
+    },
+    "citena.Iso8601" : {
+      "pattern" : "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2}))?$",
+      "type" : "string"
+    },
+    "citena.ObservationEntry" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "artifact_hashes" : {
+          "additionalProperties" : {
+            "$ref" : "#/$defs/citena.Sha256"
+          },
+          "type" : "object"
+        },
+        "details" : {
+          "properties" : { },
+          "type" : "object"
+        },
+        "id" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "max_age_days" : {
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "observed_at" : {
+          "$ref" : "#/$defs/citena.Iso8601"
+        },
+        "outcome" : {
+          "$ref" : "#/$defs/citena.Outcome"
+        },
+        "reasons" : {
+          "$ref" : "#/$defs/citena.Reasons"
+        },
+        "release_range" : {
+          "$ref" : "#/$defs/citena.ReleaseRange"
+        },
+        "subject" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "witness_ids" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [ "observed_at", "outcome", "artifact_hashes" ],
+      "type" : "object"
+    },
+    "citena.Outcome" : {
+      "enum" : [ "confirmed", "changed", "inconclusive" ],
+      "type" : "string"
+    },
+    "citena.Reason" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "audience" : {
+          "$ref" : "#/$defs/citena.Audience"
+        },
+        "text" : {
+          "minLength" : 1,
+          "type" : "string"
+        }
+      },
+      "required" : [ "audience", "text" ],
+      "type" : "object"
+    },
+    "citena.Reasons" : {
+      "items" : {
+        "$ref" : "#/$defs/citena.Reason"
+      },
+      "type" : "array"
+    },
+    "citena.ReleaseRange" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "changed_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "differs_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "fails_in" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "since" : {
+          "minLength" : 1,
+          "type" : "string"
+        }
+      },
+      "type" : "object"
+    },
+    "citena.Sha256" : {
+      "pattern" : "^sha256:[0-9a-f]{64}$",
+      "type" : "string"
+    }
+  },
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties" : false,
+  "properties" : {
+    "description" : {
+      "type" : "string"
+    },
+    "entries" : {
+      "items" : {
+        "$ref" : "#/$defs/citena.ObservationEntry"
+      },
+      "type" : "array"
+    },
+    "ledger_id" : {
+      "minLength" : 1,
+      "type" : "string"
+    },
+    "schema_version" : {
+      "const" : 1
+    }
+  },
+  "required" : [ "schema_version", "entries" ],
+  "type" : "object"
+}

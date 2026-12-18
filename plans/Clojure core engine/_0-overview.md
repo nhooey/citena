@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - foundation-goal
   - anchoring-and-drift-goal

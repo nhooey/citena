@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - markdown-ast-and-utf-8-offset-adapter
 touches:

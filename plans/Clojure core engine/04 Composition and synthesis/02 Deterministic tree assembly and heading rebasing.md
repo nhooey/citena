@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - hybrid-b-frontend-and-shared-ir
   - dispositions-and-observation-ledgers

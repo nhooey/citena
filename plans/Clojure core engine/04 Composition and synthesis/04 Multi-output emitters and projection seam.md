@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - locked-synthesis-and-synth-lock
   - ancestry-graph-and-provenance-queries

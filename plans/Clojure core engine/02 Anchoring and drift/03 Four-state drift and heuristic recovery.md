@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - nested-envelope-resolver-and-hasher
 touches:

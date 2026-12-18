@@ -1,0 +1,161 @@
+(ns citena.privacy
+  "Universal witness-redaction policy applied across provenance, rationale,
+  pairs, drift diffs, verify JSON, and synth lock artifacts.
+
+  Default flags and placeholders come from `resources/citena/defaults.yaml`."
+  (:require
+   [citena.defaults :as defaults]))
+
+(def ^:private path-fields
+  [:path "path"])
+
+(def ^:private excerpt-fields
+  [:exact "exact"
+   :prefix "prefix"
+   :suffix "suffix"
+   :start "start"
+   :end "end"
+   :quote "quote"
+   :excerpt "excerpt"
+   :diff "diff"
+   :expected "expected"
+   :actual "actual"])
+
+(def ^:private excerpt-collection-fields
+  [:lines "lines"
+   :hunks "hunks"])
+
+(def ^:private local-file-kinds
+  #{:local_file "local_file"})
+
+(def ^:private private-visibilities
+  #{:private "private" :copyrighted "copyrighted"})
+
+(defn- fetch
+  [m k]
+  (or (get m k) (get m (name k))))
+
+(defn- redact-opts
+  [opts]
+  (let [privacy-cfg (defaults/section :privacy)]
+    {:show-private (true? (if (contains? opts :show-private)
+                            (:show-private opts)
+                            (:show_private privacy-cfg)))
+     :path-placeholder (or (:redacted-path-placeholder opts)
+                           (:redacted_path_placeholder privacy-cfg))
+     :excerpt-placeholder (or (:redacted-excerpt-placeholder opts)
+                              (:redacted_excerpt_placeholder privacy-cfg))}))
+
+(defn- local-file-witness?
+  [m]
+  (and (map? m)
+       (contains? local-file-kinds (fetch m :kind))))
+
+(defn private-witness?
+  "Returns true when witness or entry `m` references a `local_file` or marks
+  itself as private or copyrighted."
+  [m]
+  (and (map? m)
+       (or (local-file-witness? m)
+           (true? (fetch m :private))
+           (true? (fetch m :copyrighted))
+           (contains? private-visibilities (fetch m :visibility)))))
+
+(defn- effective-context
+  [m parent-private? parent-local?]
+  (let [nested-witness (when (map? m) (fetch m :witness))
+        local? (boolean (or parent-local?
+                            (local-file-witness? m)
+                            (local-file-witness? nested-witness)))
+        private? (boolean (or parent-private?
+                              local?
+                              (private-witness? m)
+                              (private-witness? nested-witness)))]
+    {:private? private?
+     :local? local?}))
+
+(defn- replace-present-keys
+  [m ks replacement]
+  (reduce (fn [acc k]
+            (if (and (contains? acc k) (some? (get acc k)))
+              (assoc acc k replacement)
+              acc))
+          m
+          ks))
+
+(defn- mark-redacted
+  [m]
+  (let [redacted-key (if (some string? (keys m)) "redacted" :redacted)]
+    (assoc m redacted-key true)))
+
+(defn- redact-map-fields
+  [m local? path-placeholder excerpt-placeholder force-mark?]
+  (let [updated (-> m
+                    (cond-> local? (replace-present-keys path-fields path-placeholder))
+                    (replace-present-keys excerpt-fields excerpt-placeholder)
+                    (replace-present-keys excerpt-collection-fields [excerpt-placeholder]))]
+    (if (or force-mark? (not= updated m))
+      (mark-redacted updated)
+      updated)))
+
+(defn- redact-tree
+  [node opts parent-private? parent-local? root-mark?]
+  (let [{:keys [path-placeholder excerpt-placeholder]} opts]
+    (cond
+      (map? node)
+      (let [{:keys [private? local?]} (effective-context node parent-private? parent-local?)
+            redacted-here (if private?
+                            (redact-map-fields node local? path-placeholder excerpt-placeholder root-mark?)
+                            node)]
+        (persistent!
+         (reduce-kv (fn [acc k v]
+                      (assoc! acc k (redact-tree v opts private? local? false)))
+                    (transient {})
+                    redacted-here)))
+
+      (vector? node)
+      (mapv #(redact-tree % opts parent-private? parent-local? false) node)
+
+      (sequential? node)
+      (mapv #(redact-tree % opts parent-private? parent-local? false) node)
+
+      (set? node)
+      (into #{} (map #(redact-tree % opts parent-private? parent-local? false)) node)
+
+      :else node)))
+
+(defn redact-witness
+  "Redacts private `local_file` paths and verbatim copyrighted excerpts from a
+  witness, source entry, or citation map (including nested `:witness` wrappers
+  and descendant maps) unless `:show-private true` is set."
+  ([witness]
+   (redact-witness witness {}))
+  ([witness opts]
+   (let [{:keys [show-private] :as resolved} (redact-opts opts)]
+     (if (or show-private (not (map? witness)))
+       witness
+       (let [{:keys [private?]} (effective-context witness false false)]
+         (if-not private?
+           witness
+           (redact-tree witness resolved false false true)))))))
+
+(defn redact-diff
+  "Redacts expected/actual excerpts, diff text, hunks, lines, descendant maps,
+  and private `local_file` paths from a drift diff entry unless
+  `:show-private true` is set."
+  ([diff-entry]
+   (redact-diff diff-entry {}))
+  ([diff-entry opts]
+   (redact-witness diff-entry opts)))
+
+(defn redact-provenance
+  "Recursively redacts private witnesses, wrappers, diffs, and all descendant
+  maps beneath them across a provenance, rationale, pairs, verify, or synth-lock
+  data structure unless `:show-private true` is set."
+  ([data]
+   (redact-provenance data {}))
+  ([data opts]
+   (let [{:keys [show-private] :as resolved} (redact-opts opts)]
+     (if show-private
+       data
+       (redact-tree data resolved false false false)))))

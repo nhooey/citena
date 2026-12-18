@@ -31,9 +31,30 @@
 (def ^:private private-visibilities
   #{:private "private" :copyrighted "copyrighted"})
 
+(def ^:private drift-diff-keys
+  #{:expected :actual :diff :lines :redacted
+    "expected" "actual" "diff" "lines" "redacted"})
+
+(def ^:private diff-field-keys
+  #{:diff "diff"})
+
+(defn- safe-contains?
+  [m k]
+  (try
+    (contains? m k)
+    (catch ClassCastException _
+      false)))
+
+(defn- safe-get
+  [m k]
+  (try
+    (get m k)
+    (catch ClassCastException _
+      nil)))
+
 (defn- fetch
   [m k]
-  (or (get m k) (get m (name k))))
+  (or (safe-get m k) (safe-get m (name k))))
 
 (defn- redact-opts
   [opts]
@@ -74,12 +95,21 @@
     {:private? private?
      :local? local?}))
 
+(defn- structured-drift-diff?
+  [k v]
+  (and (contains? diff-field-keys k)
+       (map? v)
+       (every? #(contains? drift-diff-keys %) (keys v))))
+
 (defn- replace-present-keys
   [m ks replacement]
   (reduce (fn [acc k]
-            (if (and (contains? acc k) (some? (get acc k)))
-              (assoc acc k replacement)
-              acc))
+            (let [v (safe-get acc k)]
+              (if (and (safe-contains? acc k)
+                       (some? v)
+                       (not (structured-drift-diff? k v)))
+                (assoc acc k replacement)
+                acc)))
           m
           ks))
 

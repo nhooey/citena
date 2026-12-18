@@ -2,6 +2,7 @@
   (:require
    [citena.defaults :as defaults]
    [citena.privacy :as privacy]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]))
 
 (def ^:private path-placeholder
@@ -86,7 +87,55 @@
         (is (true? (:redacted r)))))
 
     (testing "preserves diff when :show-private true"
-      (is (= diff-entry (privacy/redact-diff diff-entry {:show-private true}))))))
+      (is (= diff-entry (privacy/redact-diff diff-entry {:show-private true}))))
+
+    (testing "recurses into structured nested :diff maps instead of collapsing them to strings"
+      (let [nested-diff {:witness {:witness_id "w-local"
+                                   :kind :local_file
+                                   :path "/private/notes/secret.md"}
+                         :diff {:expected "old secret"
+                                :actual "new secret"
+                                :diff "-old\n+new"
+                                :lines ["-old" "+new"]}}
+            r (privacy/redact-diff nested-diff)]
+        (is (map? (:diff r)))
+        (is (= excerpt-placeholder (get-in r [:diff :expected])))
+        (is (= excerpt-placeholder (get-in r [:diff :actual])))
+        (is (= excerpt-placeholder (get-in r [:diff :diff])))
+        (is (= [excerpt-placeholder] (get-in r [:diff :lines])))
+        (is (true? (get-in r [:diff :redacted])))))
+
+    (testing "fails closed for map-valued path/excerpt fields and :diff maps with unknown keys"
+      (let [dirty {:witness {:witness_id "w-local"
+                             :kind :local_file
+                             :path "/secret/a.md"}
+                   :diff {:other "SECRET_DIFF_VALUE"
+                          :expected "old"}
+                   :excerpt {:text "SECRET_EXCERPT_VALUE"}
+                   :path {:raw "/secret/nested.md"}}
+            r (privacy/redact-diff dirty)]
+        (is (= excerpt-placeholder (:diff r)))
+        (is (= excerpt-placeholder (:excerpt r)))
+        (is (= path-placeholder (:path r)))
+        (is (not (string/includes? (pr-str r) "SECRET_DIFF_VALUE")))
+        (is (not (string/includes? (pr-str r) "SECRET_EXCERPT_VALUE")))
+        (is (not (string/includes? (pr-str r) "/secret/nested.md")))))
+
+    (testing "handles keyword-keyed and string-keyed sorted-maps without throwing ClassCastException"
+      (let [sm-kw (sorted-map :witness (sorted-map :witness_id "w-local"
+                                                   :kind :local_file
+                                                   :path "/secret/sorted.md")
+                              :excerpt "sorted secret")
+            sm-str (sorted-map "witness" (sorted-map "witness_id" "w-local"
+                                                     "kind" "local_file"
+                                                     "path" "/secret/sorted-str.md")
+                               "excerpt" "sorted str secret")
+            r-kw (privacy/redact-provenance sm-kw)
+            r-str (privacy/redact-provenance sm-str)]
+        (is (= path-placeholder (get-in r-kw [:witness :path])))
+        (is (= excerpt-placeholder (:excerpt r-kw)))
+        (is (= path-placeholder (get-in r-str ["witness" "path"])))
+        (is (= excerpt-placeholder (get r-str "excerpt")))))))
 
 (deftest redact-provenance-test
   (let [prov {:works {"wk-1" {:work_id "wk-1" :title "Public Spec"}}

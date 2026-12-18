@@ -27,7 +27,7 @@ diff -ru "${exported}" "${work}/schemas"
 diff -ru "${exported}" "${schemasPackage}"
 
 # Reject any remote HTTP/HTTPS $id inside exported schemas.
-if jq -e '[recurse | objects | select(has("$id")) | ."$id" | strings | test("^https?://")] | any' \
+if jq -es '[recurse | objects | select(has("$id")) | ."$id" | strings | test("^https?://")] | any' \
   "${exported}"/*.schema.json >/dev/null; then
   printf 'Found forbidden remote $id URL in exported JSON Schemas\n' >&2
   exit 1

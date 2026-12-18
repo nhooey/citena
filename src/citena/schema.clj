@@ -304,6 +304,82 @@
     [:reasons {:optional true} [:ref :citena/Reasons]]
     [:details {:optional true} [:map]]]
 
+   :citena/DriftStatus [:enum :fresh :ambient-update :context-drift :quote-drift]
+   :citena/DriftReason [:enum :unchanged :ambient-edit :rewrap-only :semantic-edit
+                        :quote-changed :missing-file :missing-container
+                        :ambiguous-container :missing-span :ambiguous-span
+                        :border-mismatch :source-missing :invalid-anchor]
+
+   :citena/DriftDiff
+   [:map {:closed true}
+    [:expected {:optional true} :string]
+    [:actual {:optional true} :string]
+    [:diff {:optional true} :string]
+    [:lines {:optional true} [:vector :string]]
+    [:redacted {:optional true} :boolean]]
+
+   :citena/ObservedHashes
+   [:map {:closed true}
+    [:file_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:container_exact_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:container_norm_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:quote_sha256 {:optional true} [:ref :citena/Sha256]]]
+
+   :citena/DriftWitness
+   [:map {:closed true}
+    [:witness_id non-empty-string]
+    [:kind [:enum :git_span :web_doc :local_file :local_cli :experiment :bibliographic]]
+    [:path {:optional true} non-empty-string]
+    [:visibility {:optional true} visibility-schema]
+    [:private {:optional true} :boolean]
+    [:copyrighted {:optional true} :boolean]
+    [:redacted {:optional true} :boolean]]
+
+   :citena/DriftItem
+   [:map {:closed true}
+    [:citation_id {:optional true} non-empty-string]
+    [:source_id non-empty-string]
+    [:path {:optional true} non-empty-string]
+    [:disposition {:optional true} [:ref :citena/Disposition]]
+    [:status [:ref :citena/DriftStatus]]
+    [:reason [:ref :citena/DriftReason]]
+    [:rewrap_only {:optional true} :boolean]
+    [:whole_file {:optional true} :boolean]
+    [:failed :boolean]
+    [:rejected_alert {:optional true} :boolean]
+    [:message {:optional true} :string]
+    [:pinned_hashes {:optional true} [:ref :citena/AnchorHashes]]
+    [:observed_hashes {:optional true} [:ref :citena/ObservedHashes]]
+    [:diff {:optional true} [:ref :citena/DriftDiff]]
+    [:witness {:optional true} [:ref :citena/DriftWitness]]
+    [:redacted {:optional true} :boolean]]
+
+   :citena/WatchGap
+   [:map {:closed true}
+    [:source_id {:optional true} non-empty-string]
+    [:path non-empty-string]
+    [:pattern non-empty-string]
+    [:change [:enum :added :modified]]]
+
+   :citena/DriftSummary
+   [:map {:closed true}
+    [:total [:int {:min 0}]]
+    [:fresh [:int {:min 0}]]
+    [:ambient-update [:int {:min 0}]]
+    [:context-drift [:int {:min 0}]]
+    [:quote-drift [:int {:min 0}]]
+    [:failed [:int {:min 0}]]
+    [:rejected_alerts [:int {:min 0}]]
+    [:watch_gaps [:int {:min 0}]]]
+
+   :citena/DriftReport
+   [:map {:closed true}
+    [:schema_version [:= 1]]
+    [:strict :boolean]
+    [:summary [:ref :citena/DriftSummary]]
+    [:results [:vector [:ref :citena/DriftItem]]]
+    [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
+
    :citena/Ledger
    [:map {:closed true}
     [:schema_version [:= 1]]
@@ -314,6 +390,7 @@
 (def default-export-roots
   "Maps exported schema base names to their root registry schema key."
   {"citations" :citena/CitationsManifest
+   "drift-report" :citena/DriftReport
    "sources" :citena/SourcesCatalog
    "ledger" :citena/Ledger})
 

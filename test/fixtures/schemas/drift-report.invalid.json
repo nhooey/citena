@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "strict": true,
+  "summary": {
+    "total": 1,
+    "fresh": 0,
+    "ambient-update": 0,
+    "context-drift": 0,
+    "quote-drift": 1,
+    "failed": 1,
+    "rejected_alerts": 0,
+    "watch_gaps": 0
+  },
+  "results": [
+    {
+      "source_id": "src-guide",
+      "status": "not-a-valid-status",
+      "reason": "quote-changed",
+      "failed": true,
+      "unexpected_extra_field": true
+    }
+  ],
+  "watch_gaps": []
+}

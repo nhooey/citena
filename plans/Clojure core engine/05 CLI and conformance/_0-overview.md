@@ -27,12 +27,12 @@ No public Clojure library facade (`citena.api`), hardened offline CLI shell (`ci
 
 ## Subsystem contract
 
-`05 CLI and conformance` wraps the pure core in a deep Clojure library facade (`citena.api`), adds a hardened thin `babashka/cli` shell packaged as `packages.<system>.citena` via `clj-nix`, and locks down the entire cross-language contract in `spec/SPEC.md` and `spec/fixtures/`.
+`05 CLI and conformance` wraps the pure core in a deep Clojure library facade (`citena.api`), adds a hardened thin `babashka/cli` shell packaged as `packages.<system>.citena` via `clj-nix` alongside `packages.<system>.schemas` export-parity checks, and locks down the entire cross-language contract in `spec/SPEC.md` and `spec/fixtures/`.
 
 ## Desired state
 
-- `citena.api` provides the single stable, deep public Clojure library interface (`load-project`, `verify`, `drift`, `recover`, `compose`, `build`, `synth-plan`, `synth-lock`, `provenance`, `pairs`, `export-schemas`) with full extension seams (`:leaf-handlers`, `:node-classifier`, `:primary-output`, `:projectors`, `:as-of`, `:show-private`, `:synthesizer`, `:source-store`).
-- `citena.cli` provides a hardened, static AOT-safe offline CLI (`verify`, `build`, `drift`, `recover`, `synth`, `pairs`, `provenance`, `schema export`) packaged as `packages.<system>.citena` / `default` (`citena-jvm`, `jdkRunner = pinnedJdk`), enforcing path/symlink containment, atomic writes, argv-only non-manifest synthesis execution, and a documented exit-code truth table.
+- `citena.api` provides the single stable, deep public Clojure library interface (`load-project`, `verify`, `drift`, `recover`, `compose`, `build`, `synth-plan`, `synth-lock`, `provenance`, `pairs`, `export-schemas`) with full extension seams (`:leaf-handlers`, `:node-classifier`, `:primary-output`, `:projectors`, `:ledger-detail-schemas`, `:as-of`, `:show-private`, `:synthesizer`, `:source-store`).
+- `citena.cli` provides a hardened, static AOT-safe offline CLI (`verify`, `build`, `drift`, `recover`, `synth`, `pairs`, `provenance`, `schema export`) packaged as `packages.<system>.citena` / `default` (`citena-jvm`, `jdkRunner = pinnedJdk`), enforcing path/symlink containment, atomic writes, argv-only non-manifest synthesis execution, a documented exit-code truth table, and byte-for-byte parity between `citena schema export` and the authoritative `packages.<system>.schemas` flake artifact (`citations.schema.json`, `sources.schema.json`, `ledger.schema.json`, plus IR, drift-report, `synth.lock.json`, and `PROVENANCE.json` schemas).
 - `spec/SPEC.md` and `spec/fixtures/` specify every normative algorithm and wire format, verified inside `nix flake check` by Kaocha and cross-checked against a minimal Rust `pulldown-cmark` container-span parity oracle.
 
 ### Check

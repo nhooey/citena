@@ -15,7 +15,7 @@ Neither a native Rust implementation nor `tree-sitter` code-form anchoring exist
 
 ## Non-goals
 
-- Changing manifest syntax, unified JSON Schemas, UTF-8 container slicing, RFC 8785 JCS canonicalization, or `PROVENANCE.json` / `synth.lock.json` contracts during the port; downstream manifests in `agent-skills-citena` and `agent-harness-specs` must remain unchanged.
+- Changing manifest syntax, canonical offline Draft 2020-12 JSON Schemas (`packages.<system>.schemas`), UTF-8 container slicing, RFC 8785 JCS canonicalization, or `PROVENANCE.json` / `synth.lock.json` contracts during the port; downstream manifests in `agent-skills-citena` and `agent-harness-specs` must remain unchanged.
 - Rewriting declarative data repositories (`agent-harness-specs`) into Rust.
 
 ## Rabbit holes
@@ -31,7 +31,7 @@ Neither a native Rust implementation nor `tree-sitter` code-form anchoring exist
 This plan tracks the recorded ideal-state compromise from [Clojure core engine/_1-decisions.md](../Clojure%20core%20engine/_1-decisions.md) alongside Phase 2 source-code anchoring:
 
 - **[01 Native Rust core rewrite](01%20Native%20Rust%20core%20rewrite.md):** reimplement `citena` in Rust (`pulldown-cmark`, `serde`, `schemars`, `serde-saphyr`, `serde_json_canonicalizer`, `miette`, `crane`) passing 100% of `spec/fixtures/` byte-for-byte with `<10 ms` native startup and cross-language FFI capability.
-- **[02 Tree-sitter code anchoring](02%20Tree-sitter%20code%20anchoring.md):** extend the container anchor specification and conformance fixtures with `tree-sitter` code-form anchors across Clojure, Nix, Rust, Python, and shell source files (replacing Phase 1 `line_range` fallbacks on source files).
+- **[02 Tree-sitter code anchoring](02%20Tree-sitter%20code%20anchoring.md):** extend the container anchor specification and conformance fixtures with `tree-sitter` code-form anchors across Clojure, Nix, Rust, Python, and shell source files (upgrading source files from Phase 1 whole-file anchoring to syntax-node container anchoring).
 
 ```mermaid
 flowchart LR

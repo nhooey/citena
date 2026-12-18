@@ -15,6 +15,7 @@ No Markdown AST parser adapter, canonical UTF-8 container slicer, nested-envelop
 ## Non-goals
 
 - `tree-sitter` code-form anchoring across programming-language source files belongs to [Native Rust port/02 Tree-sitter code anchoring](../../Native%20Rust%20port/02%20Tree-sitter%20code%20anchoring.md).
+- Raw line-number and `line_range` fallback anchors are intentionally excluded; Phase 1 supports strictly logical Markdown AST containers and whole-file anchoring (`file_sha256` with border `span`).
 - Network fetching of upstream repositories or web pages is out of scope; all verification operates strictly over caller-supplied UTF-8 document bytes or offline `--source` trees.
 
 ## Rabbit holes
@@ -32,10 +33,10 @@ No Markdown AST parser adapter, canonical UTF-8 container slicer, nested-envelop
 ## Desired state
 
 - `citena.markdown` isolates `commonmark-java >= 0.24.0` (`getInputIndex()`) behind a pure interface returning logical Markdown containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) with canonical trimmed UTF-8 byte spans, deterministic heading slugs, normative AST plain text, and Setext/ATX heading metadata.
-- `citena.hash` and `citena.anchor` compute raw UTF-8 SHA-256 digests, container-kind-aware `container_norm_sha256`, and RFC 8785 JCS canonical JSON digests, resolving 3-level nested envelopes (`raw_markdown` vs `rendered_text`) deterministically plus an explicit Phase 1 `line_range` fallback with a soft warning.
+- `citena.hash` and `citena.anchor` compute raw UTF-8 SHA-256 digests, container-kind-aware `container_norm_sha256`, and RFC 8785 JCS canonical JSON digests, resolving 3-level nested envelopes (`raw_markdown` vs `rendered_text`) deterministically over logical Markdown AST containers and whole-file anchors (`file_sha256` with border `span`).
 - `citena.drift` classifies every citation into the 4-state drift matrix (`fresh`, `ambient-update`, `context-drift`, `quote-drift`), flags revisions to `rejected` passages and `:watch` paths, redacts private witnesses in diffs, and `citena.recovery` proposes human-reviewable candidate re-anchors via `java-diff-utils` and `org.bitbucket.cowwoc/diff-match-patch`.
 
 ### Check
 
 - `test.check` property tests verify UTF-16-to-UTF-8 byte-range translation, trimmed container bounds across blockquotes/lists/tables/Setext headings/CRLF/emoji/CJK, container-kind-aware whitespace normalization, RFC 8785 JCS canonical hashing, and repeated-substring border disambiguation.
-- Unit tests verify every cell of the 4-state drift matrix, `rewrap-only` prose rewrapping, `line_range` soft warnings, `rejected` upstream change alerts, `:watch` gap detection, private-witness diff redaction, and strict isolation of heuristic recovery from `verify`.
+- Unit tests verify every cell of the 4-state drift matrix, `rewrap-only` prose rewrapping, whole-file anchoring, `rejected` upstream change alerts, `:watch` gap detection, private-witness diff redaction, and strict isolation of heuristic recovery from `verify`.

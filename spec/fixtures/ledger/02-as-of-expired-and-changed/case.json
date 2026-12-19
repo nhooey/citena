@@ -1,0 +1,9 @@
+{
+  "kind": "verify",
+  "mode": "both",
+  "as_of": "2026-01-20",
+  "strict": false,
+  "expected_exit": 1,
+  "expected_ledger_expired": 1,
+  "expected_ledger_changed": 1
+}

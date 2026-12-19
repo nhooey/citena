@@ -1,0 +1,14 @@
+[package]
+name = "verify-pulldown-cmark-parity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "verify-pulldown-cmark-parity"
+path = "../verify-pulldown-cmark-parity.rs"
+
+[dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }
+sha2 = "0.10.9"
+unicode-normalization = "0.1.26"

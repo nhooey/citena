@@ -1,0 +1,14 @@
+schema_version: 1
+id: synth-fixture
+nodes:
+  - id: sum-1
+    kind: synthesize
+    title: Summary
+    prompt: Summarize deterministic builds in one sentence.
+    model: fixture-model
+    params:
+      temperature: 0
+    children:
+      - id: src-1
+        kind: prose
+        body: Keep every build deterministic and offline.

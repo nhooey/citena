@@ -7,8 +7,7 @@
    [citena.graph :as graph]
    [citena.hash :as hash]
    [citena.privacy :as privacy]
-   [citena.schema :as schema]
-   [clojure.string :as string]))
+   [citena.schema :as schema]))
 
 (def provenance-schema-key
   "Root Malli schema key for `PROVENANCE.json`."
@@ -121,30 +120,6 @@
                           (assoc :rejected_alternatives (vec (:rejected_alternatives rec))))]))
                 records)})
 
-(def ^:private free-text-keys
-  #{:text :notes :option :title :description :message})
-
-(defn- scrub-private-strings
-  [data paths placeholder]
-  (if (empty? paths)
-    data
-    (let [scrub-str (fn [s]
-                      (reduce (fn [acc p] (string/replace acc p placeholder)) s paths))
-          scrub (fn scrub [x]
-                  (cond
-                    (map? x)
-                    (reduce-kv (fn [acc k v]
-                                 (assoc acc k (if (and (string? v) (contains? free-text-keys k))
-                                                (scrub-str v)
-                                                (scrub v))))
-                               (empty x)
-                               x)
-
-                    (vector? x) (mapv scrub x)
-                    (sequential? x) (mapv scrub x)
-                    :else x))]
-      (scrub data))))
-
 (defn build-report
   "Constructs a deterministic `:citena/ProvenanceReport` map from
   `resolved-ctx`, redacting all private witnesses and copyrighted excerpts via
@@ -174,7 +149,7 @@
          redacted (privacy/redact-provenance report redact-opts)]
      (if show-private
        redacted
-       (scrub-private-strings redacted priv-paths placeholder)))))
+       (privacy/scrub-private-strings redacted priv-paths placeholder)))))
 
 (defn validate-report
   "Validates a built provenance report against `:citena/ProvenanceReport`."

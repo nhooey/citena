@@ -1,0 +1,11 @@
+{
+  "kind": "verify",
+  "mode": "both",
+  "sources_dir": "sources",
+  "source_id": "policy",
+  "strict": false,
+  "strict_expected_exit": 1,
+  "expected_exit": 0,
+  "expected_drift_status": "fresh",
+  "expected_watch_gaps": 1
+}

@@ -1,0 +1,21 @@
+schema_version: 1
+works:
+  wk-pub:
+    work_id: wk-pub
+    title: Public Spec
+    authors:
+      - A. Researcher
+sources:
+  pub-src:
+    witness:
+      witness_id: w-pub
+      kind: git_span
+      work_id: wk-pub
+      repo: https://example.org/org/spec.git
+      rev: 0123456789abcdef
+      path: spec.md
+  priv-src:
+    witness:
+      witness_id: w-priv
+      kind: local_file
+      path: secret/private-notes.md

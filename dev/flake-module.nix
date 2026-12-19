@@ -17,8 +17,8 @@
       ...
     }:
     let
-      pinnedJdk = pkgs.jdk25;
-      pinnedClojure = pkgs.clojure.override { jdk = pinnedJdk; };
+      toolchain = import ../nix/toolchain.nix { inherit pkgs; };
+      inherit (toolchain) pinnedJdk pinnedClojure;
       cljPkgs = pkgs.extend inputs.clj-nix.overlays.default;
       sentencePerLine = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
       sentencePerLineCheck = pkgs.writeShellApplication {
@@ -45,10 +45,28 @@
           ../.clj-kondo
           ../resources
           ../schemas
+          ../spec
           ../src
           ../test
           ../tools
         ];
+      };
+
+      paritySrc = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../tools/verify-pulldown-cmark-parity.rs
+          ../tools/pulldown-cmark-parity
+        ];
+      };
+
+      pulldownCmarkParity = pkgs.rustPlatform.buildRustPackage {
+        pname = "verify-pulldown-cmark-parity";
+        version = "0.1.0";
+        src = paritySrc;
+        cargoRoot = "tools/pulldown-cmark-parity";
+        buildAndTestSubdir = "tools/pulldown-cmark-parity";
+        cargoLock.lockFile = ../tools/pulldown-cmark-parity/Cargo.lock;
       };
     in
     {
@@ -58,8 +76,30 @@
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
 
+        conformance-cli = pkgs.runCommand "citena-conformance-cli" {
+          inherit depsCache;
+          citenaBin = "${self.packages.${system}.citena}/bin/citena";
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+          ];
+        } (builtins.readFile ../tools/check-conformance-cli);
+
+        pulldown-cmark-parity =
+          pkgs.runCommand "citena-pulldown-cmark-parity"
+            {
+              fixtures = ../spec/fixtures;
+              nativeBuildInputs = [ pulldownCmarkParity ];
+            }
+            ''
+              verify-pulldown-cmark-parity --fixtures "$fixtures"
+              touch "$out"
+            '';
+
         schemas-parity = pkgs.runCommand "citena-schemas-parity" {
           inherit depsCache;
+          citenaBin = "${self.packages.${system}.citena}/bin/citena";
           schemasPackage = self.packages.${system}.schemas;
           src = cljSrc;
           nativeBuildInputs = [
@@ -169,9 +209,12 @@
           rumdl-check.enable = true;
           yamlfmt.enable = true;
         };
-        settings.formatter.markdown-sentence-per-line = {
-          command = lib.getExe sentencePerLineCheck;
-          includes = [ "*.md" ];
+        settings = {
+          global.excludes = [ "spec/fixtures/**" ];
+          formatter.markdown-sentence-per-line = {
+            command = lib.getExe sentencePerLineCheck;
+            includes = [ "*.md" ];
+          };
         };
       };
     };

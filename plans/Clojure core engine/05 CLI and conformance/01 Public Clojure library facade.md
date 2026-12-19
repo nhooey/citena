@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - multi-output-emitters-and-projection-seam
   - four-state-drift-and-heuristic-recovery

@@ -20,11 +20,15 @@ export GITLIBS="${HOME}/.gitlibs"
 export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
 
 exported="${TMPDIR}/exported"
+exported_cli="${TMPDIR}/exported-cli"
 cd "${work}"
 clojure -M -m citena.schema export "${exported}"
+"${citenaBin}" schema export --out "${exported_cli}"
 
 diff -ru "${exported}" "${work}/schemas"
 diff -ru "${exported}" "${schemasPackage}"
+diff -ru "${exported_cli}" "${work}/schemas"
+diff -ru "${exported_cli}" "${schemasPackage}"
 
 # Reject any remote HTTP/HTTPS $id inside exported schemas.
 if jq -es '[recurse | objects | select(has("$id")) | ."$id" | strings | test("^https?://")] | any' \

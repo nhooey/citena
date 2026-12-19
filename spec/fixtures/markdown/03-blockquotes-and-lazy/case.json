@@ -1,0 +1,5 @@
+{
+  "kind": "markdown",
+  "mode": "api",
+  "description": "Blockquotes with multi-line paragraphs, lazy continuations, and nested blockquote prefix stripping."
+}

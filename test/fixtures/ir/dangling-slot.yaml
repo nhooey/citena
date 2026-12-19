@@ -1,0 +1,4 @@
+nodes:
+  - id: bad-slot
+    body: |
+      Missing reference {{ref:does-not-exist}}.

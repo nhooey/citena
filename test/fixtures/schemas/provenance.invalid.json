@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "works": {},
+  "witnesses": {},
+  "nodes": [],
+  "traces_to": [],
+  "author_clusters": {
+    "works": [],
+    "sources": []
+  },
+  "first_party_frontier": {
+    "original": [],
+    "derived": [],
+    "untraced": [],
+    "counts": {
+      "original": 0,
+      "derived": 0,
+      "untraced": 0
+    }
+  },
+  "synthesis": [
+    {
+      "node_id": "summary-1",
+      "status": "bogus-status"
+    }
+  ],
+  "ledgers": [],
+  "unexpected_key": true
+}

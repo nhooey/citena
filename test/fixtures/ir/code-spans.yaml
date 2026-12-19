@@ -1,0 +1,20 @@
+title: Code-span and fenced-code preservation
+citations:
+  - id: real-quote
+    source_id: src-guide
+    mode: transclude
+nodes:
+  - id: slots-demo
+    title: Quote slots
+    children:
+      - id: slots-body
+        body: |
+          Use {{ref:real-quote}} here.
+
+          Literal syntax like `{{ref:not-a-slot}}` and `sha256:0123456789abcdef` in inline code stays untouched.
+
+          ```markdown
+          {{ref:also-not-a-slot}}
+          sha256:fedcba9876543210
+          maintainer_reason: allowed inside fenced code
+          ```

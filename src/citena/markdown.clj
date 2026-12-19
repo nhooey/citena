@@ -8,6 +8,7 @@
    [citena.defaults :as defaults]
    [citena.result :as result])
   (:import
+   (java.io ByteArrayOutputStream)
    (java.nio ByteBuffer)
    (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)
    (java.text Normalizer Normalizer$Form)
@@ -117,6 +118,38 @@
   [^bytes raw-bytes start end]
   (let [[s e] (trim-container-bounds raw-bytes start end)]
     (slice-bytes raw-bytes s e)))
+
+(defn replace-byte-ranges
+  "Applies sorted, non-overlapping `{:byte-start s :byte-end e :replacement str-or-bytes}`
+  edits onto UTF-8 `raw-bytes`, throwing `ex-info` on out-of-bounds, inverted,
+  or overlapping ranges, and returning a freshly allocated `byte[]`."
+  [^bytes raw-bytes edits]
+  (let [out (ByteArrayOutputStream.)
+        total (alength raw-bytes)
+        sorted-edits (sort-by (juxt :byte-start :byte-end) edits)]
+    (loop [cursor 0
+           remaining sorted-edits]
+      (if-let [{:keys [byte-start byte-end replacement]} (first remaining)]
+        (let [s (int byte-start)
+              e (int byte-end)]
+          (when (or (< s 0) (< e s) (> e total) (< s cursor))
+            (throw (ex-info "Invalid or overlapping byte range edit"
+                            {:total total
+                             :cursor cursor
+                             :byte-start s
+                             :byte-end e})))
+          (let [rep-bytes (if (bytes? replacement)
+                            ^bytes replacement
+                            (.getBytes ^String (or replacement "") StandardCharsets/UTF_8))]
+            (when (> s cursor)
+              (.write out raw-bytes cursor (- s cursor)))
+            (when (pos? (alength rep-bytes))
+              (.write out rep-bytes 0 (alength rep-bytes)))
+            (recur e (rest remaining))))
+        (do
+          (when (< cursor total)
+            (.write out raw-bytes cursor (- total cursor)))
+          (.toByteArray out))))))
 
 (defn slugify-heading
   "Computes the canonical cross-language heading slug:

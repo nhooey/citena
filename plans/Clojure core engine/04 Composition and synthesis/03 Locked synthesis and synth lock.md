@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - deterministic-tree-assembly-and-heading-rebasing
 touches:

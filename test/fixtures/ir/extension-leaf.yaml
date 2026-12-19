@@ -1,0 +1,19 @@
+title: Extension leaf document
+origin: derived
+tags:
+  - lint
+nodes:
+  - id: checks
+    title: Checks
+    children:
+      - id: ruff-e501
+        kind: linter_rule
+        rule_name: ruff/E501
+        severity: warn
+        tags:
+          - python
+        reasons:
+          - audience: agent
+            text: Keep lines within the configured formatter width.
+          - audience: maintainer
+            text: Matches repository pyproject settings.

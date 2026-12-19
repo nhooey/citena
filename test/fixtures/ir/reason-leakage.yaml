@@ -1,0 +1,4 @@
+nodes:
+  - id: reason-leak
+    body: |
+      Never put {{maintainer:internal note}} inside agent-facing prose.

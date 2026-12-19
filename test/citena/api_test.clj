@@ -1,0 +1,435 @@
+(ns citena.api-test
+  (:require
+   [citena.anchor :as anchor]
+   [citena.api :as api]
+   [citena.emit.markdown :as emit-md]
+   [citena.hash :as hash]
+   [citena.privacy :as privacy]
+   [citena.result :as result]
+   [citena.synth :as synth]
+   [clojure.string :as string]
+   [clojure.test :refer [deftest is testing]]))
+
+(def ^:private doc-bytes
+  "# Guide\n\nAlways verify claims against primary sources before publishing.\n")
+
+(def ^:private private-doc-bytes
+  "# Internal\n\nSecret internal guidance that must stay redacted.\n")
+
+(defn- anchor-for
+  [source-id path text container span]
+  (let [res (anchor/resolve-anchor text {:container container :span span})]
+    (is (result/ok? res))
+    {:source_id source-id
+     :path path
+     :container container
+     :span span
+     :hashes (:hashes (:value res))}))
+
+(defn- mock-client-project
+  []
+  (let [pub-anchor (anchor-for "pub-guide"
+                               "guide.md"
+                               doc-bytes
+                               {:kind :heading_section :heading_path ["guide"]}
+                               {:exact "Always verify claims against primary sources"
+                                :match_mode :raw_markdown})
+        priv-anchor (anchor-for "priv-note"
+                                "/tmp/secret-notes.md"
+                                private-doc-bytes
+                                {:kind :heading_section :heading_path ["internal"]}
+                                {:exact "Secret internal guidance"
+                                 :match_mode :raw_markdown})]
+    {:sources {:schema_version 1
+               :works {"wk-guide" {:work_id "wk-guide"
+                                   :title "Verification Guide"
+                                   :authors ["A. Author"]}}
+               :sources {"pub-guide" {:witness {:witness_id "w-pub"
+                                                :kind :git_span
+                                                :work_id "wk-guide"
+                                                :repo "https://example.org/org/guide.git"
+                                                :rev "abcdef0123456789"
+                                                :path "guide.md"}
+                                      :container (:container pub-anchor)
+                                      :span (:span pub-anchor)
+                                      :hashes (:hashes pub-anchor)}
+                         "priv-note" {:witness {:witness_id "w-priv"
+                                                :kind :local_file
+                                                :path "/tmp/secret-notes.md"}
+                                      :container (:container priv-anchor)
+                                      :span (:span priv-anchor)
+                                      :hashes (:hashes priv-anchor)}}}
+     :ledger {:schema_version 1
+              :ledger_id "skill-checks"
+              :entries [{:id "obs-1"
+                         :subject "check-rule"
+                         :observed_at "2026-01-01"
+                         :outcome :confirmed
+                         :max_age_days 30
+                         :artifact_hashes {"guide.md" (hash/sha256-string doc-bytes)}
+                         :details {:runs 5 :passed true}}]}
+     :document {:schema_version 1
+                :id "mock-skill"
+                :title "Mock Skill"
+                :nodes [{:id "sec-main"
+                         :kind :section
+                         :title "Core Rules"
+                         :children [{:id "rule-core"
+                                     :kind :prose
+                                     :origin :derived
+                                     :verification_status :verified
+                                     :citations [{:id "g1"
+                                                  :source_id "pub-guide"
+                                                  :mode :transclude}]
+                                     :reasons [{:audience :maintainer
+                                                :text "Pinned to guide.md for auditability."}
+                                               {:audience :agent
+                                                :text "Verify claims before publishing."}]
+                                     :body "Rule: {{ref:g1}}."}
+                                    {:id "rule-priv"
+                                     :kind :prose
+                                     :origin :derived
+                                     :verification_status :verified
+                                     :citations [{:source_id "priv-note"
+                                                  :mode :diverge
+                                                  :notes "Adapted from /tmp/secret-notes.md."}]
+                                     :body "Keep internal constraints private."}
+                                    {:id "lint-kept"
+                                     :kind :linter_rule
+                                     :rule_name "require-sources"
+                                     :omit false
+                                     :agent_reason "Cite authoritative sources."
+                                     :origin :original
+                                     :verification_status :unsupported}
+                                    {:id "lint-dropped"
+                                     :kind :linter_rule
+                                     :rule_name "skip-me"
+                                     :omit true
+                                     :origin :original
+                                     :verification_status :unsupported}
+                                    {:id "rule-heavy"
+                                     :kind :prose
+                                     :origin :original
+                                     :verification_status :unsupported
+                                     :tags ["tier-high"]
+                                     :body "Extra guidance for high-tier models only."}]}
+                        {:id "sec-collapse"
+                         :kind :section
+                         :title "Collapsed Section"
+                         :children [{:id "lint-only-omitted"
+                                     :kind :linter_rule
+                                     :rule_name "invisible"
+                                     :omit true
+                                     :origin :original
+                                     :verification_status :unsupported}]}]}}))
+
+(def ^:private mock-leaf-handlers
+  {:linter_rule
+   {:schema [:map {:closed true}
+             [:rule_name [:string {:min 1}]]
+             [:omit :boolean]
+             [:agent_reason {:optional true} [:string {:min 1}]]]
+    :render-markdown (fn [node _ctx]
+                       (when-not (:omit node)
+                         (str "- **`" (:rule_name node) "`**: "
+                              (or (:agent_reason node) "Enabled."))))}})
+
+(def ^:private mock-detail-schemas
+  {"skill-checks" [:map {:closed true}
+                   [:runs [:int {:min 1}]]
+                   [:passed :boolean]]})
+
+(defn- mock-classifier
+  [node {:keys [tier]}]
+  (when (and (= "low" tier)
+             (some #{"tier-high"} (:tags node)))
+    {:disposition :omitted
+     :reason {:audience :maintainer
+              :text "Pruned for low-tier profile."}}))
+
+(deftest api-in-memory-mock-client-lifecycle-test
+  (let [proj (mock-client-project)
+        store-fn (fn [sid rel]
+                   (case [sid rel]
+                     ["pub-guide" "guide.md"] doc-bytes
+                     ["priv-note" "/tmp/secret-notes.md"] private-doc-bytes
+                     nil))
+        base-opts {:source-store store-fn
+                   :leaf-handlers mock-leaf-handlers
+                   :ledger-detail-schemas mock-detail-schemas
+                   :node-classifier mock-classifier
+                   :ctx {:tier "low"}
+                   :as-of "2026-01-15"}]
+    (testing "load-project validates inputs against schemas and custom extensions"
+      (let [loaded (api/load-project proj base-opts)]
+        (is (result/ok? loaded))
+        (is (some? (get-in loaded [:value :ir])))))
+
+    (testing "rejects invalid ledger detail payload against :ledger-detail-schemas"
+      (let [bad (assoc-in proj [:ledger :entries 0 :details :runs] 0)
+            res (api/load-project bad base-opts)]
+        (is (result/err? res))))
+
+    (testing "verify passes fresh within max_age_days and fails once :as-of expires"
+      (let [fresh-res (api/verify proj base-opts)
+            expired-res (api/verify proj (assoc base-opts :as-of "2026-03-01"))]
+        (is (result/ok? fresh-res))
+        (is (true? (get-in fresh-res [:value :passed?])))
+        (is (= 0 (get-in fresh-res [:value :exit_code])))
+        (is (result/ok? expired-res))
+        (is (false? (get-in expired-res [:value :passed?])))
+        (is (= 1 (get-in expired-res [:value :exit_code])))
+        (is (some #{:ledger-expired} (get-in expired-res [:value :failures])))))
+
+    (testing "build renders :leaf-handlers, collapses empty parent, applies :node-classifier and :primary-output"
+      (let [build-res (api/build proj
+                                 (assoc base-opts
+                                        :primary-output {:path "SKILL.md"
+                                                         :transform (fn [md _ctx]
+                                                                      (str "---\nname: mock-skill\n---\n\n" md))}
+                                        :projectors [(fn [_ctx]
+                                                       {"extra/info.txt" "ok\n"})]))]
+        (is (result/ok? build-res))
+        (let [files (get-in build-res [:value :files])
+              skill-md (get files "SKILL.md")
+              rationale-md (get files "RATIONALE.md")
+              prov-json (get files "PROVENANCE.json")]
+          (is (= ["PROVENANCE.json" "RATIONALE.md" "SKILL.md" "extra/info.txt"]
+                 (vec (keys files))))
+          (is (string/starts-with? skill-md "---\nname: mock-skill\n---\n\n"))
+          (is (string/includes? skill-md "Rule: Always verify claims against primary sources."))
+          (is (string/includes? skill-md "`require-sources`"))
+          (is (not (string/includes? skill-md "skip-me")))
+          (is (not (string/includes? skill-md "Collapsed Section")))
+          (is (not (string/includes? skill-md "high-tier models only")))
+          (is (not (string/includes? skill-md "Pinned to guide.md")))
+          (is (string/includes? rationale-md "Pruned for low-tier profile."))
+          (is (not (string/includes? rationale-md "/tmp/secret-notes.md")))
+          (is (string/includes? rationale-md "[redacted-local-file]"))
+          (is (not (string/includes? prov-json "/tmp/secret-notes.md"))))))
+
+    (testing "supports multi-profile :emit-primary? false with citena.emit.markdown/render"
+      (let [low-res (api/build proj (assoc base-opts :emit-primary? false))
+            high-res (api/compose proj (assoc base-opts :ctx {:tier "high"}))]
+        (is (result/ok? low-res))
+        (is (result/ok? high-res))
+        (is (not (contains? (get-in low-res [:value :files]) "OUTPUT.md")))
+        (let [low-md (emit-md/render (get-in low-res [:value :context]))
+              high-md (emit-md/render (:value high-res))]
+          (is (not (string/includes? low-md "high-tier models only")))
+          (is (string/includes? high-md "high-tier models only")))))
+
+    (testing "drift, recover, provenance, pairs, and export-schemas run cleanly in memory"
+      (let [drifted-store {"pub-guide" {"guide.md" (string/replace doc-bytes "verify claims" "verify ALL claims")}
+                           "priv-note" {"/tmp/secret-notes.md" private-doc-bytes}}
+            drift-res (api/drift proj (assoc base-opts :source-store drifted-store))
+            recover-res (api/recover proj (assoc base-opts :source-store drifted-store))
+            clusters-res (api/provenance proj (assoc base-opts :query :clusters))
+            frontier-res (api/provenance proj (assoc base-opts :query :frontier))
+            blast-res (api/provenance proj (assoc base-opts :query :blast-radius :target "wk-guide"))
+            pairs-res (api/pairs proj base-opts)
+            pairs-raw-res (api/pairs proj (assoc base-opts :show-private true))
+            schemas-res (api/export-schemas)]
+        (is (result/ok? drift-res))
+        (is (= 1 (get-in drift-res [:value :summary :quote-drift])))
+        (is (result/ok? recover-res))
+        (is (false? (get-in recover-res [:value :mutated])))
+        (is (= 1 (count (get-in recover-res [:value :proposals]))))
+        (is (result/ok? clusters-res))
+        (is (= 1 (count (get-in clusters-res [:value :works]))))
+        (is (result/ok? frontier-res))
+        (is (seq (get-in frontier-res [:value :derived])))
+        (is (result/ok? blast-res))
+        (is (some #{"rule-core"} (get-in blast-res [:value :nodes])))
+        (is (result/ok? pairs-res))
+        (is (not (string/includes? (pr-str (:value pairs-res)) "/tmp/secret-notes.md")))
+        (is (result/ok? pairs-raw-res))
+        (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
+        (is (result/ok? schemas-res))
+        (is (= 7 (count (:value schemas-res))))))))
+
+(deftest api-synth-plan-and-lock-in-memory-test
+  (let [proj {:document {:schema_version 1
+                         :id "synth-doc"
+                         :nodes [{:id "s1"
+                                  :kind :synthesize
+                                  :title "Summary"
+                                  :prompt "Summarize rule."
+                                  :model "mock-model"
+                                  :children [{:id "leaf-1"
+                                              :kind :prose
+                                              :body "Keep builds deterministic."}]}]}}
+        plan-res (api/synth-plan proj)
+        lock-res (api/synth-lock proj
+                                 {:synthesizer (fn [{:keys [node-id]}]
+                                                 (str "Synthesized " node-id "."))})]
+    (is (result/ok? plan-res))
+    (is (false? (get-in plan-res [:value :up_to_date?])))
+    (is (result/ok? lock-res))
+    (is (= ["s1"] (get-in lock-res [:value :updated_ids])))
+    (let [locked-proj (assoc proj :synth-lock (get-in lock-res [:value :lock]))
+          verify-res (api/verify locked-proj)
+          build-res (api/build locked-proj)]
+      (is (result/ok? verify-res))
+      (is (true? (get-in verify-res [:value :passed?])))
+      (is (result/ok? build-res))
+      (is (string/includes? (get-in build-res [:value :files "OUTPUT.md"])
+                            "Synthesized s1."))
+      (is (= (synth/canonical-lock-json (get-in lock-res [:value :lock]))
+             (get-in lock-res [:value :lock-json]))))))
+
+(deftest api-review-regressions-test
+  (let [shared-md "# Shared\n\nAlpha excerpt one. Beta excerpt two.\n"
+        c {:kind :heading_section :heading_path ["shared"]}
+        s1 {:exact "Alpha excerpt one" :match_mode :raw_markdown}
+        s2 {:exact "Beta excerpt two" :match_mode :raw_markdown}
+        h1 (:hashes (:value (anchor/resolve-anchor shared-md {:container c :span s1})))
+        h2 (:hashes (:value (anchor/resolve-anchor shared-md {:container c :span s2})))
+        proj {:sources {:schema_version 1
+                        :sources {"shared-src" {:witness {:witness_id "w-sh"
+                                                          :kind :git_span
+                                                          :repo "https://example.org/org/repo.git"
+                                                          :rev "0123456789abcdef"
+                                                          :path "shared.md"}
+                                                :container c
+                                                :span s1
+                                                :hashes h1}}}
+              :document {:schema_version 1
+                         :id "shared-doc"
+                         :nodes [{:id "n1"
+                                  :kind :prose
+                                  :verification_status :verified
+                                  :citations [{:id "c-alpha"
+                                               :source_id "shared-src"
+                                               :mode :transclude}
+                                              {:id "c-beta"
+                                               :source_id "shared-src"
+                                               :span s2
+                                               :hashes h2
+                                               :mode :transclude}]
+                                  :body "First={{ref:c-alpha}}; Second={{ref:c-beta}}."}]}}
+        store {"shared-src" {"shared.md" shared-md}}]
+    (testing "two :transclude citations sharing source_id with distinct :span overlays resolve independently"
+      (let [res (api/build proj {:source-store store})]
+        (is (result/ok? res))
+        (is (string/includes? (get-in res [:value :files "OUTPUT.md"])
+                              "First=Alpha excerpt one; Second=Beta excerpt two."))))
+
+    (testing "containment ex-info returns citena.result error in synth-plan, synth-lock, and provenance"
+      (let [throwing-store (fn [_sid _rel]
+                             (throw (ex-info "Escaped root"
+                                             {:citena/containment-error
+                                              (result/error :sources/path-escape "Escaped root")})))
+            plan-res (api/synth-plan proj {:source-store throwing-store})
+            lock-res (api/synth-lock proj {:source-store throwing-store
+                                           :synthesizer (fn [_] "ok")})
+            prov-res (api/provenance proj {:query :report :source-store throwing-store})]
+        (is (result/err? plan-res))
+        (is (= :sources/path-escape (-> plan-res :errors first :code)))
+        (is (result/err? lock-res))
+        (is (= :sources/path-escape (-> lock-res :errors first :code)))
+        (is (result/err? prov-res))
+        (is (= :sources/path-escape (-> prov-res :errors first :code)))))
+
+    (testing "document node id manifest colliding with standalone citations returns error"
+      (let [colliding {:citations {:schema_version 1
+                                   :citations [{:source_id "shared-src"
+                                                :mode :diverge}]}
+                       :sources (:sources proj)
+                       :document {:schema_version 1
+                                  :id "collide"
+                                  :nodes [{:id "manifest"
+                                           :kind :prose
+                                           :body "Colliding id."}]}}
+            res (api/load-project colliding)]
+        (is (result/err? res))
+        (is (= :api/manifest-id-collision (-> res :errors first :code)))))
+
+    (testing "ensure-loaded re-validates when :strict? escalates from false to true"
+      (let [uncited-verified {:document {:schema_version 1
+                                         :id "strict-doc"
+                                         :nodes [{:id "v1"
+                                                  :kind :prose
+                                                  :verification_status :verified
+                                                  :body "No citations."}]}}
+            loaded (api/load-project uncited-verified {:strict? false})
+            escalated (api/verify (:value loaded) {:strict? true})]
+        (is (result/ok? loaded))
+        (is (result/err? escalated))))
+
+    (testing "parent :unverified status with cited child is not stripped"
+      (let [parent-unverified {:sources (:sources proj)
+                               :document {:schema_version 1
+                                          :id "parent-doc"
+                                          :nodes [{:id "sec-1"
+                                                   :kind :section
+                                                   :title "Parent"
+                                                   :verification_status :unverified
+                                                   :children [{:id "child-1"
+                                                               :kind :prose
+                                                               :verification_status :verified
+                                                               :citations [{:source_id "shared-src"
+                                                                            :mode :diverge}]
+                                                               :body "Cited child."}]}]}}
+            loaded (api/load-project parent-unverified {:strict? true})]
+        (is (result/ok? loaded))
+        (is (= :unverified (get-in loaded [:value :graph :nodes "sec-1" :verification_status])))))
+
+    (testing "private paths in free-text fields (including :claim) are scrubbed uniformly"
+      (let [secret-path "/tmp/ultra-secret-guidance.md"
+            secret-md "# Secret\n\nPrivate note body.\n"
+            sc {:kind :heading_section :heading_path ["secret"]}
+            ss {:exact "Private note body" :match_mode :raw_markdown}
+            sh (:hashes (:value (anchor/resolve-anchor secret-md {:container sc :span ss})))
+            priv-proj {:sources {:schema_version 1
+                                 :sources {"priv-src" {:witness {:witness_id "w-priv"
+                                                                 :kind :local_file
+                                                                 :path secret-path}
+                                                       :container sc
+                                                       :span ss
+                                                       :hashes sh}}}
+                       :document {:schema_version 1
+                                  :id "priv-doc"
+                                  :nodes [{:id "syn-priv"
+                                           :kind :synthesize
+                                           :title (str "Summary of " secret-path)
+                                           :prompt (str "Check " secret-path)
+                                           :model "mock"
+                                           :children [{:id "c-priv"
+                                                       :kind :prose
+                                                       :title (str "Rule from " secret-path)
+                                                       :verification_status :verified
+                                                       :citations [{:source_id "priv-src"
+                                                                    :mode :diverge
+                                                                    :notes (str "See " secret-path)}]
+                                                       :body "Public rule summary."}]}]}}
+            priv-store {"priv-src" {secret-path secret-md}}
+            drifted-store {"priv-src" {secret-path "# Secret\n\nChanged private body.\n"}}
+            pairs-res (api/pairs priv-proj)
+            clusters-res (api/provenance priv-proj {:query :clusters})
+            blast-res (api/provenance priv-proj {:query :blast-radius :target "priv-src"})
+            report-res (api/provenance priv-proj {:query :report})
+            verify-res (api/verify priv-proj {:source-store priv-store})
+            drift-res (api/drift priv-proj {:source-store drifted-store})
+            recover-res (api/recover priv-proj {:source-store drifted-store})
+            plan-res (api/synth-plan priv-proj {:source-store priv-store})
+            lock-res (api/synth-lock priv-proj {:source-store priv-store
+                                                :synthesizer (fn [_] "Clean summary.")})]
+        (doseq [[label res] [["pairs" pairs-res]
+                             ["clusters" clusters-res]
+                             ["blast-radius" blast-res]
+                             ["report" report-res]
+                             ["verify" verify-res]
+                             ["drift" drift-res]
+                             ["recover" recover-res]
+                             ["synth-plan" plan-res]
+                             ["synth-lock" lock-res]]]
+          (is (result/ok? res) label)
+          (is (not (string/includes? (pr-str (:value res)) secret-path))
+              (str "Leaked secret path in " label)))
+        (is (some #(string/includes? (str (:notes %)) "[redacted-local-file]")
+                  (get-in pairs-res [:value :pairs])))
+        (is (= {:claim "Derived from [redacted-local-file]"}
+               (privacy/scrub-private-strings {:claim (str "Derived from " secret-path)}
+                                              [secret-path]
+                                              "[redacted-local-file]")))))))

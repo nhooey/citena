@@ -1,0 +1,16 @@
+schema_version: 1
+id: classifier-fixture
+title: Classifier Fixture
+nodes:
+  - id: main
+    kind: section
+    title: Guidance
+    children:
+      - id: always-on
+        kind: prose
+        body: Universal rule.
+      - id: tier-only
+        kind: prose
+        tags:
+          - tier-high
+        body: High-tier detail only.

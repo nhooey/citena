@@ -1,0 +1,22 @@
+schema_version: 1
+sources:
+  policy:
+    witness:
+      witness_id: w-policy
+      kind: git_span
+      repo: https://example.org/org/policy.git
+      rev: 0123456789abcdef
+      path: policy.md
+    container:
+      kind: fenced_code
+      heading_path:
+        - policy
+      index: 0
+    span:
+      exact: echo one
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:3c25f5b1b2cafd9961e83f3aaa11710e5d318d25bea8f6072d89ebe47a19a732
+      container_exact_sha256: sha256:00eb3dc7df89e33949789b2070c22f488de305a8350745fce6f02cee6795274b
+      container_norm_sha256: sha256:00eb3dc7df89e33949789b2070c22f488de305a8350745fce6f02cee6795274b
+      quote_sha256: sha256:5d103558eaead1115ccc8d98a33ccff8bb622fde768a7cfcef2cc9f7cf455f49

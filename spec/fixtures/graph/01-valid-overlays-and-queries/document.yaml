@@ -1,0 +1,27 @@
+schema_version: 1
+id: graph-demo
+nodes:
+  - id: n-base
+    kind: prose
+    origin: derived
+    verification_status: verified
+    citations:
+      - source_id: pub-src
+        mode: cite
+    body: Public derived rule.
+  - id: n-priv
+    kind: prose
+    origin: derived
+    verification_status: verified
+    traces_to:
+      - n-base
+    citations:
+      - source_id: priv-src
+        mode: diverge
+        notes: Based on secret/private-notes.md notes.
+    body: Private-witness derived rule.
+  - id: n-unsup
+    kind: prose
+    origin: original
+    verification_status: unsupported
+    body: Original unsupported heuristic.

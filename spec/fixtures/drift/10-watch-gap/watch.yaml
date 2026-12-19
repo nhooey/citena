@@ -1,0 +1,7 @@
+- source_id: policy
+  patterns:
+    - "docs/**/*.md"
+  pinned_paths:
+    - docs/policy.md
+  pinned_hashes:
+    docs/policy.md: sha256:ee2f939dc4453410376325fb3d84d828342b42ec75cd639f782fc1c1121adbcb

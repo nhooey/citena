@@ -52,16 +52,48 @@
           ...
         }:
         let
+          toolchain = import ./nix/toolchain.nix { inherit pkgs; };
+
+          citenaSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./deps.edn
+              ./deps-lock.json
+              ./resources
+              ./src
+            ];
+          };
+
+          citena-jvm = clj-nix.lib.mkCljApp {
+            inherit pkgs;
+            modules = [
+              {
+                jdk = toolchain.pinnedJdk;
+                projectSrc = citenaSrc;
+                name = "io.github.nhooey/citena";
+                version = "0.1.0";
+                main-ns = "citena.cli";
+                customJdk.enable = false;
+                nativeImage.enable = false;
+              }
+            ];
+          };
+
           schemasSrc = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.fileFilter (file: file.hasExt "json") ./schemas;
           };
         in
         {
-          packages.schemas = pkgs.runCommand "citena-schemas" { src = schemasSrc; } ''
-            mkdir -p "$out"
-            cp "$src"/schemas/*.schema.json "$out/"
-          '';
+          packages = {
+            inherit citena-jvm;
+            citena = citena-jvm;
+            default = citena-jvm;
+            schemas = pkgs.runCommand "citena-schemas" { src = schemasSrc; } ''
+              mkdir -p "$out"
+              cp "$src"/schemas/*.schema.json "$out/"
+            '';
+          };
         };
     };
 }

@@ -1,0 +1,16 @@
+schema_version: 1
+sources:
+  cfg:
+    witness:
+      witness_id: w-cfg
+      kind: git_span
+      repo: https://example.org/org/policy.git
+      rev: 0123456789abcdef
+      path: config.toml
+    span:
+      start: "mode = "
+      end: "true"
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:c01b8eaedb46f69f7436b08650523b7f0685e713655c4ee12795ac59e8ed682b
+      quote_sha256: sha256:40ce251f4b05c32bb397f4246682804590091f4b6b667e211c74250a5ad47248

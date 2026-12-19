@@ -1,0 +1,25 @@
+schema_version: 1
+id: leaf-collapse
+title: Leaf Handler Collapse
+nodes:
+  - id: kept-sec
+    kind: section
+    title: Kept
+    children:
+      - id: rule-keep
+        kind: linter_rule
+        rule_name: require-offline
+        omit: false
+        agent_reason: Always run offline.
+  - id: empty-sec
+    kind: section
+    title: Should Collapse
+    children:
+      - id: nested-empty
+        kind: section
+        title: Nested Empty
+        children:
+          - id: rule-omit
+            kind: linter_rule
+            rule_name: drop-me
+            omit: true

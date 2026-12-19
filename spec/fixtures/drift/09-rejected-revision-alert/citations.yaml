@@ -1,0 +1,9 @@
+schema_version: 1
+disposition: rejected
+reasons:
+  - audience: maintainer
+    text: Rejected prior wording due to ambiguity.
+citations:
+  - source_id: policy
+    mode: diverge
+    disposition: rejected

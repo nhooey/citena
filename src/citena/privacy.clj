@@ -4,7 +4,8 @@
 
   Default flags and placeholders come from `resources/citena/defaults.yaml`."
   (:require
-   [citena.defaults :as defaults]))
+   [citena.defaults :as defaults]
+   [clojure.string :as string]))
 
 (def ^:private path-fields
   [:path "path"])
@@ -194,6 +195,34 @@
      (if show-private
        data
        (redact-tree data resolved false false false)))))
+
+(def free-text-scrub-keys
+  "Free-text map keys scrubbed of private witness paths when redacting outputs."
+  #{:text :notes :option :title :description :message :claim
+    "text" "notes" "option" "title" "description" "message" "claim"})
+
+(defn scrub-private-strings
+  "Replaces every collected private path in `paths` inside free-text string
+  fields (`free-text-scrub-keys`) throughout `data` with `placeholder`."
+  [data paths placeholder]
+  (if (empty? paths)
+    data
+    (let [scrub-str (fn [s]
+                      (reduce (fn [acc p] (string/replace acc p placeholder)) s paths))
+          scrub (fn scrub [x]
+                  (cond
+                    (map? x)
+                    (reduce-kv (fn [acc k v]
+                                 (assoc acc k (if (and (string? v) (contains? free-text-scrub-keys k))
+                                                (scrub-str v)
+                                                (scrub v))))
+                               (empty x)
+                               x)
+
+                    (vector? x) (mapv scrub x)
+                    (sequential? x) (mapv scrub x)
+                    :else x))]
+      (scrub data))))
 
 (defn collect-private-paths
   "Collects all distinct non-empty string `:path` values across private

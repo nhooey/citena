@@ -1,0 +1,12 @@
+{
+  "kind": "verify",
+  "mode": "both",
+  "sources_dir": "sources",
+  "source_id": "policy",
+  "strict": false,
+  "strict_expected_exit": 1,
+  "expected_exit": 0,
+  "expected_drift_status": "context-drift",
+  "expected_reason": "semantic-edit",
+  "expected_rewrap_only": false
+}

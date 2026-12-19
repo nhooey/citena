@@ -1,0 +1,6 @@
+{
+  "kind": "markdown",
+  "mode": "api",
+  "line_endings": "crlf",
+  "description": "Multi-byte UTF-8 (emoji, smart quotes, em-dash, CJK), CRLF line endings materialized deterministically from source.md, trailing spaces, and trailing blank inter-section lines."
+}

@@ -1,0 +1,23 @@
+schema_version: 1
+id: compose-rebase
+title: Rebase Fixture
+nodes:
+  - id: top
+    kind: section
+    title: Root
+    children:
+      - id: child
+        kind: prose
+        body: |
+          Setext Title
+          ============
+
+          ```bash
+          # keep comment untouched
+          echo ok
+          ```
+
+          Subheading
+          ----------
+
+          # ATX Inside Child

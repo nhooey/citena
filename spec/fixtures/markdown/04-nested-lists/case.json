@@ -1,0 +1,5 @@
+{
+  "kind": "markdown",
+  "mode": "api",
+  "description": "Tight nested bullet and ordered lists with logical paragraph container parity across commonmark-java and pulldown-cmark."
+}

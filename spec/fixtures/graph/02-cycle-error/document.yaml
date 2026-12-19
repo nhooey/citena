@@ -1,0 +1,13 @@
+schema_version: 1
+id: cycle-demo
+nodes:
+  - id: alpha
+    kind: prose
+    traces_to:
+      - beta
+    body: Alpha depends on beta.
+  - id: beta
+    kind: prose
+    traces_to:
+      - alpha
+    body: Beta depends on alpha.

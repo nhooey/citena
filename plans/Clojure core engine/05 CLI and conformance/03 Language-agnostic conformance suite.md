@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - thin-cli-shell-and-source-resolution
 touches:

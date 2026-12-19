@@ -1,0 +1,15 @@
+schema_version: 1
+ledger_id: obs-failed
+entries:
+  - id: e-changed
+    observed_at: 2026-01-01
+    outcome: changed
+    max_age_days: 30
+    artifact_hashes:
+      tool.bin: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - id: e-expired
+    observed_at: 2026-01-01
+    outcome: confirmed
+    max_age_days: 10
+    artifact_hashes:
+      tool.bin: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

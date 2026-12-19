@@ -38,4 +38,5 @@ schema:
     - provenance
 synthesis:
   lock_path: synth.lock.json
+  max_stdout_bytes: 16777216
   timeout_seconds: 60

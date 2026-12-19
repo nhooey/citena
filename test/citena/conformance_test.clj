@@ -1,0 +1,448 @@
+(ns citena.conformance-test
+  "Language-agnostic conformance suite runner discovering every standalone
+  fixture directory under `spec/fixtures/`.
+
+  Runs every fixture in-process against `citena.api` during `clojure -M:test`
+  and runs every CLI-compatible fixture against an explicit `--bin <path>`
+  argument when invoked via
+  `clojure -Sdeps '{:paths [\"src\" \"resources\" \"test\"]}' -M -m citena.conformance-test`."
+  (:require
+   [cheshire.core :as json]
+   [citena.api :as api]
+   [citena.hash :as hash]
+   [citena.markdown :as md]
+   [citena.markdown.commonmark :as cm]
+   [citena.result :as result]
+   [citena.shell.fs :as fs]
+   [citena.shell.sources :as sources]
+   [clojure.java.io :as io]
+   [clojure.string :as string]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.io ByteArrayOutputStream File)
+   (java.nio.charset StandardCharsets)
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
+   (java.util List)))
+
+(def ^:private default-fixtures-dir "spec/fixtures")
+
+(defn- discover-fixture-dirs
+  [fixtures-dir]
+  (let [root (io/file fixtures-dir)]
+    (->> (file-seq root)
+         (filter #(= "case.json" (.getName ^File %)))
+         (map #(.getParentFile ^File %))
+         (sort-by #(.getPath ^File %))
+         vec)))
+
+(defn- read-case
+  [^File dir]
+  (json/parse-string (slurp (io/file dir "case.json") :encoding "UTF-8") true))
+
+(def ^:private mock-leaf-handlers
+  {:linter_rule
+   {:schema [:map {:closed true}
+             [:rule_name [:string {:min 1}]]
+             [:omit :boolean]
+             [:agent_reason {:optional true} [:string {:min 1}]]]
+    :render-markdown (fn [node _ctx]
+                       (when-not (:omit node)
+                         (str "- **`" (:rule_name node) "`**: "
+                              (or (:agent_reason node) "Enabled."))))}})
+
+(defn- mock-classifier
+  [node {:keys [tier]}]
+  (when (and (= "low" tier)
+             (some #{"tier-high"} (:tags node)))
+    {:disposition :omitted
+     :reason {:audience :maintainer
+              :text "Pruned for low-tier profile."}}))
+
+(defn- extension-opts
+  [ext-name]
+  (case ext-name
+    "mock-client"
+    {:leaf-handlers mock-leaf-handlers
+     :primary-output {:path "SKILL.md"
+                      :transform (fn [md _ctx]
+                                   (str "---\nname: conformance-skill\n---\n\n" md))}}
+
+    "mock-client-low"
+    {:leaf-handlers mock-leaf-handlers
+     :node-classifier mock-classifier
+     :ctx {:tier "low"}
+     :primary-output {:path "SKILL.md"
+                      :transform (fn [md _ctx]
+                                   (str "---\nname: conformance-skill\n---\n\n" md))}}
+
+    {}))
+
+(defn- load-fixture-inputs
+  [^File dir case-spec]
+  (let [proj-res (fs/read-project-dir (.getPath dir) {})
+        _ (when (result/err? proj-res)
+            (throw (ex-info (str "Failed reading fixture " (.getPath dir))
+                            {:errors (:errors proj-res)})))
+        sources-dir (when-let [rel (:sources_dir case-spec)]
+                      (.getPath (io/file dir rel)))
+        source-id (:source_id case-spec)
+        store-res (if (and sources-dir source-id)
+                    (sources/open-source-store [(str source-id "=" sources-dir)]
+                                               {:include-inventory? true})
+                    (result/ok {:source-store nil :inventory {}}))
+        _ (when (result/err? store-res)
+            (throw (ex-info (str "Failed opening fixture sources " (.getPath dir))
+                            {:errors (:errors store-res)})))]
+    {:raw-project (:value proj-res)
+     :sources-dir sources-dir
+     :source-store (:source-store (:value store-res))
+     :source-inventory (:inventory (:value store-res))}))
+
+(defn- materialize-source-bytes
+  [^File source-file case-spec]
+  (let [raw (Files/readAllBytes (.toPath source-file))]
+    (if (= "crlf" (:line_endings case-spec))
+      (-> (String. raw StandardCharsets/UTF_8)
+          (string/replace "\r\n" "\n")
+          (string/replace "\r" "\n")
+          (string/replace "\n" "\r\n")
+          (.getBytes StandardCharsets/UTF_8))
+      raw)))
+
+(defn- markdown-container-rows
+  [^File source-file case-spec]
+  (let [parser (cm/parser)
+        raw (materialize-source-bytes source-file case-spec)
+        res (md/parse-containers parser raw)]
+    (assert (result/ok? res) (str "Failed parsing " (.getPath source-file)))
+    (mapv (fn [c]
+            (string/join "\t"
+                         [(name (:kind c))
+                          (string/join "/" (:heading-path c))
+                          (or (:index c) "")
+                          (or (:lang c) "")
+                          (:byte-start c)
+                          (:byte-end c)
+                          (hash/sha256-bytes (:raw-bytes c))
+                          (hash/container-norm-sha256 (:kind c) (:text c))
+                          (hash/sha256-string (:rendered-text c))]))
+          (:value res))))
+
+(defn- check-verify-result
+  [label case-spec res]
+  (if (result/err? res)
+    (do
+      (is (= 1 (:expected_exit case-spec)) (str label " unexpected error: " (pr-str (:errors res))))
+      (when-let [code (:expected_error_code case-spec)]
+        (is (some #(= code (name (:code %))) (:errors res))
+            (str label " expected error code " code ", got " (pr-str (:errors res))))))
+    (let [v (:value res)]
+      (is (= (:expected_exit case-spec) (:exit_code v)) (str label " exit_code"))
+      (when-let [st (:expected_drift_status case-spec)]
+        (is (= (keyword st) (get-in v [:drift :results 0 :status])) (str label " drift status")))
+      (when-let [rsn (:expected_reason case-spec)]
+        (is (= (keyword rsn) (get-in v [:drift :results 0 :reason])) (str label " drift reason")))
+      (when (contains? case-spec :expected_rewrap_only)
+        (is (= (:expected_rewrap_only case-spec) (get-in v [:drift :results 0 :rewrap_only]))
+            (str label " rewrap_only")))
+      (when (contains? case-spec :expected_rejected_alerts)
+        (is (= (:expected_rejected_alerts case-spec) (get-in v [:drift :summary :rejected_alerts]))
+            (str label " rejected_alerts")))
+      (when (contains? case-spec :expected_watch_gaps)
+        (is (= (:expected_watch_gaps case-spec) (get-in v [:drift :summary :watch_gaps]))
+            (str label " watch_gaps")))
+      (when-let [sst (:expected_synth_status case-spec)]
+        (is (= (keyword sst) (get-in v [:synth :results 0 :status]))
+            (str label " synth status")))
+      (when (contains? case-spec :expected_ledger_expired)
+        (is (= (:expected_ledger_expired case-spec) (get-in v [:ledgers 0 :summary :expired]))
+            (str label " ledger expired")))
+      (when (contains? case-spec :expected_ledger_changed)
+        (is (= (:expected_ledger_changed case-spec) (get-in v [:ledgers 0 :summary :changed]))
+            (str label " ledger changed"))))))
+
+(defn- run-in-process-fixture!
+  [^File dir]
+  (let [label (.getPath dir)
+        case-spec (read-case dir)]
+    (testing label
+      (case (:kind case-spec)
+        "markdown"
+        (let [expected (->> (slurp (io/file dir "containers.expected.tsv") :encoding "UTF-8")
+                            string/split-lines
+                            (remove string/blank?)
+                            vec)
+              actual (markdown-container-rows (io/file dir "source.md") case-spec)]
+          (is (= expected actual) (str label " markdown container parity mismatch")))
+
+        "verify"
+        (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
+              base-opts (cond-> {:strict? (boolean (:strict case-spec))
+                                 :show-private (boolean (:show_private case-spec))
+                                 :source-store source-store
+                                 :source-inventory source-inventory}
+                          (some? (:as_of case-spec)) (assoc :as-of (:as_of case-spec)))
+              res (api/verify raw-project base-opts)]
+          (check-verify-result label case-spec res)
+          (when (contains? case-spec :strict_expected_exit)
+            (let [strict-res (api/verify raw-project (assoc base-opts :strict? true))]
+              (is (result/ok? strict-res) label)
+              (is (= (:strict_expected_exit case-spec) (get-in strict-res [:value :exit_code]))
+                  (str label " strict exit_code")))))
+
+        "build"
+        (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
+              opts (merge {:source-store source-store
+                           :source-inventory source-inventory
+                           :require-synth? true}
+                          (extension-opts (:extensions case-spec)))
+              res (api/build raw-project opts)]
+          (is (result/ok? res) (str label " build error: " (pr-str (:errors res))))
+          (when (result/ok? res)
+            (let [files (get-in res [:value :files])]
+              (when-let [exp-files (:expected_files case-spec)]
+                (is (= (vec (sort exp-files)) (vec (keys files))) (str label " emitted files")))
+              (doseq [[fname needles] (:file_contains case-spec)]
+                (let [content (get files (name fname) "")]
+                  (doseq [needle needles]
+                    (is (string/includes? content needle)
+                        (str label " " (name fname) " missing " (pr-str needle))))))
+              (doseq [[fname needles] (:file_not_contains case-spec)]
+                (let [content (get files (name fname) "")]
+                  (doseq [needle needles]
+                    (is (not (string/includes? content needle))
+                        (str label " " (name fname) " unexpectedly contained " (pr-str needle)))))))))
+
+        "graph"
+        (let [{:keys [raw-project]} (load-fixture-inputs dir case-spec)
+              clusters (api/provenance raw-project {:query :clusters})
+              frontier (api/provenance raw-project {:query :frontier})
+              blast (api/provenance raw-project {:query :blast-radius
+                                                 :target (:blast_radius_target case-spec)})
+              report (api/provenance raw-project {:query :report})
+              pairs-res (api/pairs raw-project {})
+              build-res (api/build raw-project {})]
+          (is (result/ok? clusters) label)
+          (is (result/ok? frontier) label)
+          (is (result/ok? blast) label)
+          (is (result/ok? report) label)
+          (is (result/ok? pairs-res) label)
+          (is (result/ok? build-res) label)
+          (is (= (:expected_work_clusters case-spec) (count (get-in clusters [:value :works]))) label)
+          (is (= (:expected_frontier case-spec) (dissoc (:value frontier) :counts)) label)
+          (is (= (:expected_blast_nodes case-spec) (get-in blast [:value :nodes])) label)
+          (doseq [secret (:must_not_contain case-spec)]
+            (doseq [[artifact text] [["PROVENANCE.json" (get-in report [:value :json])]
+                                     ["RATIONALE.md" (get-in build-res [:value :files "RATIONALE.md"])]
+                                     ["pairs" (pr-str (:value pairs-res))]
+                                     ["clusters" (pr-str (:value clusters))]
+                                     ["blast-radius" (pr-str (:value blast))]]]
+              (is (not (string/includes? (or text "") secret))
+                  (str label " leaked " secret " in " artifact)))))
+
+        (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
+                        {:dir label}))))))
+
+(deftest conformance-suite-in-process-test
+  (let [dirs (discover-fixture-dirs default-fixtures-dir)]
+    (is (seq dirs) "Expected conformance fixtures under spec/fixtures/")
+    (doseq [dir dirs]
+      (run-in-process-fixture! dir))))
+
+(defn- exec-bin
+  [argv]
+  (let [pb (ProcessBuilder. ^List (mapv str argv))
+        proc (.start pb)
+        out-baos (ByteArrayOutputStream.)
+        err-baos (ByteArrayOutputStream.)
+        out-f (future (.transferTo (.getInputStream proc) out-baos))
+        err-f (future (.transferTo (.getErrorStream proc) err-baos))
+        code (.waitFor proc)]
+    @out-f
+    @err-f
+    {:exit code
+     :out (String. (.toByteArray out-baos) StandardCharsets/UTF_8)
+     :err (String. (.toByteArray err-baos) StandardCharsets/UTF_8)}))
+
+(defn- delete-tree!
+  [^File root]
+  (when (.exists root)
+    (doseq [^File f (reverse (file-seq root))]
+      (.delete f))))
+
+(defn- assert-eq!
+  [msg expected actual]
+  (when (not= expected actual)
+    (throw (ex-info msg {:expected expected :actual actual}))))
+
+(defn- run-cli-fixture!
+  [bin-path ^File dir]
+  (let [label (.getPath dir)
+        case-spec (read-case dir)
+        source-args (if (and (:sources_dir case-spec) (:source_id case-spec))
+                      ["--source" (str (:source_id case-spec) "=" (.getPath (io/file dir (:sources_dir case-spec))))]
+                      [])]
+    (case (:kind case-spec)
+      "verify"
+      (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
+                              source-args
+                              (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
+                              (when (:strict case-spec) ["--strict"]))
+            res (exec-bin base-args)
+            parsed (json/parse-string (:out res) true)]
+        (assert-eq! (str "CLI verify exit mismatch in " label)
+                    (:expected_exit case-spec)
+                    (:exit res))
+        (if (contains? case-spec :expected_error_code)
+          (when-not (some #(= (:expected_error_code case-spec)
+                              (when-let [c (:code %)] (name (keyword c))))
+                          (:errors parsed))
+            (throw (ex-info (str "CLI verify error code mismatch in " label)
+                            {:expected (:expected_error_code case-spec) :actual parsed})))
+          (do
+            (assert-eq! (str "CLI verify exit_code mismatch in " label)
+                        (:expected_exit case-spec)
+                        (:exit_code parsed))
+            (when (contains? case-spec :expected_drift_status)
+              (assert-eq! (str "CLI verify drift status mismatch in " label)
+                          (:expected_drift_status case-spec)
+                          (get-in parsed [:drift :results 0 :status])))
+            (when (contains? case-spec :expected_reason)
+              (assert-eq! (str "CLI verify drift reason mismatch in " label)
+                          (:expected_reason case-spec)
+                          (get-in parsed [:drift :results 0 :reason])))
+            (when (contains? case-spec :expected_rewrap_only)
+              (assert-eq! (str "CLI verify rewrap_only mismatch in " label)
+                          (:expected_rewrap_only case-spec)
+                          (get-in parsed [:drift :results 0 :rewrap_only])))
+            (when (contains? case-spec :expected_rejected_alerts)
+              (assert-eq! (str "CLI verify rejected_alerts mismatch in " label)
+                          (:expected_rejected_alerts case-spec)
+                          (get-in parsed [:drift :summary :rejected_alerts])))
+            (when (contains? case-spec :expected_watch_gaps)
+              (assert-eq! (str "CLI verify watch_gaps mismatch in " label)
+                          (:expected_watch_gaps case-spec)
+                          (get-in parsed [:drift :summary :watch_gaps])))
+            (when (contains? case-spec :expected_synth_status)
+              (assert-eq! (str "CLI verify synth status mismatch in " label)
+                          (:expected_synth_status case-spec)
+                          (get-in parsed [:synth :results 0 :status])))
+            (when (contains? case-spec :expected_ledger_expired)
+              (assert-eq! (str "CLI verify ledger expired mismatch in " label)
+                          (:expected_ledger_expired case-spec)
+                          (get-in parsed [:ledgers 0 :summary :expired])))
+            (when (contains? case-spec :expected_ledger_changed)
+              (assert-eq! (str "CLI verify ledger changed mismatch in " label)
+                          (:expected_ledger_changed case-spec)
+                          (get-in parsed [:ledgers 0 :summary :changed])))))
+        (when (contains? case-spec :strict_expected_exit)
+          (let [strict-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json" "--strict"]
+                                    source-args
+                                    (when (:as_of case-spec) ["--as-of" (:as_of case-spec)]))
+                s-res (exec-bin strict-args)]
+            (assert-eq! (str "CLI verify --strict exit mismatch in " label)
+                        (:strict_expected_exit case-spec)
+                        (:exit s-res)))))
+
+      "build"
+      (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-out-" (into-array FileAttribute [])))]
+        (try
+          (let [args (concat [bin-path "build" "--project" (.getPath dir) "--out" (.getPath out-dir)]
+                             source-args)
+                res (exec-bin args)]
+            (assert-eq! (str "CLI build exit mismatch in " label)
+                        (:expected_exit case-spec)
+                        (:exit res))
+            (when-let [exp-files (:expected_files case-spec)]
+              (let [root-path (.toPath out-dir)
+                    actual-files (->> (file-seq out-dir)
+                                      (filter #(.isFile ^File %))
+                                      (map #(str (.relativize root-path (.toPath ^File %))))
+                                      sort
+                                      vec)]
+                (assert-eq! (str "CLI build expected_files mismatch in " label)
+                            (vec (sort exp-files))
+                            actual-files)))
+            (doseq [[fname needles] (:file_contains case-spec)]
+              (let [content (slurp (io/file out-dir (name fname)) :encoding "UTF-8")]
+                (doseq [needle needles]
+                  (when-not (string/includes? content needle)
+                    (throw (ex-info (str "CLI build missing text in " label)
+                                    {:file (name fname) :needle needle}))))))
+            (doseq [[fname needles] (:file_not_contains case-spec)]
+              (let [f (io/file out-dir (name fname))
+                    content (if (.exists f) (slurp f :encoding "UTF-8") "")]
+                (doseq [needle needles]
+                  (when (string/includes? content needle)
+                    (throw (ex-info (str "CLI build unexpectedly contained text in " label)
+                                    {:file (name fname) :needle needle})))))))
+          (finally
+            (delete-tree! out-dir))))
+
+      "graph"
+      (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-graph-" (into-array FileAttribute [])))]
+        (try
+          (let [rep (exec-bin [bin-path "provenance" "--project" (.getPath dir) "--query" "report"])
+                clu (exec-bin [bin-path "provenance" "--project" (.getPath dir) "--query" "clusters" "--format" "json"])
+                fro (exec-bin [bin-path "provenance" "--project" (.getPath dir) "--query" "frontier" "--format" "json"])
+                bla (exec-bin [bin-path "provenance" "--project" (.getPath dir) "--query" "blast-radius"
+                               "--target" (:blast_radius_target case-spec) "--format" "json"])
+                prs (exec-bin [bin-path "pairs" "--project" (.getPath dir) "--format" "json"])
+                bld (exec-bin [bin-path "build" "--project" (.getPath dir) "--out" (.getPath out-dir)])]
+            (doseq [[name-s r] [["report" rep] ["clusters" clu] ["frontier" fro]
+                                ["blast-radius" bla] ["pairs" prs] ["build" bld]]]
+              (assert-eq! (str "CLI graph " name-s " exit mismatch in " label)
+                          (:expected_exit case-spec)
+                          (:exit r)))
+            (let [clu-json (json/parse-string (:out clu) true)
+                  fro-json (json/parse-string (:out fro) true)
+                  bla-json (json/parse-string (:out bla) true)]
+              (assert-eq! (str "CLI graph work clusters mismatch in " label)
+                          (:expected_work_clusters case-spec)
+                          (count (:works clu-json)))
+              (assert-eq! (str "CLI graph frontier mismatch in " label)
+                          (:expected_frontier case-spec)
+                          (dissoc fro-json :counts))
+              (assert-eq! (str "CLI graph blast-radius mismatch in " label)
+                          (:expected_blast_nodes case-spec)
+                          (:nodes bla-json)))
+            (doseq [secret (:must_not_contain case-spec)]
+              (doseq [[name-s text] [["report" (:out rep)]
+                                     ["clusters" (:out clu)]
+                                     ["frontier" (:out fro)]
+                                     ["blast-radius" (:out bla)]
+                                     ["pairs" (:out prs)]
+                                     ["RATIONALE.md" (slurp (io/file out-dir "RATIONALE.md") :encoding "UTF-8")]]]
+                (when (string/includes? text secret)
+                  (throw (ex-info (str "CLI graph leaked private path in " label)
+                                  {:artifact name-s :secret secret}))))))
+          (finally
+            (delete-tree! out-dir))))
+
+      nil)))
+
+(defn -main
+  "Standalone CLI conformance entrypoint: `--bin <path> [--fixtures <dir>]`."
+  [& args]
+  (let [opts (loop [rem args
+                    acc {:fixtures default-fixtures-dir}]
+               (cond
+                 (empty? rem) acc
+                 (= "--bin" (first rem)) (recur (drop 2 rem) (assoc acc :bin (second rem)))
+                 (= "--fixtures" (first rem)) (recur (drop 2 rem) (assoc acc :fixtures (second rem)))
+                 :else (throw (ex-info (str "Unknown argument: " (first rem)) {:args args}))))]
+    (when (string/blank? (:bin opts))
+      (binding [*out* *err*]
+        (println "Usage: clojure -Sdeps '{:paths [\"src\" \"resources\" \"test\"]}' -M -m citena.conformance-test --bin <path> [--fixtures <dir>]"))
+      (System/exit 2))
+    (let [dirs (discover-fixture-dirs (:fixtures opts))
+          cli-dirs (filterv #(= "both" (:mode (read-case %))) dirs)]
+      (when (empty? cli-dirs)
+        (binding [*out* *err*]
+          (println "No CLI conformance fixtures found under" (:fixtures opts)))
+        (System/exit 2))
+      (doseq [dir cli-dirs]
+        (run-cli-fixture! (:bin opts) dir))
+      (println (str "CLI conformance OK (" (count cli-dirs) " fixtures)"))
+      (shutdown-agents))))

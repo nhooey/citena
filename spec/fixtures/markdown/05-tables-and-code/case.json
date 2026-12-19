@@ -1,0 +1,5 @@
+{
+  "kind": "markdown",
+  "mode": "api",
+  "description": "GFM tables, fenced code blocks containing hash comments and trailing spaces, and trailing prose."
+}

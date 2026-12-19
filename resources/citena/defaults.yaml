@@ -7,9 +7,7 @@ anchor:
   max_aliases: 0
 drift:
   fail_on:
-    - quote_drift
-    - removed
-    - missing_container
+    - quote-drift
   strict: true
   watch_gaps: true
 emit:
@@ -34,6 +32,7 @@ schema:
     - citations
     - sources
     - ledger
+    - drift-report
 synthesis:
   lock_path: synth.lock.json
   timeout_seconds: 60

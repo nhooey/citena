@@ -204,7 +204,7 @@
 (deftest exported-json-schemas-parity-and-draft-2020-12-test
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
-      (is (= ["citations.schema.json" "ledger.schema.json" "sources.schema.json"]
+      (is (= ["citations.schema.json" "drift-report.schema.json" "ledger.schema.json" "sources.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -222,7 +222,7 @@
           (is (= (slurp checked-in) content) (str "Snapshot mismatch: " filename)))))
 
     (testing "validates standalone valid and invalid fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "sources" "ledger"]]
+      (doseq [base ["citations" "drift-report" "ledger" "sources"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (slurp (io/file "test/fixtures/schemas" (str base ".valid.json")))
               invalid-str (slurp (io/file "test/fixtures/schemas" (str base ".invalid.json")))]

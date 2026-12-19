@@ -1,0 +1,81 @@
+{
+  "$defs" : {
+    "citena.Sha256" : {
+      "pattern" : "^sha256:[0-9a-f]{64}$",
+      "type" : "string"
+    },
+    "citena.SynthLockEntry" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "config_hash" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "input_hash" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "input_ids" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "model" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "node_id" : {
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "output" : {
+          "type" : "string"
+        },
+        "output_hash" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "params" : {
+          "properties" : { },
+          "type" : "object"
+        },
+        "prompt_hash" : {
+          "$ref" : "#/$defs/citena.Sha256"
+        },
+        "redacted" : {
+          "type" : "boolean"
+        },
+        "source_ids" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "witness_ids" : {
+          "items" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [ "node_id", "input_hash", "prompt_hash", "config_hash", "output_hash", "output" ],
+      "type" : "object"
+    }
+  },
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties" : false,
+  "properties" : {
+    "entries" : {
+      "additionalProperties" : {
+        "$ref" : "#/$defs/citena.SynthLockEntry"
+      },
+      "type" : "object"
+    },
+    "schema_version" : {
+      "const" : 1
+    }
+  },
+  "required" : [ "schema_version", "entries" ],
+  "type" : "object"
+}

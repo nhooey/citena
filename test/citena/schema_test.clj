@@ -204,7 +204,9 @@
 (deftest exported-json-schemas-parity-and-draft-2020-12-test
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
-      (is (= ["citations.schema.json" "drift-report.schema.json" "ledger.schema.json" "sources.schema.json"]
+      (is (= ["citations.schema.json" "drift-report.schema.json" "ir.schema.json"
+              "ledger.schema.json" "provenance.schema.json" "sources.schema.json"
+              "synth-lock.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -222,7 +224,7 @@
           (is (= (slurp checked-in) content) (str "Snapshot mismatch: " filename)))))
 
     (testing "validates standalone valid and invalid fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "drift-report" "ledger" "sources"]]
+      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "sources" "synth-lock"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (slurp (io/file "test/fixtures/schemas" (str base ".valid.json")))
               invalid-str (slurp (io/file "test/fixtures/schemas" (str base ".invalid.json")))]
@@ -251,15 +253,29 @@
              {:client/Tree [:map {:closed true}
                             [:label :string]
                             [:children [:vector [:ref :client/Tree]]]]
+              :client/MutA [:map {:closed true}
+                            [:name :string]
+                            [:b {:optional true} [:ref :client/MutB]]]
+              :client/MutB [:map {:closed true}
+                            [:a {:optional true} [:ref :client/MutA]]]
               :client/Leaf [:string {:min 1}]})
         exported (schema/export-json-schemas {:registry ext
                                               :exports {"tree" :client/Tree
+                                                        "mut-a" :client/MutA
                                                         "leaf" :client/Leaf}})
         tree-doc (json/parse-string (get exported "tree.schema.json"))
+        mut-a-doc (json/parse-string (get exported "mut-a.schema.json"))
         leaf-doc (json/parse-string (get exported "leaf.schema.json"))]
     (testing "preserves self-referential $ref target without dangling definitions"
       (is (= "#/$defs/client.Tree" (get tree-doc "$ref")))
       (is (contains? (get tree-doc "$defs") "client.Tree")))
+    (testing "preserves mutually recursive A -> B -> A $ref target without dangling definitions"
+      (is (= "#/$defs/client.MutA" (get mut-a-doc "$ref")))
+      (is (contains? (get mut-a-doc "$defs") "client.MutA"))
+      (is (contains? (get mut-a-doc "$defs") "client.MutB"))
+      (is (empty? (validate-draft-2020-12
+                   (get exported "mut-a.schema.json")
+                   (json/generate-string {:name "root" :b {:a {:name "nested"}}})))))
     (testing "omits empty $defs on leaf schemas"
       (is (not (contains? leaf-doc "$defs"))))))
 

@@ -1,0 +1,8 @@
+title: Minimal Hybrid B document
+nodes:
+  - id: intro
+    title: Introduction
+    children:
+      - id: rule-pure-core
+        body: |
+          Keep core logic immutable and expression-oriented.

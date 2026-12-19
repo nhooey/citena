@@ -584,3 +584,70 @@
                            :max-ast-nodes (if (some? max-ast-nodes)
                                             max-ast-nodes
                                             (:max_ast_nodes default-limits))}))))
+
+(defn- merge-adjacent-spans
+  [spans]
+  (reduce (fn [acc [s e]]
+            (cond
+              (>= s e) acc
+              (and (seq acc) (= (second (peek acc)) s))
+              (conj (pop acc) [(first (peek acc)) e])
+              :else
+              (conj acc [s e])))
+          []
+          (sort-by (juxt first second) spans)))
+
+(defn- collect-non-code-text-spans
+  [^Document doc ^ints byte-table include-html?]
+  (let [out (atom [])
+        record-spans (fn [^Node node]
+                       (doseq [^org.commonmark.node.SourceSpan sp (.getSourceSpans node)]
+                         (let [start-u16 (.getInputIndex sp)
+                               end-u16 (+ start-u16 (.getLength sp))]
+                           (swap! out conj [(aget byte-table start-u16)
+                                            (aget byte-table end-u16)]))))]
+    (letfn [(walk-node [^Node node]
+              (cond
+                (or (instance? FencedCodeBlock node)
+                    (instance? IndentedCodeBlock node)
+                    (instance? Code node))
+                nil
+
+                (or (instance? HtmlBlock node)
+                    (instance? HtmlInline node))
+                (when include-html?
+                  (when-let [[s e] (node-byte-span node byte-table)]
+                    (swap! out conj [s e])))
+
+                (instance? Text node)
+                (record-spans node)
+
+                :else
+                (doseq [^Node child (node-children node)]
+                  (walk-node child))))]
+      (walk-node doc)
+      (merge-adjacent-spans @out))))
+
+(defn non-code-text-spans
+  "Extracts sorted, merged raw UTF-8 byte spans `{:byte-start s :byte-end e :text str}`
+  for all Markdown AST `Text` nodes, skipping fenced code blocks, indented code
+  blocks, inline code spans, and (unless `:include-html? true`) raw HTML blocks
+  and inlines.
+
+  Returns a `citena.result` envelope."
+  ([input]
+   (non-code-text-spans (parser) input {}))
+  ([^CommonMarkAdapter adapter input]
+   (non-code-text-spans adapter input {}))
+  ([^CommonMarkAdapter adapter input {:keys [include-html?] :or {include-html? false}}]
+   (let [p (:parser-inst adapter)
+         lims (:limits adapter)]
+     (result/map-ok
+      (parse-document-ast p input lims)
+      (fn [{:keys [^bytes raw-bytes doc byte-table]}]
+        (mapv (fn [[s e]]
+                {:byte-start s
+                 :byte-end e
+                 :text (String. (markdown/slice-bytes raw-bytes s e)
+                                StandardCharsets/UTF_8)})
+              (collect-non-code-text-spans doc byte-table (true? include-html?))))))))

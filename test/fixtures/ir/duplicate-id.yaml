@@ -1,0 +1,11 @@
+nodes:
+  - id: sec-a
+    title: Section A
+    children:
+      - id: dup-id
+        body: First copy.
+  - id: sec-b
+    title: Section B
+    children:
+      - id: dup-id
+        body: Second copy.

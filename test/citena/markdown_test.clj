@@ -236,3 +236,20 @@
                        (= once twice)
                        (not (string/starts-with? once "-"))
                        (not (string/ends-with? once "-"))))))
+
+(deftest replace-byte-ranges-rejects-invalid-or-overlapping-edits-test
+  (let [raw (.getBytes "0123456789" StandardCharsets/UTF_8)]
+    (testing "throws on overlapping, inverted, negative, and out-of-bounds edits"
+      (doseq [edits [[{:byte-start 0 :byte-end 6 :replacement "A"}
+                      {:byte-start 4 :byte-end 8 :replacement "B"}]
+                     [{:byte-start 5 :byte-end 3 :replacement "X"}]
+                     [{:byte-start -1 :byte-end 2 :replacement "X"}]
+                     [{:byte-start 2 :byte-end 11 :replacement "X"}]]]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (markdown/replace-byte-ranges raw edits))
+            (pr-str edits))))
+
+    (testing "applies contiguous non-overlapping edits cleanly"
+      (let [out (markdown/replace-byte-ranges raw [{:byte-start 2 :byte-end 5 :replacement "abc"}
+                                                   {:byte-start 5 :byte-end 8 :replacement ""}])]
+        (is (= "01abc89" (String. out StandardCharsets/UTF_8)))))))

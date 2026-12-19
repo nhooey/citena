@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "works": {
+    "wk-1": {
+      "work_id": "wk-1",
+      "title": "Example Reference"
+    }
+  },
+  "witnesses": {
+    "w-local": {
+      "witness_id": "w-local",
+      "kind": "local_file",
+      "path": "[redacted-local-file]",
+      "redacted": true
+    }
+  },
+  "nodes": [
+    {
+      "id": "rule-1",
+      "kind": "prose",
+      "declared_disposition": "included",
+      "disposition": "included",
+      "maintainer_reasons": [
+        {
+          "audience": "maintainer",
+          "text": "Keep core pure."
+        }
+      ],
+      "agent_reasons": [],
+      "citation_reasons": [],
+      "non_included_citations": [],
+      "rejected_alternatives": [],
+      "origin": "derived",
+      "traces_to": [
+        "src-1"
+      ]
+    }
+  ],
+  "traces_to": [
+    {
+      "from": "rule-1",
+      "to": "src-1"
+    }
+  ],
+  "author_clusters": {
+    "works": [],
+    "sources": []
+  },
+  "first_party_frontier": {
+    "original": [],
+    "derived": [
+      "rule-1"
+    ],
+    "untraced": [],
+    "counts": {
+      "original": 0,
+      "derived": 1,
+      "untraced": 0
+    }
+  },
+  "synthesis": [
+    {
+      "node_id": "summary-1",
+      "status": "fresh",
+      "input_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "prompt_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "config_hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "output_hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "model": "example-model-1"
+    }
+  ],
+  "ledgers": [
+    {
+      "ledger_id": "obs-1",
+      "as_of": "2026-04-01",
+      "summary": {
+        "total": 1,
+        "confirmed": 1,
+        "changed": 0,
+        "inconclusive": 0,
+        "expired": 0,
+        "hash_drifted": 0,
+        "hash_missing": 0,
+        "release_triggered": 0
+      }
+    }
+  ]
+}

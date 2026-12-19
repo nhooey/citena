@@ -137,11 +137,16 @@
             redacted-here (if private?
                             (redact-map-fields node local? path-placeholder excerpt-placeholder root-mark?)
                             node)]
-        (persistent!
-         (reduce-kv (fn [acc k v]
-                      (assoc! acc k (redact-tree v opts private? local? false)))
-                    (transient {})
-                    redacted-here)))
+        (if (sorted? redacted-here)
+          (reduce-kv (fn [acc k v]
+                       (assoc acc k (redact-tree v opts private? local? false)))
+                     (empty redacted-here)
+                     redacted-here)
+          (persistent!
+           (reduce-kv (fn [acc k v]
+                        (assoc! acc k (redact-tree v opts private? local? false)))
+                      (transient {})
+                      redacted-here))))
 
       (vector? node)
       (mapv #(redact-tree % opts parent-private? parent-local? false) node)
@@ -189,3 +194,41 @@
      (if show-private
        data
        (redact-tree data resolved false false false)))))
+
+(defn collect-private-paths
+  "Collects all distinct non-empty string `:path` values across private
+  `sources`, `witnesses`, and citation/nested-witness maps in `records` without
+  short-circuiting overridden paths, ordered longest-first for safe scrubbing."
+  [sources witnesses records]
+  (let [entry-paths (fn [m]
+                      (when (map? m)
+                        (remove nil? [(fetch m :path)
+                                      (when-let [w (fetch m :witness)]
+                                        (when (map? w) (fetch w :path)))])))
+        from-sources (mapcat (fn [[_ entry]]
+                               (when (or (private-witness? entry)
+                                         (private-witness? (fetch entry :witness)))
+                                 (entry-paths entry)))
+                             sources)
+        from-witnesses (keep (fn [[_ w]]
+                               (when (private-witness? w)
+                                 (fetch w :path)))
+                             witnesses)
+        from-cits (mapcat (fn [rec]
+                            (mapcat (fn [c]
+                                      (let [src (get sources (fetch c :source_id))
+                                            w (fetch c :witness)
+                                            sw (when (map? src) (fetch src :witness))]
+                                        (when (or (private-witness? c)
+                                                  (private-witness? src)
+                                                  (private-witness? w)
+                                                  (private-witness? sw))
+                                          (concat (entry-paths c)
+                                                  (entry-paths src)))))
+                                    (:citations rec)))
+                          records)]
+    (->> (concat from-sources from-witnesses from-cits)
+         (filter #(and (string? %) (pos? (count %))))
+         distinct
+         (sort-by (fn [p] [(- (count p)) p]))
+         vec)))

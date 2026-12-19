@@ -1,0 +1,4 @@
+nodes:
+  - id: hash-leak
+    body: |
+      Avoid leaking sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa in prose.

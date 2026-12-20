@@ -1,0 +1,31 @@
+kind: pin
+mode: both
+source_id: web-spec
+sources_dir: sources
+path: snapshots/spec.html
+html_selector: article#spec
+exclude:
+  - .copy-button
+  - nav.toc
+  - .last-updated
+  - time
+exact: |-
+  First pinned sentence.
+
+  Second pinned sentence.
+expected_exit: 0
+expected_quote: |-
+  First pinned sentence.
+
+  Second pinned sentence.
+expected_match_mode: rendered_text
+expected_verified_status: fresh
+expected_exclude_counts:
+  - selector: .copy-button
+    matches: 1
+  - selector: nav.toc
+    matches: 1
+  - selector: .last-updated
+    matches: 1
+  - selector: time
+    matches: 1

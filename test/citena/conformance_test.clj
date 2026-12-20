@@ -13,6 +13,7 @@
    [citena.markdown :as md]
    [citena.markdown.commonmark :as cm]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.yaml :as yaml]
@@ -285,6 +286,60 @@
                        (get schema "unevaluatedProperties"))
                     label)))))
 
+        "pin"
+        (let [sources-dir (.getPath (io/file dir (:sources_dir case-spec)))
+              src-file (io/file sources-dir (:path case-spec))
+              raw-bytes (Files/readAllBytes (.toPath src-file))
+              container (when-let [sel (:html_selector case-spec)]
+                          (cond-> {:kind :html_element :selector sel}
+                            (seq (:exclude case-spec)) (assoc :exclude (vec (:exclude case-spec)))
+                            (some? (:container_occurrence case-spec))
+                            (assoc :occurrence (:container_occurrence case-spec))))
+              output-scope (when-let [os (:output_scope case-spec)]
+                             (schema/decode :citena/OutputScope os))
+              base-span (when (or (:exact case-spec) (and (:start case-spec) (:end case-spec)))
+                          (cond-> {}
+                            (:exact case-spec) (assoc :exact (:exact case-spec))
+                            (:start case-spec) (assoc :start (:start case-spec))
+                            (:end case-spec) (assoc :end (:end case-spec))
+                            (:match_mode case-spec) (assoc :match_mode (keyword (:match_mode case-spec)))))
+              pin-spec (cond-> {:source_id (:source_id case-spec)
+                                :path (:path case-spec)
+                                :mode (keyword (or (:citation_mode case-spec) "cite"))
+                                :auto-borders (boolean (:auto_borders case-spec))}
+                         (some? container) (assoc :container container)
+                         (some? output-scope) (assoc :output_scope output-scope)
+                         (some? base-span) (assoc :span (cond-> base-span
+                                                          (some? (:occurrence case-spec))
+                                                          (assoc :occurrence (:occurrence case-spec)))))]
+          (when (:check_ambiguous case-spec)
+            (let [amb-res (api/pin raw-bytes
+                                   (-> pin-spec
+                                       (assoc :auto-borders false)
+                                       (update :span dissoc :occurrence)))]
+              (is (result/err? amb-res) (str label " expected ambiguous span error"))
+              (is (= :anchor/ambiguous-span (-> amb-res :errors first :code)) label)
+              (is (= (:expected_candidate_count case-spec)
+                     (count (-> amb-res :errors first :candidates)))
+                  label)))
+          (let [res (api/pin raw-bytes pin-spec)]
+            (is (result/ok? res) (str label " pin error: " (pr-str (:errors res))))
+            (when (result/ok? res)
+              (let [{:keys [citation resolved inspect]} (:value res)
+                    emitted (yaml/emit-string citation)]
+                (is (result/ok? emitted) label)
+                (is (result/ok? (schema/validate :citena/Citation citation)) label)
+                (when-let [eq (:expected_quote case-spec)]
+                  (is (= eq (:quote resolved)) (str label " quote")))
+                (when-let [emm (:expected_match_mode case-spec)]
+                  (is (= (keyword emm) (:match_mode resolved)) (str label " match_mode")))
+                (when-let [em (:expected_mode case-spec)]
+                  (is (= (keyword em) (:mode citation)) (str label " mode")))
+                (when-let [evs (:expected_verified_status case-spec)]
+                  (is (= (keyword evs) (:verified_status resolved)) (str label " verified_status")))
+                (when-let [eec (:expected_exclude_counts case-spec)]
+                  (is (= eec (:exclude_counts inspect)) (str label " exclude_counts")))))))
+
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
 
@@ -522,6 +577,85 @@
                           (get parsed "unevaluatedProperties"))))
           (finally
             (delete-tree! out-dir))))
+
+      "pin"
+      (let [base-args (concat [bin-path "pin"]
+                              source-args
+                              ["--source-id" (:source_id case-spec)
+                               "--path" (:path case-spec)]
+                              (when-let [cm (:citation_mode case-spec)]
+                                ["--mode" cm])
+                              (when-let [sel (:html_selector case-spec)]
+                                ["--html-selector" sel])
+                              (mapcat (fn [ex] ["--exclude" ex]) (:exclude case-spec))
+                              (when-let [co (:container_occurrence case-spec)]
+                                ["--container-occurrence" (str co)])
+                              (when-let [os (:output_scope case-spec)]
+                                (case (:kind os)
+                                  "columns"
+                                  (concat ["--scope-columns" (string/join "," (map str (:columns os)))]
+                                          (when-let [d (:delimiter os)] ["--scope-delimiter" (str d)])
+                                          (when (contains? os :header_row) ["--scope-header-row" (str (:header_row os))])
+                                          (when-let [kc (:key_column os)] ["--scope-key-column" (str kc)])
+                                          (when-let [rk (:row_key os)] ["--scope-row-key" (str rk)])
+                                          (when-let [j (:join os)] ["--scope-join" (str j)]))
+                                  "json_pointer" ["--scope-pointer" (:pointer os)]
+                                  "border_section" ["--scope-start" (:start os) "--scope-end" (:end os)]
+                                  []))
+                              (when-let [ex (:exact case-spec)] ["--exact" ex])
+                              (when-let [st (:start case-spec)] ["--start" st])
+                              (when-let [en (:end case-spec)] ["--end" en])
+                              (when-let [mm (:match_mode case-spec)] ["--match-mode" mm]))]
+        (when (:check_ambiguous case-spec)
+          (let [amb (exec-bin (concat base-args ["--format" "json"]))
+                amb-json (json/parse-string (:out amb) true)]
+            (assert-eq! (str "CLI pin ambiguous exit mismatch in " label)
+                        (:expected_ambiguous_exit case-spec)
+                        (:exit amb))
+            (assert-eq! (str "CLI pin ambiguous candidate count mismatch in " label)
+                        (:expected_candidate_count case-spec)
+                        (count (get-in amb-json [:errors 0 :candidates])))))
+        (let [full-args (concat base-args
+                                (when-let [occ (:occurrence case-spec)] ["--occurrence" (str occ)])
+                                (when (:auto_borders case-spec) ["--auto-borders"]))
+              yaml-res (exec-bin full-args)
+              json-res (exec-bin (concat full-args ["--format" "json"]))
+              parsed-yaml (yaml/parse-string (:out yaml-res))
+              parsed-json (json/parse-string (:out json-res) true)]
+          (assert-eq! (str "CLI pin yaml exit mismatch in " label)
+                      (:expected_exit case-spec)
+                      (:exit yaml-res))
+          (assert-eq! (str "CLI pin json exit mismatch in " label)
+                      (:expected_exit case-spec)
+                      (:exit json-res))
+          (when-not (result/ok? parsed-yaml)
+            (throw (ex-info (str "CLI pin YAML output failed parse in " label)
+                            {:out (:out yaml-res) :errors (:errors parsed-yaml)})))
+          (let [decoded (schema/decode :citena/Citation (:value parsed-yaml))
+                validated (schema/validate :citena/Citation decoded)]
+            (when-not (result/ok? validated)
+              (throw (ex-info (str "CLI pin YAML output failed :citena/Citation validation in " label)
+                              {:errors (:errors validated)}))))
+          (when-let [eq (:expected_quote case-spec)]
+            (assert-eq! (str "CLI pin quote mismatch in " label)
+                        eq
+                        (get-in parsed-json [:resolved :quote])))
+          (when-let [emm (:expected_match_mode case-spec)]
+            (assert-eq! (str "CLI pin match_mode mismatch in " label)
+                        emm
+                        (get-in parsed-json [:resolved :match_mode])))
+          (when-let [em (:expected_mode case-spec)]
+            (assert-eq! (str "CLI pin mode mismatch in " label)
+                        em
+                        (get-in parsed-json [:citation :mode])))
+          (when-let [evs (:expected_verified_status case-spec)]
+            (assert-eq! (str "CLI pin verified_status mismatch in " label)
+                        evs
+                        (get-in parsed-json [:resolved :verified_status])))
+          (when-let [eec (:expected_exclude_counts case-spec)]
+            (assert-eq! (str "CLI pin exclude_counts mismatch in " label)
+                        eec
+                        (get-in parsed-json [:inspect :exclude_counts])))))
 
       nil)))
 

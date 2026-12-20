@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - offline-snapshot-sources-for-web-and-cli-witnesses
   - local-cli-output-scoping-selectors

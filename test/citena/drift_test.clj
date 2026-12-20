@@ -749,3 +749,76 @@
         (is (true? (:redacted item)))
         (is (not (string/includes? (pr-str drifted) "shell_tool stable")))
         (is (not (string/includes? (pr-str drifted) "private/secret-cli.txt")))))))
+
+(deftest html-element-four-state-drift-test
+  (let [html-orig (str "<!doctype html><html><head><meta name=\"csrf-token\" content=\"abc\"></head>"
+                       "<body><nav>Nav 1</nav>"
+                       "<article id=\"spec\">"
+                       "<div class=\"copy-button\">Copy</div>"
+                       "<p class=\"css-1\">Lead visible prose stays here.</p>"
+                       "<p class=\"css-2\">Pinned quote line one.</p>"
+                       "<p class=\"css-3\">Pinned quote line two.</p>"
+                       "<time class=\"last-updated\">Updated 1m ago</time>"
+                       "</article><footer>Footer 1</footer></body></html>")
+        html-ambient (str "<!doctype html><html><head><meta name=\"csrf-token\" content=\"xyz\">"
+                          "<script>analytics('v2')</script></head>"
+                          "<body><nav>Nav 2</nav>"
+                          "<article id=\"spec\" data-rev=\"9\">"
+                          "<!-- new comment -->"
+                          "<style>.a{color:blue}</style>"
+                          "<div class=\"copy-button\">Copied!</div>"
+                          "<section class=\"wrap-a\"><p class=\"css-999\"><span>Lead visible prose</span> stays here.</p></section>"
+                          "<div class=\"wrap-b\"><p>Pinned quote line one.</p><p>Pinned quote line two.</p></div>"
+                          "<time class=\"last-updated\">Updated 99m ago</time>"
+                          "<template><p>Ignored template</p></template>"
+                          "</article><footer>Footer 99</footer></body></html>")
+        html-rewrap (string/replace html-orig "Lead visible prose stays here." "Lead visible\nprose   stays here.")
+        html-semantic (string/replace html-orig "Lead visible prose stays here." "Lead visible prose was edited.")
+        html-quote-drift (string/replace html-orig "Pinned quote line two." "Pinned quote line CHANGED.")
+        container {:kind :html_element
+                   :selector "article#spec"
+                   :exclude [".copy-button" ".last-updated" "time"]}
+        span {:exact "Pinned quote line one.\n\nPinned quote line two."
+              :match_mode :rendered_text}
+        pinned-hashes (:hashes (:value (anchor/resolve-anchor html-orig {:container container :span span})))
+        sources {"web-spec" {:path "snapshots/spec.html"
+                             :container container
+                             :span span
+                             :hashes pinned-hashes
+                             :witness {:witness_id "w-web-spec"
+                                       :kind :web_doc
+                                       :url "https://example.org/spec"
+                                       :snapshot_sha256 (:file_sha256 pinned-hashes)}}}
+        cit {:source_id "web-spec" :mode :cite}]
+    (testing "outer chrome, class rotation, wrapper refactors, scripts/comments, and excluded widget mutations classify as ambient-update (exit 0 even under --strict)"
+      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-ambient)})
+            item (get-in rep [:results 0])]
+        (is (= :ambient-update (:status item)))
+        (is (= :ambient-edit (:reason item)))
+        (is (false? (:failed item)))
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))))
+
+    (testing "rewrapping visible prose inside selector classifies as context-drift (:rewrap-only)"
+      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-rewrap)})
+            item (get-in rep [:results 0])]
+        (is (= :context-drift (:status item)))
+        (is (= :rewrap-only (:reason item)))
+        (is (true? (:rewrap_only item)))
+        (is (true? (:failed item)))))
+
+    (testing "editing non-cited visible prose inside selector classifies as context-drift (:semantic-edit)"
+      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-semantic)})
+            item (get-in rep [:results 0])]
+        (is (= :context-drift (:status item)))
+        (is (= :semantic-edit (:reason item)))
+        (is (false? (:rewrap_only item)))))
+
+    (testing "editing cited span triggers quote-drift with stripped plain-text unified diff (zero raw HTML tags)"
+      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? false :source-store (constantly html-quote-drift)})
+            item (get-in rep [:results 0])]
+        (is (= :quote-drift (:status item)))
+        (is (= :missing-span (:reason item)))
+        (is (true? (:failed item)))
+        (is (string/includes? (get-in item [:diff :actual]) "Pinned quote line CHANGED."))
+        (is (not (string/includes? (get-in item [:diff :actual]) "<article")))
+        (is (not (string/includes? (get-in item [:diff :actual]) "copy-button")))))))

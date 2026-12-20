@@ -10,6 +10,7 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
+   [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
    [citena.privacy :as privacy]
@@ -203,12 +204,22 @@
          show-private (true? (if (contains? opts :show-private)
                                (:show-private opts)
                                (:show_private privacy-cfg)))
-         match-mode (or (:match_mode span) :raw_markdown)
+         html-container? (and (map? container) (= :html_element (:kind container)))
+         match-mode (or (:match_mode span)
+                        (if html-container? :rendered_text :raw_markdown))
          pattern (pattern-for-recovery anchor-spec)]
-     (if (empty? pattern)
+     (cond
+       (empty? pattern)
        (result/err :recovery/missing-pattern
                    "Recovery requires a pinned quote, :span.exact, or :span.start/:span.end"
                    [:span])
+
+       (and html-container? (not= :rendered_text match-mode))
+       (result/err :anchor/invalid-match-mode
+                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                   [:span :match_mode])
+
+       :else
        (result/bind
         (markdown/->utf8-bytes doc-input)
         (fn [^bytes raw-bytes]
@@ -224,7 +235,8 @@
                      ^bytes effective-bytes (if (some? scoped-text)
                                               (.getBytes scoped-text StandardCharsets/UTF_8)
                                               raw-bytes)]
-                 (if (nil? container)
+                 (cond
+                   (nil? container)
                    (result/map-ok
                     (cond
                       (and (some? scoped-text) (= match-mode :raw_markdown))
@@ -240,6 +252,31 @@
                                                      match-mode witness show-private nil text)]
                         {:mutated false
                          :candidates (if cand [cand] [])})))
+
+                   html-container?
+                   (result/map-ok
+                    (html/inspect-containers effective-bytes
+                                             container
+                                             (select-keys opts [:max-file-bytes :max-ast-nodes]))
+                    (fn [{:keys [occurrences]}]
+                      (let [valid-containers (filterv :valid? occurrences)
+                            scored
+                            (into []
+                                  (keep (fn [c]
+                                          (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                              :rendered_text witness show-private c (:rendered-text c))))
+                                  valid-containers)
+                            ranked (->> scored
+                                        (sort-by (fn [cand] [(- (double (:score cand)))
+                                                             (- (long (:byte_end cand))
+                                                                (long (:byte_start cand)))
+                                                             (long (:byte_start cand))]))
+                                        (take max-candidates)
+                                        (vec))]
+                        {:mutated false
+                         :candidates ranked})))
+
+                   :else
                    (result/map-ok
                     (markdown/parse-containers parser effective-bytes)
                     (fn [containers]

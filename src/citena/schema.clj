@@ -257,6 +257,13 @@
     [:symbol_path [:vector {:min 1} non-empty-string]]
     [:occurrence {:optional true} [:int {:min 1}]]]
 
+   :citena/HtmlElementContainer
+   [:map {:closed true}
+    [:kind [:= :html_element]]
+    [:selector non-empty-string]
+    [:exclude {:optional true} [:vector {:min 1} non-empty-string]]
+    [:occurrence {:optional true} [:int {:min 1}]]]
+
    :citena/Container
    [:multi {:dispatch :kind}
     [:heading_section [:ref :citena/HeadingSectionContainer]]
@@ -265,7 +272,8 @@
     [:blockquote [:ref :citena/BlockquoteContainer]]
     [:fenced_code [:ref :citena/FencedCodeContainer]]
     [:table [:ref :citena/TableContainer]]
-    [:code_form [:ref :citena/CodeFormContainer]]]
+    [:code_form [:ref :citena/CodeFormContainer]]
+    [:html_element [:ref :citena/HtmlElementContainer]]]
 
    :citena/ExactSpan
    [:map {:closed true}

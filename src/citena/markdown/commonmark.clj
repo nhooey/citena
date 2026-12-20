@@ -10,6 +10,7 @@
    [citena.defaults :as defaults]
    [citena.markdown :as markdown]
    [citena.result :as result]
+   [citena.utf8 :as utf8]
    [clojure.string :as string])
   (:import
    (java.nio.charset StandardCharsets)
@@ -31,37 +32,6 @@
 
 (def ^:private default-parser-instance
   (delay (build-parser)))
-
-(defn- utf16->utf8-table
-  "Builds an int array mapping each UTF-16 char offset in `text` `[0..len]`
-  to its exact UTF-8 byte offset."
-  ^ints [^String text]
-  (let [n (.length text)
-        table (int-array (inc n))]
-    (loop [i 0
-           b 0]
-      (if (< i n)
-        (let [ch (.charAt text i)]
-          (aset table i b)
-          (cond
-            (< (int ch) 0x80)
-            (recur (inc i) (inc b))
-
-            (< (int ch) 0x800)
-            (recur (inc i) (+ b 2))
-
-            (and (Character/isHighSurrogate ch)
-                 (< (inc i) n)
-                 (Character/isLowSurrogate (.charAt text (inc i))))
-            (do
-              (aset table (inc i) b)
-              (recur (+ i 2) (+ b 4)))
-
-            :else
-            (recur (inc i) (+ b 3))))
-        (do
-          (aset table n b)
-          table)))))
 
 (defn- split-lines
   "Splits `text` on CRLF, LF, or standalone CR, keeping exact byte offsets and
@@ -527,7 +497,7 @@
           (if (and (some? max-ast-nodes) (> node-count (long max-ast-nodes)))
             (result/err :markdown/ast-too-large
                         (str "Parsed AST exceeds max_ast_nodes limit of " max-ast-nodes))
-            (let [table (utf16->utf8-table text)
+            (let [table (utf8/utf16->utf8-table text)
                   lines (split-lines text table)]
               (result/ok {:raw-bytes raw-bytes
                           :text text

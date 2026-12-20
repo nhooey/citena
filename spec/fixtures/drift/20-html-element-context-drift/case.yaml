@@ -1,0 +1,10 @@
+kind: verify
+mode: both
+source_id: web-spec
+sources_dir: sources
+strict: false
+expected_exit: 0
+strict_expected_exit: 1
+expected_drift_status: context-drift
+expected_reason: rewrap-only
+expected_rewrap_only: true

@@ -18,6 +18,8 @@
   org.commonmark/commonmark {:mvn/version "0.33.0"}
   org.commonmark/commonmark-ext-gfm-strikethrough {:mvn/version "0.33.0"}
   org.commonmark/commonmark-ext-gfm-tables {:mvn/version "0.33.0"}
+  org.htmlunit/htmlunit-cssparser {:mvn/version "5.10.0"}
+  org.jsoup/jsoup {:mvn/version "1.24.1"}
   org.snakeyaml/snakeyaml-engine {:mvn/version "3.2"}}
 
  :aliases

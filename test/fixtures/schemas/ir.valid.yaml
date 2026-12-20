@@ -32,6 +32,22 @@ nodes:
             hashes:
               file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
               quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+          - source_id: src-web-html
+            mode: cite
+            verification_status: verified
+            container:
+              kind: html_element
+              selector: article#spec
+              exclude:
+                - .copy-button
+            span:
+              exact: quoted html text
+              match_mode: rendered_text
+            hashes:
+              file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+              container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+              quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
       - id: summary
         kind: synthesize
         title: Summary

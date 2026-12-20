@@ -24,6 +24,7 @@ Compliant implementations parse Markdown with CommonMark plus GFM tables and str
 | `blockquote` | Optional `heading_path`, `index`, optional `occurrence` | Single or nested blockquote |
 | `fenced_code` | Optional `heading_path`, optional `lang`, `index`, optional `occurrence` | Language is the first whitespace-separated token of the info string |
 | `table` | Optional `heading_path`, `index`, optional `occurrence` | GFM table block |
+| `html_element` | `selector`, optional `exclude`, optional `occurrence` | Offline HTML5 DOM-subset container hashed purely via the normative HTML plain-text walker |
 | `code_form` | `language`, `node_type`, `symbol_path`, optional `occurrence` | Reserved for Phase 2 `tree-sitter` anchoring |
 
 Raw line-number and `line_range` anchors are forbidden.
@@ -96,7 +97,7 @@ Heading rebasing edits only top-level `Heading` AST byte spans so lines starting
 
 `container_norm_sha256` hashes the UTF-8 bytes of the normalized container text:
 
-- **Prose (`heading_section`, `paragraph`, `list_item`, `blockquote`):** convert CRLF and CR to LF, strip trailing spaces and tabs on each line, collapse runs of two or more newlines to paragraph breaks `\n\n`, fold single newlines to a single space, collapse horizontal whitespace runs to a single space, trim each paragraph, drop empty paragraphs, and join with `\n\n`.
+- **Prose (`heading_section`, `paragraph`, `list_item`, `blockquote`, `html_element`):** convert CRLF and CR to LF, strip trailing spaces and tabs on each line, collapse runs of two or more newlines to paragraph breaks `\n\n`, fold single newlines to a single space, collapse horizontal whitespace runs to a single space, trim each paragraph, drop empty paragraphs, and join with `\n\n`.
 - **Line-sensitive (`fenced_code`, `table`):** convert CRLF and CR to LF and strip trailing spaces and tabs on each line while preserving all newlines and indentation.
 
 ### RFC 8785 JCS canonical JSON
@@ -180,6 +181,64 @@ Three regex-free projection modes are supported:
 
 Invalid JSON, invalid or missing JSON Pointer paths, out-of-range column indices, missing or duplicate header names, unmatched `row_key` filters, empty projections, and missing or ambiguous `border_section` markers fail closed with structured `:scope/*` errors (`quote-drift` in drift evaluation) without fuzzy heuristics.
 
+## HTML DOM-subset container anchoring (`html_element`)
+
+Raw HTML webpage snapshots support an optional closed container variant (`{:kind :html_element :selector "<css>" :exclude [...] :occurrence N}`) parsed strictly offline and in-memory (`org.jsoup/jsoup` on JVM paired with Rust `scraper` in Phase 2), enforcing `limits.max_file_bytes` and `limits.max_ast_nodes` with zero network I/O.
+
+### Deterministic standard CSS selector subset
+
+Both `html_element.selector` and every entry in optional `html_element.exclude` must conform strictly to the deterministic standard CSS selector subset shared between `org.jsoup/jsoup` and Rust `scraper`:
+
+- **Simple selectors:** type tags (`*` or CSS identifiers without namespace prefixes), `#id`, `.class`, and attribute selectors `[attr]` or `[attr <op> value]` where `<op>` is one of `=`, `^=`, `$=`, `*=`, or `|=`.
+- **Combinators and lists:** descendant whitespace, child `>`, adjacent sibling `+`, general sibling `~`, and comma-separated selector lists.
+- **Structural pseudo-classes:** `:root`, `:empty`, `:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-child(An+B)`, `:nth-last-child(An+B)`, `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)`, and non-nested `:not(<selector-list>)`.
+- **Forbidden syntax:** `jsoup`-proprietary and regex pseudo-selectors (`:contains`, `:containsOwn`, `:containsData`, `:containsWholeText`, `:containsWholeOwnText`, `:matches`, `:matchesOwn`, `:matchesWholeText`, `:matchesWholeOwnText`, `:has`, `:lt`, `:gt`, `:eq`, `:matchText`), pseudo-elements (`::before`, `::after`), proprietary or regex attribute operators (`[attr~=...]`, `[attr!=...]`, `[^prefix]`), `An+B of S` clauses, namespace prefixes (`ns|tag`), and malformed CSS fail closed with `:anchor/invalid-container`.
+
+### Selection and cloned-subtree pruning
+
+1. Zero selector matches or an out-of-range 1-based `occurrence` fail closed with `:anchor/missing-container`; multiple matches without `occurrence` fail closed with `:anchor/ambiguous-container` (exposing candidate occurrences and offsets).
+2. Resolution clones the selected element before pruning so inspection and repeated evaluation never mutate the parsed DOM.
+3. If any `exclude` selector matches the selected container root element itself, resolution fails closed with `:anchor/invalid-container`.
+4. All default non-content descendants (`<script>`, `<style>`, `<noscript>`, `<template>`), HTML comments, and descendants matched by any `exclude` selector are collected against the intact cloned subtree before detaching so sibling `exclude` selectors are order-independent.
+5. Zero matches for an individual `exclude` selector are valid and non-failing; pruning that leaves an empty or whitespace-only text kernel fails closed with `:anchor/invalid-container`.
+
+### Normative HTML plain-text walker and minimal-kernel hashing
+
+| HTML node or tag group | Output rule |
+| --- | --- |
+| Transparent structural wrappers (`<div>`, `<section>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<aside>`, `<nav>`, `<figure>`, `<details>`, `<dl>`, `<body>`, `<html>`) | Flatten child blocks seamlessly; whitespace-only inter-block text nodes between block siblings are ignored |
+| Block elements (`<p>`, `<h1>`–`<h6>`, `<blockquote>`, `<pre>`, `<figcaption>`, `<dt>`, `<dd>`, `<summary>`, `<caption>`, lists, tables) | Separate non-empty blocks with `"\n\n"` |
+| Lists (`<ul>`, `<ol>`) and table rows (`<tr>` inside `<table>`, `<thead>`, `<tbody>`, `<tfoot>`) | Join non-empty `<li>` items and `<tr>` rows with `"\n"` |
+| Table cells (`<td>`, `<th>`) | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`) per cell and join cells with `" \| "` |
+| `<pre>` | Preserve internal whitespace and indentation verbatim, normalize `\r\n` and `\r` to `\n`, and trim at most one trailing `\n` |
+| Inline tags (`<span>`, `<a>`, `<strong>`, `<b>`, `<em>`, `<i>`, `<code>`, `<mark>`, `<del>`, `<ins>`, `<sub>`, `<sup>`, `<small>`, `<kbd>`, `<samp>`, `<var>`, `<abbr>`, `<cite>`, `<q>`, `<time>`, `<s>`, `<u>`, `<data>`, `<dfn>`, `<bdi>`, `<bdo>`, `<ruby>`, `<rt>`, `<rp>`, `<label>`, `<output>`) | Direct child concatenation |
+| `<br>` | Emit `"\n"` |
+| Leaf block boundaries | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`) |
+| Non-content tags (`<script>`, `<style>`, `<noscript>`, `<template>`), void/media tags (`<hr>`, `<img>`, `<svg>`, etc.), and comments | Emit empty string `""` |
+
+- `container_exact_sha256` hashes the UTF-8 bytes of the unnormalized stripped `rendered_text` kernel emitted by the walker (with zero canonical HTML markup serializer).
+- `container_norm_sha256` hashes `citena.hash/normalize-whitespace` (`:html_element` in prose container kinds) applied to that same stripped text kernel.
+- Level 3 `span` selectors match against the stripped `rendered_text` kernel (`match_mode: rendered_text`), rejecting `match_mode: raw_markdown` on `html_element` containers with `:anchor/invalid-match-mode`.
+- Outer HTML chrome edits, CSS class hash rotation, `data-*` attribute churn, wrapper `<div>`/`<span>` refactors, non-content tag/comment edits, and mutations inside `exclude`-matched widgets preserve both Level 2 digests verbatim and classify as `ambient-update` (exit `0` even under `--strict`).
+- Failure diffs in `citena.drift` and re-anchor candidates in `citena.recovery` operate strictly over the stripped minimal text kernel through `citena.html` without routing raw HTML through `citena.markdown`, preserving `citena.privacy` redaction.
+
+## Citation pinning and minimal-kernel inspection (`citena pin`)
+
+`citena.yaml/emit-string`, `citena.pin` (`citena.api/inspect-source` and `citena.api/pin`), and the read-only `citena pin` CLI subcommand close the offline citation-authoring loop with zero filesystem mutation and zero network I/O.
+
+### Deterministic YAML 1.2 emission
+
+`citena.yaml/emit-string` serializes Clojure data via `org.snakeyaml.engine.v2.api.Dump` with `CoreSchema` in canonical block style, lexicographically sorted string keys, keyword-to-string conversion, disabled line splitting, and dereferenced collections so emitted YAML contains zero anchors, aliases, or merge keys and round-trips cleanly through `citena.yaml/parse-string` while preserving YAML 1.2 Core Schema scalar types (`"on"`, `"off"`, `"yes"`, `"no"`, and ISO-8601 dates/timestamps remain strings).
+
+### Inspection, pinning, ambiguity diagnostics, and deterministic auto-borders
+
+- **Inspection (`--list-containers`, `--preview`):** lists addressable Markdown AST containers (`address`, byte offsets, `text` and `rendered_text` previews), matched `html_element` occurrences with per-selector `exclude` match counts and stripped `rendered_text` kernels, or projected `local_cli` `output_scope` slices alongside `file_sha256`, optional `container_exact_sha256`/`container_norm_sha256`, and `snapshot_sha256`.
+- **Pinning:** verifies unambiguous resolution across Markdown AST containers, raw HTML `html_element` + `exclude` containers, `local_cli` `output_scope` projections, whole-file anchors, and `mode: absence` citations (synthesizing a whole-container or whole-file exact span when `mode: absence` omits both `--exact`/`--start`/`--end` and `output_scope`), computes deterministic `hashes` plus `snapshot_sha256`, validates the emitted map against `:citena/Citation`, and round-trip verifies `:fresh` (`:unchanged`) via `citena.drift/evaluate-citation` before returning success.
+- **Ambiguity diagnostics:** repeated spans without `--occurrence` fail closed (`:anchor/ambiguous-span`, exit `1`) with candidate diagnostics listing each match's 1-based `occurrence`, offsets, and surrogate-safe surrounding `prefix`/`suffix` context.
+- **Opt-in deterministic auto-borders (`--occurrence N --auto-borders`):** expands minimal Unicode code-point-safe `prefix`/`suffix` borders symmetrically outward around occurrence `N` (never splitting UTF-16 surrogate pairs) until the span resolves uniquely without `:occurrence`, failing closed if `--occurrence` is omitted (`:pin/invalid-auto-borders`, exit `2`) or if no unique border distinguishes the occurrence within the step cap (`:pin/auto-borders-ambiguous`, exit `1`).
+- **Source resolution and `--source-id` contract:** `--source ID=DIR --source-id ID --path RELPATH` enforces `citena.shell.sources` containment and `--allow-store-root`, while `--file PATH` enforces `limits.max_file_bytes` and strict UTF-8; `--file` allows omitting `--source-id` only with `--list-containers` or `--preview` and fails closed with exit `2` when emitting a citation without `--source-id`.
+- **Output formats:** `--format yaml` (default) emits a ready-to-save YAML 1.2 citation snippet (or inspection payload) to stdout, `--format json` emits RFC 8785 JCS canonical JSON `{citation, resolved, inspect, snapshot_sha256}`, and `--format human` renders a readable kernel preview alongside the YAML snippet.
+
 ## Offline JSON Schema composition and bundling
 
 `citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 9 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 8 standalone manifest schemas (`citations`, `drift-report`, `ir`, `ledger`, `provenance`, `sources`, `synth-lock`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
@@ -232,6 +291,7 @@ Supported subcommands:
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json] [--check]`
 - `citena drift [--source ID=PATH]... [--strict] [--show-private] [--format human|json]`
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json]`
+- `citena pin [--file PATH | --source ID=PATH --source-id ID --path RELPATH] [--container-kind KIND | --html-selector CSS [--exclude CSS]... | --scope-*] [--exact TEXT | --start A --end B] [--occurrence N] [--auto-borders] [--list-containers | --preview] [--format yaml|json|human]`
 - `citena synth [--check | --write] [--node ID]... [--cmd ARGV...]`
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json]`
 - `citena provenance [--query report|clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json]`
@@ -240,8 +300,8 @@ Supported subcommands:
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), `schema bundle --check` match, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `2` | CLI usage error, YAML/JSON schema validation failure, unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
+| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), unambiguous `pin` or inspection, `schema bundle --check` match, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), actionable `pin` match failures (`missing-container`, `ambiguous-container`, `missing-span`, `ambiguous-span`, `border-mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `2` | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.

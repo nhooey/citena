@@ -99,3 +99,53 @@
       (when (some? s)
         (is (not (Character/isHighSurrogate (.charAt ^String s (dec (.length ^String s))))))
         (is (not (Character/isLowSurrogate (.charAt ^String s 0))))))))
+
+(deftest html-element-recovery-minimal-kernel-and-privacy-test
+  (let [html-doc (str "<html><body><article id=\"docs\">"
+                      "<div class=\"copy-button\">Copy</div>"
+                      "<p>Always validate HTML anchor borders carefully.</p>"
+                      "</article></body></html>")
+        spec {:path "snapshots/docs.html"
+              :container {:kind :html_element
+                          :selector "article#docs"
+                          :exclude [".copy-button"]}
+              :span {:exact "Always validate HTML anchor border carefully."
+                     :match_mode :rendered_text}}
+        res (recovery/propose-candidates html-doc spec)]
+    (testing "recovers html_element via citena.html with minimal-kernel Level 2 hashes and stripped plain-text diff"
+      (is (result/ok? res))
+      (let [top (first (:candidates (:value res)))]
+        (is (some? top))
+        (is (= :html_element (get-in top [:container :kind])))
+        (is (= "article#docs" (get-in top [:container :selector])))
+        (is (= [".copy-button"] (get-in top [:container :exclude])))
+        (is (= (hash/sha256-string "Always validate HTML anchor borders carefully.")
+               (get-in top [:hashes :container_exact_sha256])))
+        (is (= (hash/container-norm-sha256 :html_element "Always validate HTML anchor borders carefully.")
+               (get-in top [:hashes :container_norm_sha256])))
+        (is (= :rendered_text (get-in top [:span :match_mode])))
+        (is (not (string/includes? (get-in top [:diff :diff]) "<article")))))
+
+    (testing "rejects match_mode :raw_markdown on html_element recovery"
+      (let [bad (recovery/propose-candidates
+                 html-doc
+                 (assoc-in spec [:span :match_mode] :raw_markdown))]
+        (is (result/err? bad))
+        (is (= :anchor/invalid-match-mode (-> bad :errors first :code)))))
+
+    (testing "respects citena.privacy redaction on private html_element witness"
+      (let [excerpt-placeholder (:redacted_excerpt_placeholder (defaults/section :privacy))
+            priv-res (recovery/propose-candidates
+                      html-doc
+                      (assoc spec
+                             :path "private/page.html"
+                             :witness {:witness_id "w-priv-html"
+                                       :kind :web_doc
+                                       :url "https://internal.example/page"
+                                       :private true}))
+            top (first (:candidates (:value priv-res)))]
+        (is (result/ok? priv-res))
+        (is (true? (:redacted top)))
+        (is (= excerpt-placeholder (get-in top [:span :exact])))
+        (is (= excerpt-placeholder (get-in top [:diff :diff])))
+        (is (not (string/includes? (pr-str priv-res) "private/page.html")))))))

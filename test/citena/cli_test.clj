@@ -10,6 +10,7 @@
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
+   [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]])
@@ -1118,3 +1119,178 @@
             (is (= 2 (:exit (cli/run-cli ["schema" "bundle" "--input" bad-coll])))))))
       (finally
         (delete-tree! dir)))))
+
+(deftest cli-pin-inspection-emission-containment-and-exit-codes-test
+  (let [dir (temp-dir "citena-pin-cli-")
+        srcs (str (io/file dir "sources"))
+        outside (temp-dir "citena-pin-outside-")]
+    (try
+      (.mkdirs (io/file srcs))
+      (let [html-content (str "<!doctype html><html><body>"
+                              "<nav>Chrome</nav>"
+                              "<article class=\"doc\">"
+                              "<div class=\"copy-button\">Copy</div>"
+                              "<p>First pinned paragraph.</p>"
+                              "<p>Second pinned paragraph.</p>"
+                              "<time>Updated 1m ago</time>"
+                              "</article>"
+                              "</body></html>")
+            md-content (str "# Intro\n\n"
+                            "Repeat phrase: foo and foo.\n\n"
+                            "## Table\n\n"
+                            "| Key | Value |\n"
+                            "| --- | --- |\n"
+                            "| a | 1 |\n")
+            cli-content (str "feature      stage   enabled\n"
+                             "shell_tool   stable  true\n"
+                             "hooks_v2     beta    false\n")
+            html-file (write-file! srcs "page.html" html-content)
+            md-file (write-file! srcs "guide.md" md-content)
+            _cli-file (write-file! srcs "features.txt" cli-content)
+            outside-file (write-file! outside "secret.txt" "top secret\n")
+            symlink-path (.toPath (io/file srcs "escape.html"))]
+        (Files/createSymbolicLink symlink-path (.toPath (io/file outside-file)) (into-array FileAttribute []))
+
+        (testing "citena pin --help documents options and sibling commands preserve --format allowlist"
+          (let [p-help (cli/run-cli ["pin" "--help"])
+                v-yaml (cli/run-cli ["verify" "--format" "yaml"])]
+            (is (= 0 (:exit p-help)))
+            (is (string/includes? (:out p-help) "--html-selector"))
+            (is (string/includes? (:out p-help) "--exclude"))
+            (is (string/includes? (:out p-help) "--auto-borders"))
+            (is (string/includes? (:out p-help) "--list-containers"))
+            (is (string/includes? (:out p-help) "--preview"))
+            (is (= 2 (:exit v-yaml)))
+            (is (string/includes? (:err v-yaml) "expected human or json"))))
+
+        (testing "--list-containers and --preview work with --file without requiring --source-id"
+          (let [md-list (cli/run-cli ["pin" "--file" md-file "--list-containers" "--format" "json"])
+                md-parsed (json/parse-string (:out md-list) true)
+                html-prev (cli/run-cli ["pin" "--file" html-file
+                                        "--html-selector" "article.doc"
+                                        "--exclude" ".copy-button"
+                                        "--exclude" "time"
+                                        "--preview"
+                                        "--format" "human"])]
+            (is (= 0 (:exit md-list)) (:err md-list))
+            (is (= "markdown_document" (:mode md-parsed)))
+            (is (seq (:containers md-parsed)))
+            (is (= 0 (:exit html-prev)) (:err html-prev))
+            (is (string/includes? (:out html-prev) "First pinned paragraph."))
+            (is (string/includes? (:out html-prev) ".copy-button:1"))))
+
+        (testing "pinning with --file without --source-id fails closed with exit 2"
+          (let [res (cli/run-cli ["pin" "--file" md-file "--exact" "Intro"])]
+            (is (= 2 (:exit res)))
+            (is (string/includes? (:err res) "error [cli/missing-source-id]"))))
+
+        (testing "emits verified YAML 1.2, canonical JSON, and human output for html_element + exclude"
+          (let [yaml-res (cli/run-cli ["pin"
+                                       "--source" (str "web=" srcs)
+                                       "--source-id" "web"
+                                       "--path" "page.html"
+                                       "--html-selector" "article.doc"
+                                       "--exclude" ".copy-button"
+                                       "--exclude" "time"
+                                       "--exact" "First pinned paragraph.\n\nSecond pinned paragraph."])
+                json-res (cli/run-cli ["pin"
+                                       "--source" (str "web=" srcs)
+                                       "--source-id" "web"
+                                       "--path" "page.html"
+                                       "--html-selector" "article.doc"
+                                       "--exclude" ".copy-button"
+                                       "--exclude" "time"
+                                       "--exact" "First pinned paragraph.\n\nSecond pinned paragraph."
+                                       "--format" "json"])
+                human-res (cli/run-cli ["pin"
+                                        "--file" html-file
+                                        "--source-id" "web"
+                                        "--html-selector" "article.doc"
+                                        "--exclude" ".copy-button"
+                                        "--exclude" "time"
+                                        "--exact" "First pinned paragraph.\n\nSecond pinned paragraph."
+                                        "--format" "human"])]
+            (is (= 0 (:exit yaml-res)) (:err yaml-res))
+            (let [parsed-yaml (yaml/parse-string (:out yaml-res))
+                  decoded (schema/decode :citena/Citation (:value parsed-yaml))
+                  validated (schema/validate :citena/Citation decoded)]
+              (is (result/ok? parsed-yaml))
+              (is (result/ok? validated))
+              (is (= :html_element (get-in (:value validated) [:container :kind]))))
+            (is (= 0 (:exit json-res)) (:err json-res))
+            (let [j (json/parse-string (:out json-res) true)]
+              (is (contains? j :citation))
+              (is (contains? j :resolved))
+              (is (contains? j :inspect))
+              (is (contains? j :snapshot_sha256))
+              (is (= "fresh" (get-in j [:resolved :verified_status]))))
+            (is (= 0 (:exit human-res)) (:err human-res))
+            (is (string/includes? (:out human-res) "--- kernel ---"))
+            (is (string/includes? (:out human-res) "--- citation ---"))))
+
+        (testing "pins local_cli output_scope columns via --source without mutating files"
+          (let [res (cli/run-cli ["pin"
+                                  "--source" (str "cli=" srcs)
+                                  "--source-id" "cli"
+                                  "--path" "features.txt"
+                                  "--scope-columns" "feature,stage"
+                                  "--scope-header-row" "true"
+                                  "--scope-key-column" "feature"
+                                  "--scope-row-key" "shell_tool"
+                                  "--format" "json"])
+                j (json/parse-string (:out res) true)]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= "shell_tool stable" (get-in j [:resolved :quote])))))
+
+        (testing "mode: absence with --match-mode rendered_text only synthesizes rendered_text container span"
+          (let [res (cli/run-cli ["pin"
+                                  "--file" md-file
+                                  "--source-id" "g"
+                                  "--mode" "absence"
+                                  "--container-kind" "table"
+                                  "--heading-path" "Intro"
+                                  "--heading-path" "Table"
+                                  "--index" "0"
+                                  "--match-mode" "rendered_text"
+                                  "--format" "json"])
+                j (json/parse-string (:out res) true)]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= "rendered_text" (get-in j [:citation :span :match_mode])))
+            (is (= "Key | Value\na | 1" (get-in j [:citation :span :exact])))
+            (is (= "fresh" (get-in j [:resolved :verified_status])))))
+
+        (testing "ambiguous span exits 1 with candidate diagnostics and --occurrence --auto-borders succeeds"
+          (let [amb (cli/run-cli ["pin" "--file" md-file "--source-id" "g"
+                                  "--exact" "foo" "--format" "json"])
+                amb-json (json/parse-string (:out amb) true)
+                auto (cli/run-cli ["pin" "--file" md-file "--source-id" "g"
+                                   "--exact" "foo" "--occurrence" "2" "--auto-borders" "--format" "json"])
+                auto-json (json/parse-string (:out auto) true)]
+            (is (= 1 (:exit amb)))
+            (is (= 2 (count (get-in amb-json [:errors 0 :candidates]))))
+            (is (= 0 (:exit auto)) (:err auto))
+            (is (nil? (get-in auto-json [:citation :span :occurrence])))
+            (is (or (some? (get-in auto-json [:citation :span :prefix]))
+                    (some? (get-in auto-json [:citation :span :suffix]))))))
+
+        (testing "exit 1 on missing container/span; exit 2 on invalid selector, raw_markdown on html_element, traversal, and symlink escape"
+          (is (= 1 (:exit (cli/run-cli ["pin" "--file" html-file "--source-id" "w"
+                                        "--html-selector" "section#missing" "--exact" "x"]))))
+          (is (= 2 (:exit (cli/run-cli ["pin" "--file" html-file "--source-id" "w"
+                                        "--html-selector" "p:contains(First)" "--exact" "First"]))))
+          (is (= 2 (:exit (cli/run-cli ["pin" "--file" html-file "--source-id" "w"
+                                        "--html-selector" "article.doc" "--exact" "First"
+                                        "--match-mode" "raw_markdown"]))))
+          (is (= 2 (:exit (cli/run-cli ["pin" "--source" (str "web=" srcs)
+                                        "--source-id" "web" "--path" "../outside/secret.txt"
+                                        "--exact" "secret"]))))
+          (is (= 2 (:exit (cli/run-cli ["pin" "--source" (str "web=" srcs)
+                                        "--source-id" "web" "--path" "escape.html"
+                                        "--exact" "secret"])))))
+
+        (testing "zero filesystem mutations occurred in source directory"
+          (is (= html-content (slurp html-file :encoding "UTF-8")))
+          (is (= md-content (slurp md-file :encoding "UTF-8")))))
+      (finally
+        (delete-tree! dir)
+        (delete-tree! outside)))))

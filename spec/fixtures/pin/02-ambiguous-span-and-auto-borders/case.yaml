@@ -1,0 +1,16 @@
+kind: pin
+mode: both
+source_id: docs-repeat
+sources_dir: sources
+path: docs/repeat.md
+exact: target phrase
+match_mode: raw_markdown
+check_ambiguous: true
+expected_ambiguous_exit: 1
+expected_candidate_count: 2
+occurrence: 2
+auto_borders: true
+expected_exit: 0
+expected_quote: target phrase
+expected_match_mode: raw_markdown
+expected_verified_status: fresh

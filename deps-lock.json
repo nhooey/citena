@@ -323,6 +323,11 @@
       "hash": "sha256-Y/C4zR1No0m2Dfk4kdHgDF0/0sm9M9jlvu0HWijNiFQ="
     },
     {
+      "mvn-path": "io/netty/netty-bom/4.2.19.Final/netty-bom-4.2.19.Final.pom",
+      "mvn-repo": "https://repo1.maven.org/maven2/",
+      "hash": "sha256-eM1BXc/c1VDXgcZMmgO3Psc9w0ymX7nlZ7a4Tk3+QaM="
+    },
+    {
       "mvn-path": "lambdaisland/clj-diff/1.4.78/clj-diff-1.4.78.jar",
       "mvn-repo": "https://repo.clojars.org/",
       "hash": "sha256-oovG5LKVI8wppHLlfm6rlYD6DQNorXvliypH6JGhRZw="
@@ -783,6 +788,16 @@
       "hash": "sha256-F2lNA8jmwWhSe6kVxV3A1km5P8cyIHfTCzu17rlKLn4="
     },
     {
+      "mvn-path": "org/htmlunit/htmlunit-cssparser/5.10.0/htmlunit-cssparser-5.10.0.jar",
+      "mvn-repo": "https://repo1.maven.org/maven2/",
+      "hash": "sha256-8Fr1IpjPEuQeZ25CTIEXJmHH8J3AtP0/lyAdvkB+lJU="
+    },
+    {
+      "mvn-path": "org/htmlunit/htmlunit-cssparser/5.10.0/htmlunit-cssparser-5.10.0.pom",
+      "mvn-repo": "https://repo1.maven.org/maven2/",
+      "hash": "sha256-gqH7krV2OOWxs1clgvX7HM5Ias4da6xGBsdbn92waBg="
+    },
+    {
       "mvn-path": "org/jline/jline-native/3.30.0/jline-native-3.30.0.jar",
       "mvn-repo": "https://repo1.maven.org/maven2/",
       "hash": "sha256-3nCyK5PSSRx8ijDT8/IbumeIcbCoIbkTq+7hWgeN4/k="
@@ -836,6 +851,16 @@
       "mvn-path": "org/jline/jline-terminal/3.30.0/jline-terminal-3.30.0.pom",
       "mvn-repo": "https://repo1.maven.org/maven2/",
       "hash": "sha256-LTi3e/R9whqz8O7NFI8kE/fflL3kjq/Qz5mePuGvJ0A="
+    },
+    {
+      "mvn-path": "org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar",
+      "mvn-repo": "https://repo1.maven.org/maven2/",
+      "hash": "sha256-+ru0qvf7U0Cu0GE4JuzREEJ5mddl2OA2fO3eKVDXCXw="
+    },
+    {
+      "mvn-path": "org/jsoup/jsoup/1.24.1/jsoup-1.24.1.pom",
+      "mvn-repo": "https://repo1.maven.org/maven2/",
+      "hash": "sha256-OH8B4ariVaMP7K4bg3fsWKnjvcYACL/pNBNxAaTJUiU="
     },
     {
       "mvn-path": "org/junit/junit-bom/5.10.2/junit-bom-5.10.2.pom",

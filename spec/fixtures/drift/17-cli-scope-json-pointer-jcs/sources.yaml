@@ -1,0 +1,17 @@
+schema_version: 1
+sources:
+  cli-json:
+    path: snapshots/info.stdout.txt
+    witness:
+      witness_id: w-cli-json
+      kind: local_cli
+      command:
+        - tool
+        - info
+        - --json
+      output_scope:
+        kind: json_pointer
+        pointer: /caps/hooks~1v2
+    hashes:
+      file_sha256: sha256:497ee23c2f558123e9dbfa384a854a21a3de59d026566a574f992a376affbe2e
+      quote_sha256: sha256:eb39307fde25d31470db0a6a68eb6990ddd710650cb82276aa2a43646ccd2f7a

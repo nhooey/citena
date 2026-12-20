@@ -1,0 +1,5 @@
+source_id: cli-features
+mode: cite
+harness_id: example-harness
+extra_release:
+  since: 0.2.0

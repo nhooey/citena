@@ -6,6 +6,7 @@
   This namespace never mutates files and MUST NEVER be required by
   `citena.drift` or offline `verify`."
   (:require
+   [citena.cli-scope :as cli-scope]
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
@@ -14,6 +15,7 @@
    [citena.privacy :as privacy]
    [citena.result :as result])
   (:import
+   (java.nio.charset StandardCharsets)
    (org.bitbucket.cowwoc.diffmatchpatch DiffMatchPatch DiffMatchPatch$Diff DiffMatchPatch$Operation)))
 
 (def ^:private bitap-max-bits 32)
@@ -191,7 +193,7 @@
   - `:show-private` — disable private-witness redaction only when boolean `true`"
   ([doc-input anchor-spec]
    (propose-candidates doc-input anchor-spec {}))
-  ([doc-input {:keys [path witness container span] :as anchor-spec} opts]
+  ([doc-input {:keys [path witness output_scope container span] :as anchor-spec} opts]
    (let [limits (defaults/section :limits)
          privacy-cfg (defaults/section :privacy)
          parser (or (:parser opts) (commonmark/parser))
@@ -211,35 +213,51 @@
         (markdown/->utf8-bytes doc-input)
         (fn [^bytes raw-bytes]
           (let [file-sha (hash/sha256-bytes raw-bytes)
-                label (or path "document")]
-            (if (nil? container)
-              (result/map-ok
-               (if (= match-mode :rendered_text)
-                 (markdown/render-plain-text parser raw-bytes)
-                 (markdown/decode-utf8 raw-bytes))
-               (fn [text]
-                 (let [cand (evaluate-candidate threshold explicit-distance raw-bytes file-sha label pattern
-                                                match-mode witness show-private nil text)]
-                   {:mutated false
-                    :candidates (if cand [cand] [])})))
-              (result/map-ok
-               (markdown/parse-containers parser raw-bytes)
-               (fn [containers]
-                 (let [scored
-                       (into []
-                             (keep (fn [c]
-                                     (let [search-text (if (= match-mode :rendered_text)
-                                                         (:rendered-text c)
-                                                         (:text c))]
-                                       (evaluate-candidate threshold explicit-distance raw-bytes file-sha label pattern
-                                                           match-mode witness show-private c search-text))))
-                             containers)
-                       ranked (->> scored
-                                   (sort-by (fn [cand] [(- (double (:score cand)))
-                                                        (- (long (:byte_end cand))
-                                                           (long (:byte_start cand)))
-                                                        (long (:byte_start cand))]))
-                                   (take max-candidates)
-                                   (vec))]
-                   {:mutated false
-                    :candidates ranked})))))))))))
+                label (or path "document")
+                scope-res (if (some? output_scope)
+                            (cli-scope/project-bytes raw-bytes output_scope)
+                            (result/ok nil))]
+            (result/bind
+             scope-res
+             (fn [scoped]
+               (let [^String scoped-text (:text scoped)
+                     ^bytes effective-bytes (if (some? scoped-text)
+                                              (.getBytes scoped-text StandardCharsets/UTF_8)
+                                              raw-bytes)]
+                 (if (nil? container)
+                   (result/map-ok
+                    (cond
+                      (and (some? scoped-text) (= match-mode :raw_markdown))
+                      (result/ok scoped-text)
+
+                      (= match-mode :rendered_text)
+                      (markdown/render-plain-text parser effective-bytes)
+
+                      :else
+                      (markdown/decode-utf8 effective-bytes))
+                    (fn [text]
+                      (let [cand (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                     match-mode witness show-private nil text)]
+                        {:mutated false
+                         :candidates (if cand [cand] [])})))
+                   (result/map-ok
+                    (markdown/parse-containers parser effective-bytes)
+                    (fn [containers]
+                      (let [scored
+                            (into []
+                                  (keep (fn [c]
+                                          (let [search-text (if (= match-mode :rendered_text)
+                                                              (:rendered-text c)
+                                                              (:text c))]
+                                            (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                                match-mode witness show-private c search-text))))
+                                  containers)
+                            ranked (->> scored
+                                        (sort-by (fn [cand] [(- (double (:score cand)))
+                                                             (- (long (:byte_end cand))
+                                                                (long (:byte_start cand)))
+                                                             (long (:byte_start cand))]))
+                                        (take max-candidates)
+                                        (vec))]
+                        {:mutated false
+                         :candidates ranked}))))))))))))))

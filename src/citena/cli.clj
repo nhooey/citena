@@ -152,6 +152,12 @@
                                 :desc "Provenance query kind"}
                         :target {:ref "<ID>" :desc "Target ID or path for blast-radius"}})
    "schema-export" {:out {:ref "<dir>" :desc "Write exported schemas to directory"}
+                    :help {:coerce :boolean :alias :h :desc "Show help"}}
+   "schema-bundle" {:input {:ref "<file>" :desc "Consumer Draft 2020-12 JSON or YAML schema template"}
+                    :out {:ref "<file>" :desc "Write bundled Draft 2020-12 JSON Schema to file (default stdout)"}
+                    :check {:coerce :boolean :desc "Exit 1 if --out differs from bundled output without writing"}
+                    :open-allof {:coerce :boolean :desc "Allow allOf extension of citena objects with unevaluatedProperties: false"}
+                    :format {:ref "<human|json>" :default "human" :desc "Output format for status and errors"}
                     :help {:coerce :boolean :alias :h :desc "Show help"}}})
 
 (def ^:private subcommand-summaries
@@ -162,7 +168,8 @@
    "synth" "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
    "pairs" "Emit claim-versus-pinned-source review pairs"
    "provenance" "Query provenance report, clusters, frontier, or blast-radius"
-   "schema-export" "Export authoritative offline Draft 2020-12 JSON Schemas"})
+   "schema-export" "Export authoritative offline Draft 2020-12 JSON Schemas"
+   "schema-bundle" "Bundle offline urn:citena:schema: references into a self-contained JSON Schema"})
 
 (def ^:private subcommand-order
   [["verify" "verify"]
@@ -172,7 +179,8 @@
    ["synth" "synth"]
    ["pairs" "pairs"]
    ["provenance" "provenance"]
-   ["schema-export" "schema export"]])
+   ["schema-export" "schema export"]
+   ["schema-bundle" "schema bundle"]])
 
 (defn- usage-text
   []
@@ -191,7 +199,10 @@
 (defn- subcommand-usage-text
   [cmd-key]
   (let [spec (get subcommand-specs cmd-key)
-        display-cmd (if (= "schema-export" cmd-key) "schema export" cmd-key)
+        display-cmd (case cmd-key
+                      "schema-export" "schema export"
+                      "schema-bundle" "schema bundle"
+                      cmd-key)
         usage-suffix (if (= "synth" cmd-key) " [options] [--cmd ARGV...]" " [options]")
         summary (get subcommand-summaries cmd-key)
         opt-order (let [non-help (sort-by name (remove #{:help} (keys spec)))]
@@ -202,6 +213,14 @@
          "Options:\n"
          (cli/format-opts {:spec spec :order opt-order})
          "\n")))
+
+(defn- schema-usage-text
+  []
+  (str "Usage: citena schema <export|bundle> [options]\n\n"
+       "Subcommands:\n"
+       "  export  " (get subcommand-summaries "schema-export") "\n"
+       "  bundle  " (get subcommand-summaries "schema-bundle") "\n\n"
+       "Run 'citena schema <export|bundle> --help' for options.\n"))
 
 (defn- parse-subcommand-opts
   [spec raw-args]
@@ -616,35 +635,128 @@
                                  (str (json/generate-string v {:pretty true}) "\n")))
                         :err ""}))))))))))))
 
+(defn- split-output-file-target
+  [out-path]
+  (if (or (not (string? out-path)) (string/blank? out-path))
+    (result/err :cli/invalid-out "Output file path must be a non-empty file path")
+    (let [p (java.nio.file.Path/of ^String out-path (into-array String []))
+          file-name (.getFileName p)]
+      (cond
+        (or (nil? file-name)
+            (contains? #{"." ".."} (str file-name)))
+        (result/err :cli/invalid-out
+                    (str "Output path must name a file, not a directory: " out-path))
+
+        (java.nio.file.Files/isDirectory p (into-array java.nio.file.LinkOption []))
+        (result/err :cli/invalid-out
+                    (str "Output path is an existing directory: " out-path))
+
+        :else
+        (result/ok {:parent-dir (or (when-let [parent (.getParent p)] (str parent)) ".")
+                    :filename (str file-name)})))))
+
+(defn- handle-schema-export
+  [rest-args]
+  (let [opts-res (parse-subcommand-opts (get subcommand-specs "schema-export") rest-args)]
+    (if (result/err? opts-res)
+      (error-response "human" (:errors opts-res))
+      (let [opts (:value opts-res)]
+        (if (:help opts)
+          {:exit exit-ok :out (subcommand-usage-text "schema-export") :err ""}
+          (let [schemas (:value (api/export-schemas))]
+            (if-let [out-dir (:out opts)]
+              (let [write-res (fs/write-outputs-atomically! out-dir schemas)]
+                (if (result/err? write-res)
+                  (error-response "human" (:errors write-res))
+                  {:exit exit-ok
+                   :out (str "Exported " (count schemas) " schemas to " (:out-dir (:value write-res)) "\n")
+                   :err ""}))
+              {:exit exit-ok
+               :out (format-json schemas)
+               :err ""})))))))
+
+(defn- handle-schema-bundle
+  [rest-args]
+  (let [opts-res (parse-subcommand-opts (get subcommand-specs "schema-bundle") rest-args)]
+    (if (result/err? opts-res)
+      (error-response "human" (:errors opts-res))
+      (let [opts (:value opts-res)
+            fmt (:format opts)]
+        (cond
+          (:help opts)
+          {:exit exit-ok :out (subcommand-usage-text "schema-bundle") :err ""}
+
+          (string/blank? (:input opts))
+          (error-response fmt [(result/error :cli/missing-input
+                                             "schema bundle requires --input <consumer-schema.json>")])
+
+          (and (:check opts) (string/blank? (:out opts)))
+          (error-response fmt [(result/error :cli/missing-out
+                                             "schema bundle --check requires --out <bundled.json>")])
+
+          :else
+          (run-handler-with-fmt
+           fmt
+           (fn []
+             (let [input-path (:input opts)
+                   lower-in (string/lower-case input-path)
+                   read-res (if (or (string/ends-with? lower-in ".yaml")
+                                    (string/ends-with? lower-in ".yml"))
+                              (fs/read-yaml-file input-path)
+                              (fs/read-json-file input-path))]
+               (if (result/err? read-res)
+                 (error-response fmt (:errors read-res))
+                 (let [closure-mode (if (:open-allof opts)
+                                      :unevaluated-properties
+                                      :additional-properties)
+                       bundle-res (api/bundle-schema (:value read-res)
+                                                     {:closure-mode closure-mode})]
+                   (if (result/err? bundle-res)
+                     (error-response fmt (:errors bundle-res))
+                     (let [bundled-json (:json (:value bundle-res))]
+                       (if-let [out-path (:out opts)]
+                         (let [target-res (split-output-file-target out-path)]
+                           (if (result/err? target-res)
+                             (error-response fmt (:errors target-res))
+                             (let [{:keys [parent-dir filename]} (:value target-res)]
+                               (if (:check opts)
+                                 (let [chk-res (fs/check-outputs parent-dir {filename bundled-json})]
+                                   (if (result/err? chk-res)
+                                     (error-response fmt (:errors chk-res))
+                                     (let [chk (:value chk-res)]
+                                       {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
+                                        :out (if (= "json" fmt)
+                                               (format-json chk)
+                                               (if (:up-to-date? chk)
+                                                 "schema bundle --check: OK\n"
+                                                 "schema bundle --check: OUT OF DATE\n"))
+                                        :err ""})))
+                                 (let [write-res (fs/write-outputs-atomically! parent-dir {filename bundled-json})]
+                                   (if (result/err? write-res)
+                                     (error-response fmt (:errors write-res))
+                                     (let [wr (:value write-res)]
+                                       {:exit exit-ok
+                                        :out (if (= "json" fmt)
+                                               (format-json wr)
+                                               (str "Bundled schema to " out-path "\n"))
+                                        :err ""})))))))
+                         {:exit exit-ok
+                          :out bundled-json
+                          :err ""})))))))))))))
+
 (defn- handle-schema
   [raw-args]
   (let [[sub & rest-args] raw-args]
-    (cond
-      (or (= "-h" sub) (= "--help" sub))
-      {:exit exit-ok :out (subcommand-usage-text "schema-export") :err ""}
+    (case sub
+      (nil "-h" "--help" "help")
+      {:exit exit-ok :out (schema-usage-text) :err ""}
 
-      (not= "export" sub)
+      "export" (handle-schema-export rest-args)
+      "bundle" (handle-schema-bundle rest-args)
+
       (error-response "human" [(result/error :cli/unknown-subcommand
-                                             (str "Expected 'citena schema export', got: " (pr-str sub)))])
-
-      :else
-      (let [opts-res (parse-subcommand-opts (get subcommand-specs "schema-export") rest-args)]
-        (if (result/err? opts-res)
-          (error-response "human" (:errors opts-res))
-          (let [opts (:value opts-res)]
-            (if (:help opts)
-              {:exit exit-ok :out (subcommand-usage-text "schema-export") :err ""}
-              (let [schemas (:value (api/export-schemas))]
-                (if-let [out-dir (:out opts)]
-                  (let [write-res (fs/write-outputs-atomically! out-dir schemas)]
-                    (if (result/err? write-res)
-                      (error-response "human" (:errors write-res))
-                      {:exit exit-ok
-                       :out (str "Exported " (count schemas) " schemas to " (:out-dir (:value write-res)) "\n")
-                       :err ""}))
-                  {:exit exit-ok
-                   :out (format-json schemas)
-                   :err ""})))))))))
+                                             (str "Expected 'citena schema export' or 'citena schema bundle', got: "
+                                                  (pr-str sub)))]))))
 
 (def ^:private dispatch-table
   {"verify" handle-verify

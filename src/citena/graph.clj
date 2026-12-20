@@ -140,8 +140,8 @@
 (defn- overlay-citation
   "Overlays claim-level `citation` fields over `source-entry` (and its
   `witness`), dropping inherited hash tiers invalidated by overridden `:path`,
-  `:container`, or `:span`, and returning a resolved map with `:anchor` when
-  anchor fields are present."
+  `:output_scope`, `:container`, or `:span`, and returning a resolved map with
+  `:anchor` when anchor fields are present."
   [source-entry witness work citation]
   (let [base-path (if (contains? source-entry :path)
                     (:path source-entry)
@@ -151,6 +151,14 @@
                base-path)
         path-changed? (and (contains? citation :path)
                            (not= (:path citation) base-path))
+        base-output-scope (if (contains? source-entry :output_scope)
+                            (:output_scope source-entry)
+                            (:output_scope witness))
+        output-scope (if (contains? citation :output_scope)
+                       (:output_scope citation)
+                       base-output-scope)
+        output-scope-changed? (and (contains? citation :output_scope)
+                                   (not= (:output_scope citation) base-output-scope))
         container (if (contains? citation :container)
                     (:container citation)
                     (:container source-entry))
@@ -166,19 +174,22 @@
                                                  :container_exact_sha256
                                                  :container_norm_sha256
                                                  :quote_sha256)
-                           container-changed? (dissoc :container_exact_sha256
-                                                      :container_norm_sha256
-                                                      :quote_sha256)
+                           (or output-scope-changed? container-changed?)
+                           (dissoc :container_exact_sha256
+                                   :container_norm_sha256
+                                   :quote_sha256)
                            span-changed? (dissoc :quote_sha256))
         merged-hashes (merge inherited-hashes (:hashes citation))
         hashes (when (seq merged-hashes) merged-hashes)
         anchor (cond-> {:source_id (:source_id citation)}
                  (some? path) (assoc :path path)
+                 (some? output-scope) (assoc :output_scope output-scope)
                  (some? container) (assoc :container container)
                  (some? span) (assoc :span span)
                  (some? hashes) (assoc :hashes hashes))]
     (-> citation
         (assoc-some :path path)
+        (assoc-some :output_scope output-scope)
         (assoc-some :container container)
         (assoc-some :span span)
         (assoc-some :hashes hashes)
@@ -212,13 +223,14 @@
             resolved (overlay-citation entry witness work citation)
             anchor (:anchor resolved)
             anchor-result (cond
-                            (and (contains? anchor :span)
+                            (and (or (contains? anchor :span)
+                                     (contains? anchor :output_scope))
                                  (contains? anchor :hashes))
                             (schema/validate :citena/Anchor anchor)
 
                             (contains? anchor :hashes)
                             (schema/validate :citena/SourceEntry
-                                             (-> (select-keys anchor [:path :container :span :hashes])
+                                             (-> (select-keys anchor [:path :output_scope :container :span :hashes])
                                                  (assoc :witness witness)))
 
                             :else

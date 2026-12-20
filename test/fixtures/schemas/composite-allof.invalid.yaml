@@ -1,0 +1,4 @@
+source_id: src-cli
+mode: cite
+harness_id: example-harness
+unexpected_extension_field: should-fail-unevaluated-properties

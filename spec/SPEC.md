@@ -161,6 +161,40 @@ Malformed partial anchors on non-local witnesses (declaring `container` or `span
 - For anchored mounted snapshots (`span` + `hashes`, with optional `container`), Level 1 `file_match` requires raw snapshot bytes to match both `hashes.file_sha256` and (when declared) `witness.snapshot_sha256`; whole-snapshot churn outside an unchanged container and quote classifies as `ambient-update` (`ambient-edit`, exit `0`) unless callers opt into `drift.fail_on: [quote-drift, ambient-update]`.
 - `quote-drift` with reason `snapshot-mismatch` (exit `1`) is reserved strictly for unanchored snapshot-only witnesses (mounted `web_doc` or `local_cli` carrying `snapshot_sha256` with `container`, `span`, and `hashes` all omitted) whose raw mounted bytes diverge from `snapshot_sha256`.
 
+### Local CLI output scoping selectors (`output_scope`)
+
+`LocalCliWitness`, `SourceEntry`, `Citation`, `IrCitation`, and `Anchor` accept an optional closed discriminated union `output_scope` (overlaid with precedence `citation` > `source_entry` > `witness`) that deterministically projects raw UTF-8 `local_cli` stdout before hashing and span resolution.
+Overriding `output_scope` on a citation invalidates inherited `container_exact_sha256`, `container_norm_sha256`, and `quote_sha256` while preserving `file_sha256`.
+When `output_scope` is present, `file_sha256` hashes raw stdout bytes, and `quote_sha256` hashes either the matched `span` inside the projected text or the entire projected string when `span` is omitted.
+Changes outside the declared `output_scope` classify as `ambient-update` (`ambient-edit`, exit `0`), whereas changes inside the projected slice classify as `quote-drift` (exit `1`) with unified diffs computed over the scoped projection and redacted per `citena.privacy`.
+
+Three regex-free projection modes are supported:
+
+- **`columns`:** normalize `\r\n` and `\r` to `\n`, split into lines, and skip blank lines (empty or ASCII space/tab only when `delimiter: whitespace`; empty lines `""` when `delimiter` is a literal single character).
+  Split each row either on maximal runs of ASCII space (`0x20`) and horizontal tab (`0x09`) with leading/trailing horizontal whitespace trimmed (`delimiter: whitespace`), or strictly on the literal single-character `delimiter` preserving empty cells.
+  When `header_row` is `true` (row `1`) or a 1-based positive integer `N`, read row `N` as header names and treat subsequent rows as data rows; named string columns in `columns` or `key_column` require `header_row` and fail closed on missing or duplicate header names.
+  Optional `key_column` and `row_key` (required together) filter data rows to exact literal matches in `key_column` and fail closed on zero matches or out-of-range indices.
+  Select requested 1-based indices or header names in declared order, join columns per row with `" "` (`join: space`, default) or `"\t"` (`join: tab`), and join rows with `"\n"` (no trailing newline).
+- **`json_pointer`:** decode UTF-8 JSON stdout preserving exact string object keys, parse `pointer` per RFC 6901 (`""` for root or `/` followed by tokens unescaped strictly as `~1` → `/` then `~0` → `~`, rejecting invalid `~` escapes), resolve object keys (checking key existence so JSON `null` is preserved) and strict non-leading-zero array indices (`0` or `[1-9][0-9]*`), and serialize the selected value via RFC 8785 JCS (`citena.hash/canonical-json`).
+- **`border_section`:** normalize `\r\n` and `\r` to `\n` and extract the literal substring bounded by `start` and `end` (with optional `prefix`, `suffix`, and 1-based `occurrence`) using the same deterministic, regex-free disambiguation rules as `BorderSpan`.
+
+Invalid JSON, invalid or missing JSON Pointer paths, out-of-range column indices, missing or duplicate header names, unmatched `row_key` filters, empty projections, and missing or ambiguous `border_section` markers fail closed with structured `:scope/*` errors (`quote-drift` in drift evaluation) without fuzzy heuristics.
+
+## Offline JSON Schema composition and bundling
+
+`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 9 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 8 standalone manifest schemas (`citations`, `drift-report`, `ir`, `ledger`, `provenance`, `sources`, `synth-lock`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
+
+Downstream consumer Draft 2020-12 schemas reference reusable definitions via canonical offline URNs:
+
+- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 8 manifest schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
+- `urn:citena:schema:<name>` (for the 8 manifest schemas) referring to that manifest's root type.
+
+`citena schema bundle --input <file> [--out <file>] [--check] [--open-allof]` resolves all `urn:citena:schema:` references and their transitive `citena.*` `$defs` dependencies offline into a single self-contained, sorted-key Draft 2020-12 JSON Schema containing only local `#/$defs/citena.*` pointers and zero `/nix/store`, host filesystem, or remote HTTP/HTTPS `$id`/`$ref` URIs.
+Unknown URNs, remote HTTP/HTTPS or filesystem `$id`/`$ref` URIs, legacy Draft-07 `definitions`, unsupported `$schema` dialects, and consumer `$defs` name collisions fail closed with structured `:schema/*` errors (exit `2`).
+Property-level `$ref` composition is the default closed-schema pattern (`additionalProperties: false` everywhere).
+Passing `--open-allof` (`:closure-mode :unevaluated-properties`) allows consumers to extend `citena.*` object definitions via `allOf` by stripping `additionalProperties: false` from `allOf`-targeted definitions (emitting a dedicated `<Def>.open` copy whenever the same definition is also referenced in a closed property) and emitting Draft 2020-12 `unevaluatedProperties: false` on extending consumer objects while keeping standalone `packages.<system>.schemas` strictly `additionalProperties: false`.
+`--check` compares deterministic bundled bytes against `--out` without writing and exits `0` on byte match or `1` on drift.
+
 ## Ancestry graphs, dispositions, and observation ledgers
 
 ### Unified provenance graph
@@ -202,11 +236,12 @@ Supported subcommands:
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json]`
 - `citena provenance [--query report|clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json]`
 - `citena schema export [--out DIR]`
+- `citena schema bundle --input FILE [--out FILE] [--check] [--open-allof] [--format human|json]`
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `2` | CLI usage error, YAML/JSON schema validation failure, I/O error, path/symlink containment violation, or external synthesizer execution failure |
+| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), `schema bundle --check` match, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `2` | CLI usage error, YAML/JSON schema validation failure, unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.

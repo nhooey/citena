@@ -43,3 +43,38 @@ sources:
       observed_at: '2026-04-01T12:00:00Z'
       snapshot_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       stderr_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      output_scope:
+        kind: columns
+        delimiter: whitespace
+        header_row: true
+        columns:
+          - feature
+          - stage
+        key_column: feature
+        row_key: shell_tool
+        join: space
+  src-cli-json:
+    path: snapshots/tool-info.json
+    output_scope:
+      kind: json_pointer
+      pointer: /capabilities/hooks~1pre
+    witness:
+      witness_id: w-cli-json
+      kind: local_cli
+      command:
+        - tool
+        - info
+        - --json
+  src-cli-help:
+    path: snapshots/tool-help.txt
+    output_scope:
+      kind: border_section
+      start: "Flags:\n"
+      end: "\nExamples:"
+      occurrence: 1
+    witness:
+      witness_id: w-cli-help
+      kind: local_cli
+      command:
+        - tool
+        - --help

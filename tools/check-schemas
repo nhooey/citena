@@ -21,6 +21,7 @@ export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
 
 expected_schemas=(
   citations.schema.json
+  defs.schema.json
   drift-report.schema.json
   ir.schema.json
   ledger.schema.json
@@ -56,11 +57,62 @@ for schema_file in "${schemasPackage}"/*.schema.json; do
   fi
 done
 
-if jq -es '[recurse | objects | select(has("$id")) | ."$id" | strings | test("^https?://")] | any' \
+if jq -es '[recurse | objects | (if has("$id") then ."$id" else empty end), (if has("$ref") then ."$ref" else empty end) | strings | test("^https?://")] | any' \
   "${schemasPackage}"/*.schema.json >/dev/null; then
-  printf 'Found forbidden remote $id URL in exported JSON Schemas\n' >&2
+  printf 'Found forbidden remote $id or $ref URL in exported JSON Schemas\n' >&2
   exit 1
 fi
 
 "${work}/tools/validate-schemas" "${schemasPackage}" "${work}/test/fixtures/schemas"
+
+# Exercise offline schema bundling (property-level $ref and --open-allof) against YAML fixtures.
+bundled_dir="${TMPDIR}/bundled"
+mkdir -p "${bundled_dir}"
+
+clojure -M -m citena.cli schema bundle \
+  --input "${work}/test/fixtures/schemas/composite.template.yaml" \
+  --out "${bundled_dir}/composite.schema.json"
+clojure -M -m citena.cli schema bundle \
+  --input "${work}/test/fixtures/schemas/composite.template.yaml" \
+  --out "${bundled_dir}/composite.schema.json" \
+  --check
+
+clojure -M -m citena.cli schema bundle \
+  --input "${work}/test/fixtures/schemas/composite-allof.template.yaml" \
+  --open-allof \
+  --out "${bundled_dir}/composite-allof.schema.json"
+clojure -M -m citena.cli schema bundle \
+  --input "${work}/test/fixtures/schemas/composite-allof.template.yaml" \
+  --open-allof \
+  --out "${bundled_dir}/composite-allof.schema.json" \
+  --check
+
+check-jsonschema --check-metaschema \
+  "${bundled_dir}/composite.schema.json" \
+  "${bundled_dir}/composite-allof.schema.json"
+
+for bundled_file in "${bundled_dir}"/*.schema.json; do
+  if jq -e '[recurse | strings | select(contains("/nix/store"))] | any' "${bundled_file}" >/dev/null; then
+    printf 'Found forbidden /nix/store path in bundled schema: %s\n' "${bundled_file}" >&2
+    exit 1
+  fi
+  if jq -e '[recurse | objects | (if has("$id") then ."$id" else empty end), (if has("$ref") then ."$ref" else empty end) | strings | test("^https?://")] | any' \
+    "${bundled_file}" >/dev/null; then
+    printf 'Found forbidden remote $id or $ref URL in bundled schema: %s\n' "${bundled_file}" >&2
+    exit 1
+  fi
+done
+
+check-jsonschema --schemafile "${bundled_dir}/composite.schema.json" "${work}/test/fixtures/schemas/composite.valid.yaml"
+if check-jsonschema --schemafile "${bundled_dir}/composite.schema.json" "${work}/test/fixtures/schemas/composite.invalid.yaml" >/dev/null 2>&1; then
+  printf 'Expected invalid composite fixture to fail validation\n' >&2
+  exit 1
+fi
+
+check-jsonschema --schemafile "${bundled_dir}/composite-allof.schema.json" "${work}/test/fixtures/schemas/composite-allof.valid.yaml"
+if check-jsonschema --schemafile "${bundled_dir}/composite-allof.schema.json" "${work}/test/fixtures/schemas/composite-allof.invalid.yaml" >/dev/null 2>&1; then
+  printf 'Expected invalid composite-allof fixture to fail validation\n' >&2
+  exit 1
+fi
+
 touch "${out}"

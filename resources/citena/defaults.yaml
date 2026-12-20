@@ -30,6 +30,7 @@ schema:
   draft: https://json-schema.org/draft/2020-12/schema
   exported_schemas:
     - citations
+    - defs
     - sources
     - ledger
     - drift-report

@@ -1,0 +1,16 @@
+schema_version: 1
+records:
+  - id: cap-1
+    citations:
+      - source_id: cli-features
+        mode: cite
+    reasons:
+      - audience: maintainer
+        text: Verified offline.
+    release_range:
+      since: 1.0.0
+    observations:
+      - observed_at: '2026-04-01'
+        outcome: confirmed
+        artifact_hashes:
+          stdout.txt: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

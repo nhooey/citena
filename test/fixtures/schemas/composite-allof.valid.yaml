@@ -1,0 +1,9 @@
+source_id: src-cli
+mode: cite
+verification_status: verified
+harness_id: example-harness
+extra_release:
+  since: 0.4.0
+hashes:
+  file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  quote_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

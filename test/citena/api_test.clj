@@ -246,7 +246,68 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 8 (count (:value schemas-res))))))))
+        (is (= 9 (count (:value schemas-res))))
+        (is (contains? (:value schemas-res) "defs.schema.json"))))))
+
+(deftest output-scope-compose-recover-and-bundle-schema-api-test
+  (let [orig-cli "feature      stage   enabled\nshell_tool   beta    false\nhooks_v2     stable  true\n"
+        changed-unselected "feature      stage   enabled\nshell_tool   beta    true\nhooks_v2     stable  false\n"
+        changed-selected "feature      stage   enabled\nshell_tool   prod    HOST_LOCAL_ONLY\nhooks_v2     stable  HOST_LOCAL_ONLY\n"
+        scope {:kind :columns
+               :delimiter :whitespace
+               :header_row true
+               :columns ["feature" "stage"]
+               :key_column "feature"
+               :row_key "shell_tool"}
+        pinned (:hashes (:value (anchor/resolve-anchor orig-cli {:output_scope scope})))
+        proj {:sources {:schema_version 1
+                        :sources {"cli-features"
+                                  {:path "snapshots/features.txt"
+                                   :witness {:witness_id "w-cli"
+                                             :kind :local_cli
+                                             :command ["tool" "features" "list"]
+                                             :output_scope scope}}}}
+              :document {:id "cli-doc"
+                         :nodes [{:id "sec-1"
+                                  :title "Features"
+                                  :children [{:id "claim-1"
+                                              :body "Feature row: {{ref:c-shell}}."
+                                              :verification_status :verified
+                                              :citations [{:id "c-shell"
+                                                           :source_id "cli-features"
+                                                           :mode :transclude
+                                                           :span {:exact "shell_tool beta"
+                                                                  :match_mode :raw_markdown}
+                                                           :hashes pinned}]}]}]}}]
+    (testing "compose transcludes scoped projection and verify reports ambient-update when unselected column flips"
+      (let [verify-res (api/verify proj {:strict? true
+                                         :source-store {"cli-features" {"snapshots/features.txt" changed-unselected}}})
+            build-res (api/build proj {:source-store {"cli-features" {"snapshots/features.txt" changed-unselected}}})]
+        (is (result/ok? verify-res) (pr-str verify-res))
+        (is (= 0 (get-in verify-res [:value :exit_code])))
+        (is (= :ambient-update (get-in verify-res [:value :drift :results 0 :status])))
+        (is (result/ok? build-res) (pr-str build-res))
+        (is (string/includes? (get-in build-res [:value :files "output.md"])
+                              "Feature row: shell_tool beta."))))
+
+    (testing "recover proposes candidates strictly from projected scoped text when selected column drifts"
+      (let [rec-res (api/recover proj {:source-store {"cli-features" {"snapshots/features.txt" changed-selected}}})]
+        (is (result/ok? rec-res) (pr-str rec-res))
+        (let [cand (get-in rec-res [:value :proposals 0 :candidates 0])]
+          (is (= "shell_tool prod" (get-in cand [:span :exact])))
+          (is (not (string/includes? (pr-str cand) "HOST_LOCAL_ONLY")))
+          (is (= (hash/sha256-string changed-selected)
+                 (get-in cand [:hashes :file_sha256])))
+          (is (= (hash/sha256-string "shell_tool prod")
+                 (get-in cand [:hashes :quote_sha256]))))))
+
+    (testing "api/bundle-schema resolves JSON string or map inputs cleanly"
+      (let [template "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"citation\":{\"$ref\":\"urn:citena:schema:defs#/$defs/citena.Citation\"}},\"additionalProperties\":false}"
+            res (api/bundle-schema template)]
+        (is (result/ok? res) (pr-str res))
+        (is (= "#/$defs/citena.Citation"
+               (get-in res [:value :schema "properties" "citation" "$ref"])))
+        (is (contains? (get-in res [:value :schema "$defs"]) "citena.Citation"))))))
 
 (deftest api-synth-plan-and-lock-in-memory-test
   (let [proj {:document {:schema_version 1

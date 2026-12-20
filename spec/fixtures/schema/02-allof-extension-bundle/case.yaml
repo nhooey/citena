@@ -1,0 +1,11 @@
+kind: schema-bundle
+mode: both
+template: consumer.template.yaml
+open_allof: true
+expected_exit: 0
+expected_unevaluated_properties: false
+expected_defs:
+  - citena.Citation
+  - citena.ReleaseRange
+valid_instance: valid.yaml
+invalid_instance: invalid.yaml

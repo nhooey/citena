@@ -212,7 +212,7 @@
 (deftest exported-json-schemas-draft-2020-12-test
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
-      (is (= ["citations.schema.json" "drift-report.schema.json" "ir.schema.json"
+      (is (= ["citations.schema.json" "defs.schema.json" "drift-report.schema.json" "ir.schema.json"
               "ledger.schema.json" "provenance.schema.json" "sources.schema.json"
               "synth-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
@@ -224,6 +224,18 @@
               filename)
           (is (not (contains? parsed "definitions")) filename)
           (is (nil? (re-find #"\"\$id\"\s*:\s*\"https?://" content)) filename))))
+
+    (testing "defs.schema.json publishes all reusable citena.* definitions offline"
+      (let [defs-doc (json/parse-string (get exported "defs.schema.json"))
+            defs-map (get defs-doc "$defs")]
+        (is (= "urn:citena:schema:defs" (get defs-doc "$id")))
+        (doseq [expected-def ["citena.Citation" "citena.Reasons" "citena.ReleaseRange"
+                              "citena.ObservationEntry" "citena.OutputScope"
+                              "citena.ColumnsOutputScope" "citena.JsonPointerOutputScope"
+                              "citena.BorderSectionOutputScope" "citena.AnchorHashes"]]
+          (is (contains? defs-map expected-def) expected-def))
+        (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
+               (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
 
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
       (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "sources" "synth-lock" "watch"]]
@@ -380,3 +392,238 @@
                                       {:total 1 :fresh 1 :ambient-update 0 :context-drift 0
                                        :quote-drift 0 :failed 0 :rejected_alerts 0
                                        :watch_gaps 0})))))
+
+(deftest output-scope-schema-and-decode-test
+  (testing "accepts valid columns, json_pointer, and border_section output scopes and decodes YAML strings"
+    (let [raw-cols {"kind" "columns"
+                    "delimiter" "whitespace"
+                    "header_row" true
+                    "columns" ["feature" "stage"]
+                    "key_column" "feature"
+                    "row_key" "shell_tool"
+                    "join" "tab"}
+          raw-csv {"kind" "columns"
+                   "delimiter" ","
+                   "columns" [1 2]}
+          raw-ptr {"kind" "json_pointer"
+                   "pointer" "/capabilities/hooks~1v2"}
+          raw-root-ptr {"kind" "json_pointer"
+                        "pointer" ""}
+          raw-border {"kind" "border_section"
+                      "start" "Flags:"
+                      "end" "Examples:"
+                      "occurrence" 1}
+          dec-cols (schema/decode :citena/OutputScope raw-cols)
+          dec-csv (schema/decode :citena/OutputScope raw-csv)
+          dec-ptr (schema/decode :citena/OutputScope raw-ptr)
+          dec-root-ptr (schema/decode :citena/OutputScope raw-root-ptr)
+          dec-border (schema/decode :citena/OutputScope raw-border)]
+      (is (result/ok? (schema/validate :citena/OutputScope dec-cols)))
+      (is (= :columns (:kind dec-cols)))
+      (is (= :whitespace (:delimiter dec-cols)))
+      (is (= :tab (:join dec-cols)))
+      (is (result/ok? (schema/validate :citena/OutputScope dec-csv)))
+      (is (= "," (:delimiter dec-csv)))
+      (is (result/ok? (schema/validate :citena/OutputScope dec-ptr)))
+      (is (result/ok? (schema/validate :citena/OutputScope dec-root-ptr)))
+      (is (result/ok? (schema/validate :citena/OutputScope dec-border)))))
+
+  (testing "rejects malformed output_scope variants, bad delimiters, bad pointers, and incomplete row filters"
+    (is (result/err? (schema/validate :citena/OutputScope
+                                      {:kind :columns :delimiter "::" :columns [1]})))
+    (is (= :schema/incomplete-row-filter
+           (-> (schema/validate :citena/OutputScope
+                                {:kind :columns :delimiter :whitespace :columns [1] :row_key "x"})
+               :errors first :code)))
+    (is (= :schema/missing-header-row
+           (-> (schema/validate :citena/OutputScope
+                                {:kind :columns :delimiter :whitespace :columns ["feature"]})
+               :errors first :code)))
+    (is (result/err? (schema/validate :citena/OutputScope
+                                      {:kind :json_pointer :pointer "missing-leading-slash"})))
+    (is (result/err? (schema/validate :citena/OutputScope
+                                      {:kind :json_pointer :pointer "/bad~2escape"})))
+    (is (result/err? (schema/validate :citena/OutputScope
+                                      {:kind :border_section :start "" :end "end"})))
+    (is (result/err? (schema/validate :citena/OutputScope
+                                      {:kind :regex :pattern ".*"})))))
+
+(deftest offline-schema-bundling-test
+  (let [composite-template (:value (yaml/parse-string
+                                    (slurp (io/file "test/fixtures/schemas/composite.template.yaml")
+                                           :encoding "UTF-8")))
+        allof-template (:value (yaml/parse-string
+                                (slurp (io/file "test/fixtures/schemas/composite-allof.template.yaml")
+                                       :encoding "UTF-8")))
+        bundled-res (schema/bundle-schema composite-template)
+        allof-res (schema/bundle-schema allof-template {:closure-mode :unevaluated-properties})
+        closed-allof-res (schema/bundle-schema allof-template {:closure-mode :additional-properties})]
+
+    (testing "bundles composite consumer schema referencing Citation, Reasons, ReleaseRange, and ObservationEntry deterministically"
+      (is (result/ok? bundled-res) (pr-str bundled-res))
+      (let [{:keys [schema json]} (:value bundled-res)
+            defs (get schema "$defs")
+            re-bundled (schema/bundle-schema schema)]
+        (is (= "https://json-schema.org/draft/2020-12/schema" (get schema "$schema")))
+        (is (string/ends-with? json "\n"))
+        (is (not (string/includes? json "/nix/store")))
+        (is (nil? (re-find #"\"\$id\"\s*:\s*\"https?://" json)))
+        (is (nil? (re-find #"\"\$ref\"\s*:\s*\"https?://" json)))
+        (is (not (string/includes? json "urn:citena:schema:")))
+        (doseq [d ["CapabilityRecord" "citena.Citation" "citena.Reasons" "citena.Reason"
+                   "citena.Audience" "citena.ReleaseRange" "citena.ObservationEntry"
+                   "citena.Outcome" "citena.AnchorHashes" "citena.OutputScope"]]
+          (is (contains? defs d) d))
+        ;; Byte-for-byte determinism and idempotency.
+        (is (= json (:json (:value (schema/bundle-schema composite-template)))))
+        (is (result/ok? re-bundled))
+        (is (= json (:json (:value re-bundled))))
+        ;; Validates valid and invalid YAML 1.2 fixtures via networknt Draft 2020-12 validator.
+        (is (empty? (validate-draft-2020-12 json (yaml-fixture->json "composite.valid.yaml"))))
+        (is (seq (validate-draft-2020-12 json (yaml-fixture->json "composite.invalid.yaml"))))))
+
+    (testing "supports --open-allof (:unevaluated-properties) extension while keeping standalone schemas strictly closed"
+      (is (result/ok? allof-res) (pr-str allof-res))
+      (is (result/ok? closed-allof-res) (pr-str closed-allof-res))
+      (let [{:keys [schema json]} (:value allof-res)
+            closed-json (:json (:value closed-allof-res))
+            valid-inst (yaml-fixture->json "composite-allof.valid.yaml")
+            invalid-inst (yaml-fixture->json "composite-allof.invalid.yaml")]
+        (is (false? (get schema "unevaluatedProperties")))
+        (is (not (contains? (get-in schema ["$defs" "citena.Citation"]) "additionalProperties")))
+        ;; Nested citena.ReleaseRange remains strictly additionalProperties: false.
+        (is (false? (get-in schema ["$defs" "citena.ReleaseRange" "additionalProperties"])))
+        (is (empty? (validate-draft-2020-12 json valid-inst)))
+        (is (seq (validate-draft-2020-12 json invalid-inst)))
+        ;; Without :unevaluated-properties, additionalProperties: false on citena.Citation rejects harness_id.
+        (is (seq (validate-draft-2020-12 closed-json valid-inst)))))
+
+    (testing "keeps property-level $ref closed when the same def is used both in allOf and as a property under :unevaluated-properties"
+      (let [dual-template {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                           "type" "object"
+                           "allOf" [{"$ref" "urn:citena:schema:defs#/$defs/citena.ReleaseRange"}]
+                           "properties" {"extra_tag" {"type" "string"}
+                                         "strict_nested" {"$ref" "urn:citena:schema:defs#/$defs/citena.ReleaseRange"}}}
+            dual-res (schema/bundle-schema dual-template {:closure-mode :unevaluated-properties})]
+        (is (result/ok? dual-res) (pr-str dual-res))
+        (let [dual-json (:json (:value dual-res))]
+          (is (empty? (validate-draft-2020-12
+                       dual-json
+                       (json/generate-string {:since "1.0" :extra_tag "ok" :strict_nested {:since "1.0"}}))))
+          (is (seq (validate-draft-2020-12
+                    dual-json
+                    (json/generate-string {:since "1.0" :extra_tag "ok" :strict_nested {:since "1.0" :extra_tag "forbidden"}})))))))
+
+    (testing "supports --open-allof extension of citena.* unions both standalone and shared with closed property $refs"
+      (let [standalone-union {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                              "$id" "urn:example:schema:extended-witness"
+                              "type" "object"
+                              "allOf" [{"$ref" "urn:citena:schema:defs#/$defs/citena.Witness"}]
+                              "properties" {"domain_tag" {"type" "string" "minLength" 1}}
+                              "required" ["domain_tag"]}
+            shared-union {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                          "$id" "urn:example:schema:shared-witness"
+                          "type" "object"
+                          "allOf" [{"$ref" "urn:citena:schema:defs#/$defs/citena.Witness"}]
+                          "properties" {"domain_tag" {"type" "string" "minLength" 1}
+                                        "strict_witness" {"$ref" "urn:citena:schema:defs#/$defs/citena.Witness"}}
+                          "required" ["domain_tag"]}
+            standalone-res (schema/bundle-schema standalone-union {:closure-mode :unevaluated-properties})
+            shared-res (schema/bundle-schema shared-union {:closure-mode :unevaluated-properties})]
+        (is (result/ok? standalone-res) (pr-str standalone-res))
+        (is (result/ok? shared-res) (pr-str shared-res))
+        (let [s-json (:json (:value standalone-res))
+              sh-schema (:schema (:value shared-res))
+              sh-json (:json (:value shared-res))
+              valid-cli {:witness_id "w-1"
+                         :kind "local_cli"
+                         :command ["tool" "list"]
+                         :output_scope {:kind "json_pointer" :pointer "/version"}
+                         :domain_tag "custom"}]
+          ;; Standalone union extension accepts extended witness, rejects unlisted root key, and keeps nested output_scope closed.
+          (is (empty? (validate-draft-2020-12 s-json (json/generate-string valid-cli))))
+          (is (seq (validate-draft-2020-12 s-json (json/generate-string (assoc valid-cli :bogus true)))))
+          (is (seq (validate-draft-2020-12
+                    s-json
+                    (json/generate-string (assoc-in valid-cli [:output_scope :extra_scope_key] true)))))
+          ;; Shared union keeps citena.Witness and branches closed while opening citena.Witness.open for allOf.
+          (is (contains? (get sh-schema "$defs") "citena.Witness.open"))
+          (is (contains? (get sh-schema "$defs") "citena.LocalCliWitness.open"))
+          (is (false? (get-in sh-schema ["$defs" "citena.LocalCliWitness" "additionalProperties"])))
+          (is (not (contains? (get-in sh-schema ["$defs" "citena.LocalCliWitness.open"]) "additionalProperties")))
+          (is (empty? (validate-draft-2020-12
+                       sh-json
+                       (json/generate-string
+                        (assoc valid-cli :strict_witness {:witness_id "w-2" :kind "local_cli" :command ["git" "--version"]})))))
+          (is (seq (validate-draft-2020-12
+                    sh-json
+                    (json/generate-string
+                     (assoc valid-cli :strict_witness {:witness_id "w-2"
+                                                       :kind "local_cli"
+                                                       :command ["git" "--version"]
+                                                       :domain_tag "forbidden-on-closed-prop"}))))))))
+
+    (testing "allows user object properties literally named 'definitions' and rejects non-map '$defs'"
+      (let [with-defs-prop {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                            "$id" "urn:example:schema:defs-prop"
+                            "type" "object"
+                            "additionalProperties" false
+                            "properties" {"definitions" {"type" "array" "items" {"type" "string"}}
+                                          "range" {"$ref" "urn:citena:schema:defs#/$defs/citena.ReleaseRange"}}}
+            res (schema/bundle-schema with-defs-prop)
+            bad-defs-vec (schema/bundle-schema {"type" "object" "$defs" ["not" "a" "map"]})
+            bad-defs-str (schema/bundle-schema {"type" "object" "$defs" "not-a-map"})]
+        (is (result/ok? res) (pr-str res))
+        (is (empty? (validate-draft-2020-12
+                     (:json (:value res))
+                     (json/generate-string {:definitions ["term-a"] :range {:since "1.0"}}))))
+        (is (= :schema/invalid-input (-> bad-defs-vec :errors first :code)))
+        (is (= :schema/invalid-input (-> bad-defs-str :errors first :code)))))
+
+    (testing "rejects unknown URNs, remote/relative/non-HTTP $id/$ref, /nix/store paths, legacy definitions, and $defs collisions"
+      (is (= :schema/unknown-urn
+             (-> (schema/bundle-schema {"type" "object"
+                                        "properties" {"c" {"$ref" "urn:citena:schema:defs#/$defs/citena.DoesNotExist"}}})
+                 :errors first :code)))
+      (is (= :schema/unknown-urn
+             (-> (schema/bundle-schema {"type" "object"
+                                        "properties" {"c" {"$ref" "urn:citena:schema:watch#/$defs/citena.Citation"}}})
+                 :errors first :code)))
+      (is (= :schema/unknown-urn
+             (-> (schema/bundle-schema {"type" "object"
+                                        "properties" {"c" {"$ref" "urn:other:schema:foo"}}})
+                 :errors first :code)))
+      (doseq [bad-ref ["https://example.org/schema.json"
+                       "http://example.org/schema.json"
+                       "ftp://example.org/schema.json"
+                       "file:///etc/schema.json"
+                       "/nix/store/abc-schemas/citations.schema.json"
+                       "./foo.json"
+                       "../foo.json"
+                       "defs.schema.json#/$defs/citena.Citation"]]
+        (is (= :schema/remote-ref
+               (-> (schema/bundle-schema {"type" "object"
+                                          "properties" {"c" {"$ref" bad-ref}}})
+                   :errors first :code))
+            (str "Expected :schema/remote-ref for $ref " bad-ref)))
+      (doseq [bad-id ["https://example.org/consumer.schema.json"
+                      "ftp://example.org/consumer.schema.json"
+                      "file:///tmp/consumer.schema.json"
+                      "./consumer.schema.json"
+                      "../consumer.schema.json"
+                      "consumer.schema.json"
+                      "/nix/store/abc/consumer.schema.json"]]
+        (is (= :schema/remote-id
+               (-> (schema/bundle-schema {"$id" bad-id
+                                          "type" "object"})
+                   :errors first :code))
+            (str "Expected :schema/remote-id for $id " bad-id)))
+      (is (= :schema/def-collision
+             (-> (schema/bundle-schema {"type" "object"
+                                        "properties" {"c" {"$ref" "urn:citena:schema:defs#/$defs/citena.ReleaseRange"}}
+                                        "$defs" {"citena.ReleaseRange" {"type" "string"}}})
+                 :errors first :code)))
+      (is (= :schema/legacy-definitions
+             (-> (schema/bundle-schema {"type" "object"
+                                        "definitions" {"Local" {"type" "string"}}})
+                 :errors first :code))))))

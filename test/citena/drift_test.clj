@@ -645,3 +645,107 @@
                        (= :unanchored (:status item))
                        (= fail-on-unanchored? (:failed item))
                        (result/ok? (schema/validate :citena/DriftReport rep))))))
+
+(deftest local-cli-output-scope-drift-test
+  (let [features-orig (str "feature      stage   enabled\n"
+                           "shell_tool   beta    false\n"
+                           "hooks_v2     stable  true\n")
+        features-unselected-changed (str "feature      stage   enabled\n"
+                                         "shell_tool   beta    true\n"
+                                         "hooks_v2     stable  false\n")
+        features-selected-changed (str "feature      stage   enabled\n"
+                                       "shell_tool   stable  false\n"
+                                       "hooks_v2     stable  true\n")
+        cols-scope {:kind :columns
+                    :delimiter :whitespace
+                    :header_row true
+                    :columns ["feature" "stage"]}
+        row-scope {:kind :columns
+                   :delimiter :whitespace
+                   :header_row true
+                   :columns ["feature" "stage"]
+                   :key_column "feature"
+                   :row_key "shell_tool"}
+        span {:exact "shell_tool beta" :match_mode :raw_markdown}
+        pinned-cols (:hashes (:value (anchor/resolve-anchor features-orig {:output_scope cols-scope :span span})))
+        pinned-row (:hashes (:value (anchor/resolve-anchor features-orig {:output_scope row-scope})))
+        json-orig "{\"meta\":{\"ts\":1},\"capabilities\":{\"hooks\":{\"v2\":true,\"v1\":false}}}"
+        json-reordered "{\"capabilities\":{\"hooks\":{\"v1\":false,\"v2\":true}},\"meta\":{\"ts\":999}}"
+        json-drifted "{\"capabilities\":{\"hooks\":{\"v1\":false,\"v2\":false}},\"meta\":{\"ts\":999}}"
+        ptr-scope {:kind :json_pointer :pointer "/capabilities/hooks"}
+        pinned-json (:hashes (:value (anchor/resolve-anchor json-orig {:output_scope ptr-scope})))
+        sources {"cli-features" {:path "snapshots/features.txt"
+                                 :witness {:witness_id "w-cli-feat"
+                                           :kind :local_cli
+                                           :command ["codex" "features" "list"]
+                                           :snapshot_sha256 (hash/sha256-string features-orig)
+                                           :output_scope cols-scope}}
+                 "cli-json" {:path "snapshots/info.json"
+                             :witness {:witness_id "w-cli-json"
+                                       :kind :local_cli
+                                       :command ["tool" "info" "--json"]
+                                       :output_scope ptr-scope}}
+                 "cli-private" {:path "private/secret-cli.txt"
+                                :witness {:witness_id "w-cli-priv"
+                                          :kind :local_cli
+                                          :command ["secret-tool" "dump"]
+                                          :private true
+                                          :output_scope row-scope}}}]
+
+    (testing "flipping unselected column classifies as ambient-update (exit 0) while changing selected column triggers quote-drift with scoped diff"
+      (let [cit {:source_id "cli-features" :mode :cite :span span :hashes pinned-cols}
+            fresh (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-orig)})
+            ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-unselected-changed)})
+            drifted (drift/evaluate-drift [cit] {:sources sources :strict? false :source-store (constantly features-selected-changed)})]
+        (is (= :fresh (get-in fresh [:results 0 :status])))
+        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (false? (get-in ambient [:results 0 :failed])))
+        (is (= :quote-drift (get-in drifted [:results 0 :status])))
+        (is (= :missing-span (get-in drifted [:results 0 :reason])))
+        (is (true? (get-in drifted [:results 0 :failed])))
+        ;; Diff compares scoped projection (no host-local `enabled` column values).
+        (is (= "shell_tool stable\nhooks_v2 stable" (get-in drifted [:results 0 :diff :actual])))
+        (is (not (string/includes? (get-in drifted [:results 0 :diff :diff]) "false")))
+        (is (result/ok? (schema/validate :citena/DriftReport drifted)))))
+
+    (testing "citation-level output_scope overrides witness output_scope and whole-projection hashes work without span"
+      (let [cit {:source_id "cli-features"
+                 :mode :cite
+                 :output_scope row-scope
+                 :pinned_text "shell_tool beta"
+                 :hashes pinned-row}
+            ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-unselected-changed)})
+            drifted (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-selected-changed)})]
+        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (false? (get-in ambient [:results 0 :failed])))
+        (is (= :quote-drift (get-in drifted [:results 0 :status])))
+        (is (= :quote-changed (get-in drifted [:results 0 :reason])))
+        (is (= "shell_tool stable" (get-in drifted [:results 0 :diff :actual])))))
+
+    (testing "json_pointer + RFC 8785 JCS isolates key reordering and unrelated JSON fields as ambient-update"
+      (let [cit {:source_id "cli-json" :mode :cite :hashes pinned-json}
+            ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-reordered)})
+            drifted (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-drifted)})
+            bad-ptr (drift/evaluate-drift [(assoc cit :output_scope {:kind :json_pointer :pointer "/missing"})]
+                                          {:sources sources :strict? true :source-store (constantly json-orig)})]
+        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (false? (get-in ambient [:results 0 :failed])))
+        (is (= :quote-drift (get-in drifted [:results 0 :status])))
+        (is (= :quote-changed (get-in drifted [:results 0 :reason])))
+        (is (= "{\"v1\":false,\"v2\":false}" (get-in drifted [:results 0 :diff :actual])))
+        (is (= :quote-drift (get-in bad-ptr [:results 0 :status])))
+        (is (= :invalid-anchor (get-in bad-ptr [:results 0 :reason])))))
+
+    (testing "private local_cli witness redacts scoped diffs and paths"
+      (let [excerpt-placeholder (:redacted_excerpt_placeholder (defaults/section :privacy))
+            path-placeholder (:redacted_path_placeholder (defaults/section :privacy))
+            cit {:source_id "cli-private" :mode :cite :pinned_text "shell_tool beta" :hashes pinned-row}
+            drifted (drift/evaluate-drift [cit] {:sources sources :source-store (constantly features-selected-changed)})
+            item (get-in drifted [:results 0])]
+        (is (= :quote-drift (:status item)))
+        (is (= path-placeholder (:path item)))
+        (is (= excerpt-placeholder (get-in item [:diff :actual])))
+        (is (true? (:redacted item)))
+        (is (not (string/includes? (pr-str drifted) "shell_tool stable")))
+        (is (not (string/includes? (pr-str drifted) "private/secret-cli.txt")))))))

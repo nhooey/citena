@@ -1,0 +1,7 @@
+schema_version: 1
+records:
+  - id: cap-1
+    citations:
+      - source_id: cli-features
+        mode: cite
+        forbidden_field: 1

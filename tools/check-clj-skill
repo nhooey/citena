@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}"
+
+cd "${src}"
+clj-skill --help >/dev/null
+clj-skill outline src/citena/result.clj | grep -q "ns citena.result"
+clj-skill find '(defn &)' src/citena/result.clj | grep -q "src/citena/result.clj:"
+
+repaired="$(printf '(defn f [x]\n    (+ x 1\n' | clj-skill repair)"
+expected="$(printf '(defn f [x]\n  (+ x 1))')"
+if [ "${repaired}" != "${expected}" ]; then
+  printf 'Unexpected clj-skill repair output:\n%s\n' "${repaired}" >&2
+  exit 1
+fi
+
+touch "${out}"

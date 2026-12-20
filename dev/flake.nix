@@ -15,6 +15,11 @@
 
     dev-systems.url = "github:nix-systems/default";
 
+    clojure-skills-src = {
+      url = "github:chaploud/clojure-skills";
+      flake = false;
+    };
+
     devshell = {
       url = "github:numtide/devshell";
       inputs.nixpkgs.follows = "dev-nixpkgs";

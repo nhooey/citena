@@ -29,6 +29,22 @@
         "type": "github"
       }
     },
+    "clojure-skills-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792595291,
+        "narHash": "sha256-NQIlMJaFkPqLmmrrzHvURd0YaixcH/a6T76ZQSTF/LU=",
+        "owner": "chaploud",
+        "repo": "clojure-skills",
+        "rev": "75e51ea7fcfceff83a01824eb704bcf87a953582",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chaploud",
+        "repo": "clojure-skills",
+        "type": "github"
+      }
+    },
     "dev-flake-parts": {
       "inputs": {
         "nixpkgs-lib": [
@@ -130,6 +146,7 @@
     },
     "root": {
       "inputs": {
+        "clojure-skills-src": "clojure-skills-src",
         "dev-flake-parts": "dev-flake-parts",
         "dev-nixpkgs": "dev-nixpkgs",
         "dev-systems": "dev-systems",

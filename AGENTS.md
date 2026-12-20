@@ -6,10 +6,18 @@ Plans live in `plans/`.
 
 ## Build and test
 
-- `nix develop`: enters the Clojure development shell (`pinnedJdk` JDK 25, `clojure`, `babashka`, `clj-kondo`, `cljfmt`, `check-jsonschema`, `jq`, `git`, `deps-lock`) and updates the gitignored `nix-jdk` symlink; project skills live in `.agents/skills.yaml`.
+- `nix develop`: enters the Clojure development shell (`pinnedJdk` JDK 25, `clojure`, `babashka`, `clj-skill`, `clojure-lsp`, `clj-kondo`, `cljfmt`, `ripgrep`, `check-jsonschema`, `jq`, `git`, `deps-lock`) and updates the gitignored `nix-jdk` symlink; project skills live in `.agents/skills.yaml`.
 - `nix fmt`: formats Nix, Clojure, YAML, and Markdown files via `treefmt` (`nixfmt`, `cljfmt`, `yamlfmt`, `rumdl-check`, `markdown-sentence-per-line`).
-- `nix flake check`: runs formatting, `clj-kondo`, offline Kaocha tests, CLI conformance, Markdown parity, and offline Draft 2020-12 JSON Schema validation of Nix-generated `packages.<system>.schemas`; stage new files first so Nix evaluates tracked paths.
-- `menu`: lists categorized dev shell commands (`lint`, `tests`, `tests-junit`, `update-deps`, `update-flake`, `repl`, `repl-nrepl`).
+- `nix flake check`: runs formatting, `clj-kondo`, `clj-skill` smoke tests, offline Kaocha tests, CLI conformance, Markdown parity, and offline Draft 2020-12 JSON Schema validation of Nix-generated `packages.<system>.schemas`; stage new files first so Nix evaluates tracked paths.
+- `menu`: lists categorized dev shell commands (`lint`, `tests`, `tests-junit`, `update-deps`, `update-flake`, `clj-skill`, `repl`, `repl-eval`, `repl-nrepl`, `repl-test`).
+
+## Warm-REPL development loop
+
+- **Start per-worktree server:** run `repl-nrepl` (or `tools/repl-nrepl`) inside the active worktree to launch a headless `cider-nrepl` JVM on an ephemeral loopback port (`--bind 127.0.0.1 --port 0`) with `:test:dev` paths and dependencies, writing gitignored `.nrepl-port` at the worktree root so parallel worktrees never collide.
+- **Evaluate and hot-reload:** run `repl-eval` (`clj-skill repl eval`) to require edited source or test namespaces with `:reload` and evaluate expressions against the warm JVM; `clj-skill` automatically selects the deepest matching worktree server and keeps `*ns*`, `*1`, and `*e` across calls.
+- **Run fast tests and inspect failures:** run `repl-test <ns>` (`clj-skill cider test <ns>` or `<ns>/<var>`), `clj-skill cider retest`, and `clj-skill cider stacktrace` inside the warm JVM instead of paying cold JVM startup on every edit; use `clj-skill lsp ...` for static navigation via `clojure-lsp`.
+- **Shut down cleanly:** terminate the `repl-nrepl` PID with `SIGTERM` when done so `nrepl.cmdline`'s shutdown hook removes `.nrepl-port` and no orphan JVM remains.
+- **Keep cold runners for verification:** reserve cold Kaocha (`tests` / `clojure -M:test`) and `nix flake check` for non-blocking background checks and final pre-commit verification.
 
 ## Layout
 

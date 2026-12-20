@@ -25,7 +25,9 @@
   {:extra-deps
    {cider/cider-nrepl {:mvn/version "0.65.1"}
     com.bhauman/rebel-readline {:mvn/version "0.1.11"}
-    nrepl/nrepl {:mvn/version "1.8.0"}}}
+    nrepl/nrepl {:mvn/version "1.8.0"}}
+   ;; Override `:test`'s Kaocha `:main-opts` when combined as `-M:test:dev`.
+   :main-opts []}
 
   :test
   {:extra-paths ["test"]

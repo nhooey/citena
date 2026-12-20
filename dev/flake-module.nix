@@ -20,6 +20,10 @@
       toolchain = import ../nix/toolchain.nix { inherit pkgs; };
       inherit (toolchain) pinnedJdk pinnedClojure;
       cljPkgs = pkgs.extend inputs.clj-nix.overlays.default;
+      cljSkill = import ./clj-skill.nix {
+        inherit pkgs;
+        src = inputs.clojure-skills-src;
+      };
       sentencePerLine = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
       sentencePerLineCheck = pkgs.writeShellApplication {
         name = "citena-markdown-sentence-per-line";
@@ -74,6 +78,15 @@
           src = cljSrc;
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
+
+        clj-skill = pkgs.runCommand "citena-clj-skill" {
+          src = cljSrc;
+          nativeBuildInputs = [
+            cljSkill
+            pkgs.gnugrep
+            pkgs.ripgrep
+          ];
+        } (builtins.readFile ../tools/check-clj-skill);
 
         conformance-cli = pkgs.runCommand "citena-conformance-cli" {
           inherit depsCache;
@@ -146,8 +159,10 @@
           pkgs.check-jsonschema
           pkgs.clj-kondo
           pkgs.cljfmt
+          pkgs.clojure-lsp
           pkgs.git
           pkgs.jq
+          pkgs.ripgrep
         ];
 
         commands = [
@@ -186,15 +201,33 @@
           # repl
           {
             category = "repl";
+            help = "Run Clojure structural, nREPL, cider-nrepl, and clojure-lsp commands";
+            name = "clj-skill";
+            package = cljSkill;
+          }
+          {
+            category = "repl";
             command = ''exec "$PRJ_ROOT/tools/repl" "$@"'';
-            help = "Start interactive rebel-readline REPL with nREPL (.nrepl-port)";
+            help = "Start interactive rebel-readline REPL with test paths and nREPL (.nrepl-port)";
             name = "repl";
           }
           {
             category = "repl";
+            command = ''exec clj-skill repl eval "$@"'';
+            help = "Evaluate Clojure code in this worktree's running nREPL server";
+            name = "repl-eval";
+          }
+          {
+            category = "repl";
             command = ''exec "$PRJ_ROOT/tools/repl-nrepl" "$@"'';
-            help = "Start headless cider-nrepl server for editor attachment";
+            help = "Start headless test-ready cider-nrepl server on an ephemeral port (.nrepl-port)";
             name = "repl-nrepl";
+          }
+          {
+            category = "repl";
+            command = ''exec clj-skill cider test "$@"'';
+            help = "Run loaded clojure.test namespaces or vars via cider-nrepl";
+            name = "repl-test";
           }
         ];
       };

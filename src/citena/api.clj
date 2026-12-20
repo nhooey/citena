@@ -26,7 +26,8 @@
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
    [citena.synth :as synth]
-   [citena.yaml :as yaml])
+   [citena.yaml :as yaml]
+   [medley.core :as medley])
   (:import
    (clojure.lang RestFn)
    (java.lang.reflect Method)))
@@ -326,34 +327,33 @@
         base {:id (:id node)}
         cits (when (seq (:citations node))
                (mapv ir-citation->graph-citation (:citations node)))]
-    (cond-> base
-      (some? (:disposition node)) (assoc :disposition (:disposition node))
-      (some? (:origin node)) (assoc :origin (:origin node))
-      (and (some? (:verification_status node))
-           (not inherited-status-covered?))
-      (assoc :verification_status (:verification_status node))
-      (some? (:reasons node)) (assoc :reasons (:reasons node))
-      (seq (:traces_to node)) (assoc :traces_to (:traces_to node))
-      (seq (:witness_ids node)) (assoc :witness_ids (:witness_ids node))
-      (some? (:source_id node)) (assoc :source_id (:source_id node))
-      (some? (:witness_id node)) (assoc :witness_id (:witness_id node))
-      (seq (:rejected_alternatives node)) (assoc :rejected_alternatives (:rejected_alternatives node))
-      (some? (:lock_id node)) (assoc :lock_id (:lock_id node))
-      (seq cits) (assoc :citations cits))))
+    (medley/assoc-some base
+                       :disposition (:disposition node)
+                       :origin (:origin node)
+                       :verification_status (when-not inherited-status-covered?
+                                              (:verification_status node))
+                       :reasons (:reasons node)
+                       :traces_to (when (seq (:traces_to node)) (:traces_to node))
+                       :witness_ids (when (seq (:witness_ids node)) (:witness_ids node))
+                       :source_id (:source_id node)
+                       :witness_id (:witness_id node)
+                       :rejected_alternatives (when (seq (:rejected_alternatives node))
+                                                (:rejected_alternatives node))
+                       :lock_id (:lock_id node)
+                       :citations (when (seq cits) cits))))
 
 (defn- manifest->graph-node
   [manifest]
   (when manifest
-    (let [cits (vec (:citations manifest))]
-      (cond-> {:id "manifest"
-               :citations cits}
-        (some? (:disposition manifest)) (assoc :disposition (:disposition manifest))
-        (some? (:origin manifest)) (assoc :origin (:origin manifest))
-        (some? (:verification_status manifest)) (assoc :verification_status (:verification_status manifest))
-        (some? (:reasons manifest)) (assoc :reasons (:reasons manifest))
-        (seq (:traces_to manifest)) (assoc :traces_to (:traces_to manifest))
-        (seq (:rejected_alternatives manifest))
-        (assoc :rejected_alternatives (:rejected_alternatives manifest))))))
+    (medley/assoc-some {:id "manifest"
+                        :citations (vec (:citations manifest))}
+                       :disposition (:disposition manifest)
+                       :origin (:origin manifest)
+                       :verification_status (:verification_status manifest)
+                       :reasons (:reasons manifest)
+                       :traces_to (when (seq (:traces_to manifest)) (:traces_to manifest))
+                       :rejected_alternatives (when (seq (:rejected_alternatives manifest))
+                                                (:rejected_alternatives manifest)))))
 
 (defn- build-project-graph
   [raw-project config sources-catalog manifest ir-doc synth-lock]
@@ -374,12 +374,10 @@
                 (and (some? manifest-node) (not collision?))
                 (assoc "manifest" manifest-node))
         locks (when synth-lock
-                (reduce-kv (fn [acc k v]
-                             (assoc acc k (cond-> v
-                                            (some? (:witness_ids v)) (assoc :witness_ids (:witness_ids v))
-                                            (some? (:source_ids v)) (assoc :source_ids (:source_ids v)))))
-                           {}
-                           (:entries synth-lock)))]
+                (update-vals (:entries synth-lock)
+                             #(medley/assoc-some %
+                                                 :witness_ids (:witness_ids %)
+                                                 :source_ids (:source_ids %))))]
     (if collision?
       (result/err :api/manifest-id-collision
                   "Document node id \"manifest\" collides with standalone citations manifest"
@@ -520,16 +518,16 @@
       (result/ok project)
       (load-project (if (map? project)
                       (if (::loaded? project)
-                        (cond-> {}
-                          (some? (::project-defaults project)) (assoc :defaults (::project-defaults project))
-                          (some? (:sources-catalog project)) (assoc :sources (:sources-catalog project))
-                          (some? (:citations-manifest project)) (assoc :citations (:citations-manifest project))
-                          (some? (:ir project)) (assoc :ir (:ir project))
-                          (seq (:ledgers project)) (assoc :ledgers (:ledgers project))
-                          (some? (:synth-lock project)) (assoc :synth-lock (:synth-lock project))
-                          (seq (:watch project)) (assoc :watch (:watch project))
-                          (seq (:works project)) (assoc :works (:works project))
-                          (seq (:witnesses project)) (assoc :witnesses (:witnesses project)))
+                        (medley/assoc-some {}
+                                           :defaults (::project-defaults project)
+                                           :sources (:sources-catalog project)
+                                           :citations (:citations-manifest project)
+                                           :ir (:ir project)
+                                           :ledgers (when (seq (:ledgers project)) (:ledgers project))
+                                           :synth-lock (:synth-lock project)
+                                           :watch (when (seq (:watch project)) (:watch project))
+                                           :works (when (seq (:works project)) (:works project))
+                                           :witnesses (when (seq (:witnesses project)) (:witnesses project)))
                         project)
                       project)
                     opts))))
@@ -621,14 +619,13 @@
                empty-proposal
                (fn [cit item overlay default-reason]
                  (privacy/redact-provenance
-                  (cond-> {:citation_id (:citation_id cit)
-                           :source_id (or (:source_id overlay) (:source_id cit))
-                           :status (:status item)
-                           :reason (or (:reason item) default-reason)
-                           :mutated false
-                           :candidates []}
-                    (some? (:witness overlay))
-                    (assoc :witness (:witness overlay)))
+                  (medley/assoc-some {:citation_id (:citation_id cit)
+                                      :source_id (or (:source_id overlay) (:source_id cit))
+                                      :status (:status item)
+                                      :reason (or (:reason item) default-reason)
+                                      :mutated false
+                                      :candidates []}
+                                     :witness (:witness overlay))
                   {:show-private show-private}))
                proposals-res
                (result/collect
@@ -655,24 +652,19 @@
                                (let [prop-res
                                      (recovery/propose-candidates
                                       raw-source
-                                      (cond-> {:path (:path overlay)
-                                               :witness (:witness overlay)
-                                               :container (:container overlay)
-                                               :span (:span overlay)}
-                                        (some? (:output_scope overlay))
-                                        (assoc :output_scope (:output_scope overlay))
-                                        (some? (:pinned_text cit))
-                                        (assoc :pinned_quote (:pinned_text cit)))
-                                      (cond-> {:parser parser
-                                               :show-private show-private
-                                               :effective-policy (:effective_policy overlay)
-                                               :max-ignore-span-chars max-ignore-span-chars}
-                                        (some? (:max-candidates opts))
-                                        (assoc :max-candidates (:max-candidates opts))
-                                        (some? (:match-threshold opts))
-                                        (assoc :match-threshold (:match-threshold opts))
-                                        (some? (:match-distance opts))
-                                        (assoc :match-distance (:match-distance opts))))]
+                                      (medley/assoc-some {:path (:path overlay)
+                                                          :witness (:witness overlay)
+                                                          :container (:container overlay)
+                                                          :span (:span overlay)}
+                                                         :output_scope (:output_scope overlay)
+                                                         :pinned_quote (:pinned_text cit))
+                                      (medley/assoc-some {:parser parser
+                                                          :show-private show-private
+                                                          :effective-policy (:effective_policy overlay)
+                                                          :max-ignore-span-chars max-ignore-span-chars}
+                                                         :max-candidates (:max-candidates opts)
+                                                         :match-threshold (:match-threshold opts)
+                                                         :match-distance (:match-distance opts)))]
                                  (if (and (result/err? prop-res)
                                           (= "scope" (some-> prop-res :errors first :code namespace)))
                                    (result/ok (empty-proposal cit item overlay (:reason item)))
@@ -680,14 +672,13 @@
                                     prop-res
                                     (fn [prop-val]
                                       (privacy/redact-provenance
-                                       (cond-> {:citation_id (:citation_id cit)
-                                                :source_id (:source_id overlay)
-                                                :status (:status item)
-                                                :reason (:reason item)
-                                                :mutated false
-                                                :candidates (:candidates prop-val)}
-                                         (some? (:witness overlay))
-                                         (assoc :witness (:witness overlay)))
+                                       (medley/assoc-some {:citation_id (:citation_id cit)
+                                                           :source_id (:source_id overlay)
+                                                           :status (:status item)
+                                                           :reason (:reason item)
+                                                           :mutated false
+                                                           :candidates (:candidates prop-val)}
+                                                          :witness (:witness overlay))
                                        {:show-private show-private}))))))))))
                      selected))]
            (result/map-ok proposals-res
@@ -856,21 +847,21 @@
                require-synth? (if (contains? opts :require-synth?)
                                 (boolean (:require-synth? opts))
                                 true)
-               emit-opts (cond-> {:primary-output (:primary-output opts)
-                                  :emit-primary? (if (contains? opts :emit-primary?)
-                                                   (boolean (:emit-primary? opts))
-                                                   true)
-                                  :emit-rationale? (if (contains? opts :emit-rationale?)
-                                                     (boolean (:emit-rationale? opts))
-                                                     true)
-                                  :emit-provenance? (if (contains? opts :emit-provenance?)
-                                                      (boolean (:emit-provenance? opts))
-                                                      true)
-                                  :projectors (or (:projectors opts) [])
-                                  :show-private show-private
-                                  :parser (resolve-parser opts)}
-                           (some? (:rationale-path opts)) (assoc :rationale-path (:rationale-path opts))
-                           (some? (:provenance-path opts)) (assoc :provenance-path (:provenance-path opts)))]
+               emit-opts (medley/assoc-some {:primary-output (:primary-output opts)
+                                             :emit-primary? (if (contains? opts :emit-primary?)
+                                                              (boolean (:emit-primary? opts))
+                                                              true)
+                                             :emit-rationale? (if (contains? opts :emit-rationale?)
+                                                                (boolean (:emit-rationale? opts))
+                                                                true)
+                                             :emit-provenance? (if (contains? opts :emit-provenance?)
+                                                                 (boolean (:emit-provenance? opts))
+                                                                 true)
+                                             :projectors (or (:projectors opts) [])
+                                             :show-private show-private
+                                             :parser (resolve-parser opts)}
+                                            :rationale-path (:rationale-path opts)
+                                            :provenance-path (:provenance-path opts))]
            (if (some? (:ir proj))
              (result/bind
               (assemble-with-synth proj opts require-synth?)
@@ -1179,8 +1170,8 @@
   ([opts]
    (let [registry (or (:registry opts) (schema/base-registry))
          exports (:exports opts)]
-     (result/ok (schema/export-json-schemas (cond-> {:registry registry}
-                                              (some? exports) (assoc :exports exports)))))))
+     (result/ok (schema/export-json-schemas (medley/assoc-some {:registry registry}
+                                                               :exports exports))))))
 
 (defn bundle-schema
   "Resolves canonical offline `urn:citena:schema:` references inside
@@ -1198,9 +1189,8 @@
      (result/bind parsed-res
                   #(schema/bundle-schema
                     %
-                    (cond-> {:registry (resolve-registry opts)}
-                      (some? (:closure-mode opts))
-                      (assoc :closure-mode (:closure-mode opts))))))))
+                    (medley/assoc-some {:registry (resolve-registry opts)}
+                                       :closure-mode (:closure-mode opts)))))))
 
 (defn inspect-source
   "Inspects offline UTF-8 `doc-input` (bytes or string) without filesystem or
@@ -1251,13 +1241,13 @@
                      :profiles (:profiles proj)
                      :base-profiles (get-in config [:drift :profiles])}
                     candidate-input
-                    (cond-> {:source-id (:source-id opts)
-                             :kernel-only? (boolean (:kernel-only? opts))
-                             :source-store (adapt-source-store (:source-store opts))
-                             :show-private show-private
-                             :max-file-bytes (get-in config [:limits :max_file_bytes])
-                             :max-ast-nodes (get-in config [:limits :max_ast_nodes])
-                             :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-                             :parser (resolve-parser opts)}
-                      (some? (:path opts)) (assoc :path (:path opts))))]
+                    (medley/assoc-some {:source-id (:source-id opts)
+                                        :kernel-only? (boolean (:kernel-only? opts))
+                                        :source-store (adapt-source-store (:source-store opts))
+                                        :show-private show-private
+                                        :max-file-bytes (get-in config [:limits :max_file_bytes])
+                                        :max-ast-nodes (get-in config [:limits :max_ast_nodes])
+                                        :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+                                        :parser (resolve-parser opts)}
+                                       :path (:path opts)))]
            (result/map-ok res #(scrub-for-project proj % show-private)))))))))

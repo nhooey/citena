@@ -155,11 +155,7 @@
                        (assoc acc k (redact-tree v opts private? redact-path? false)))
                      (empty redacted-here)
                      redacted-here)
-          (persistent!
-           (reduce-kv (fn [acc k v]
-                        (assoc! acc k (redact-tree v opts private? redact-path? false)))
-                      (transient {})
-                      redacted-here))))
+          (update-vals redacted-here #(redact-tree % opts private? redact-path? false))))
 
       (vector? node)
       (mapv #(redact-tree % opts parent-private? parent-redact-path? false) node)

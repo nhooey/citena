@@ -1,30 +1,22 @@
 (ns citena.shell.sources
   "Thin read-only `--source ID=PATH` resolver enforcing strict path and symlink
-  containment via `Path.toRealPath()` and `limits.max_file_bytes`."
+  containment via `babashka.fs/real-path` and `limits.max_file_bytes`."
   (:require
+   [babashka.fs :as bfs]
    [citena.defaults :as defaults]
+   [citena.hash :as hash]
    [citena.path :as path]
    [citena.result :as result]
+   [citena.shell.containment :as containment]
    [citena.utf8 :as utf8]
    [clojure.string :as string])
   (:import
-   (java.io ByteArrayOutputStream IOException)
-   (java.nio.file Files FileVisitResult LinkOption NoSuchFileException Path SimpleFileVisitor)
-   (java.nio.file.attribute BasicFileAttributes)
-   (java.security MessageDigest)
-   (java.util HexFormat)))
+   (java.io IOException)
+   (java.nio.file NoSuchFileException Path)
+   (java.security MessageDigest)))
 
-(def ^:private no-links
-  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-
-(def ^:private empty-links
-  (into-array LinkOption []))
-
-(def ^:private hex-format
-  (HexFormat/of))
-
-(def ^:private nix-store-path
-  (Path/of "/nix/store" (into-array String [])))
+(def ^:private ^Path nix-store-path
+  (bfs/path "/nix/store"))
 
 (defn parse-source-specs
   "Parses `--source ID=PATH` strings into an ordered map `{source-id raw-path}`."
@@ -72,21 +64,9 @@
                                  :label "Source path"
                                  :reject-directory-suffix? false}))
 
-(defn- canonical-dir-path
-  [raw-path err-code label]
-  (try
-    (let [p (.toRealPath (Path/of ^String raw-path (into-array String [])) empty-links)]
-      (if (Files/isDirectory p empty-links)
-        (result/ok p)
-        (result/err err-code (str label " is not a directory: " raw-path))))
-    (catch NoSuchFileException _
-      (result/err err-code (str label " does not exist: " raw-path)))
-    (catch IOException ex
-      (result/err err-code (str "Failed to resolve " label " " raw-path ": " (.getMessage ex))))))
-
 (defn- nix-store-subpath?
   [^Path path]
-  (and (.startsWith path nix-store-path)
+  (and (bfs/starts-with? path nix-store-path)
        (> (.getNameCount path) (.getNameCount nix-store-path))))
 
 (defn- resolve-allowed-store-roots
@@ -94,7 +74,7 @@
   (result/collect
    (map (fn [raw]
           (result/bind
-           (canonical-dir-path raw :sources/invalid-store-root "Allowed Nix store root")
+           (containment/canonical-dir raw :sources/invalid-store-root "Allowed Nix store root")
            (fn [^Path p]
              (if (nix-store-subpath? p)
                (result/ok p)
@@ -105,30 +85,13 @@
 (defn- enclosing-nix-store-root
   [^Path canonical-root]
   (when (nix-store-subpath? canonical-root)
-    (.resolve nix-store-path (.getName canonical-root (.getNameCount nix-store-path)))))
+    (bfs/path nix-store-path (.getName canonical-root (.getNameCount nix-store-path)))))
 
-(defn- allowed-real-target?
-  [^Path real-target ^Path canonical-root allowed-store-roots]
-  (or (.startsWith real-target canonical-root)
-      (boolean (some #(.startsWith real-target ^Path %) allowed-store-roots))))
-
-(defn- check-symlink-target
-  [^Path p ^Path canonical-root allowed-store-roots rel-path]
-  (try
-    (let [real (.toRealPath p empty-links)]
-      (if (allowed-real-target? real canonical-root allowed-store-roots)
-        (result/ok real)
-        (result/err :sources/symlink-escape
-                    (str "Symlink target escapes source root: " rel-path))))
-    (catch NoSuchFileException _
-      (let [link-target (.normalize (.resolve (.getParent p) (Files/readSymbolicLink p)))]
-        (if (allowed-real-target? link-target canonical-root allowed-store-roots)
-          (result/ok nil)
-          (result/err :sources/symlink-escape
-                      (str "Symlink target escapes source root: " rel-path)))))
-    (catch IOException ex
-      (result/err :sources/io-error
-                  (str "Failed to inspect source path " rel-path ": " (.getMessage ex))))))
+(defn- effective-allowed-roots
+  [^Path root allowed-store-roots]
+  (if-let [store-root (enclosing-nix-store-root root)]
+    (conj (vec allowed-store-roots) store-root)
+    (vec allowed-store-roots)))
 
 (defn resolve-contained-path
   "Resolves `rel-path` strictly inside canonical directory `canonical-root`
@@ -145,81 +108,32 @@
   (result/bind
    (validate-relative-path rel-path)
    (fn [norm-rel]
-     (let [segments (string/split norm-rel #"/+")]
-       (loop [cur canonical-root
-              remaining segments]
-         (if-let [seg (first remaining)]
-           (let [nxt (.resolve cur ^String seg)
-                 norm-nxt (.normalize nxt)]
-             (cond
-               (not (allowed-real-target? norm-nxt canonical-root allowed-store-roots))
-               (result/err :sources/path-escape
-                           (str "Resolved source path escapes root: " rel-path))
-
-               (Files/isSymbolicLink nxt)
-               (let [sym-res (check-symlink-target nxt canonical-root allowed-store-roots rel-path)]
-                 (cond
-                   (result/err? sym-res) sym-res
-                   (nil? (:value sym-res)) (result/ok nil)
-                   :else (recur (:value sym-res) (rest remaining))))
-
-               (not (Files/exists nxt no-links))
-               (result/ok nil)
-
-               :else
-               (recur nxt (rest remaining))))
-           (try
-             (let [real (.toRealPath cur empty-links)]
-               (if (allowed-real-target? real canonical-root allowed-store-roots)
-                 (result/ok real)
-                 (result/err :sources/symlink-escape
-                             (str "Symlink target escapes source root: " rel-path))))
-             (catch NoSuchFileException _
-               (result/ok nil))
-             (catch IOException ex
-               (result/err :sources/io-error
-                           (str "Failed to inspect source path " rel-path ": " (.getMessage ex)))))))))))
+     (containment/walk-contained-segments
+      canonical-root allowed-store-roots norm-rel
+      {:raw-rel rel-path
+       :must-exist? true
+       :escape-code :sources/path-escape
+       :escape-msg (str "Resolved source path escapes root: " rel-path)
+       :symlink-code :sources/symlink-escape
+       :symlink-msg (str "Symlink target escapes source root: " rel-path)
+       :io-code :sources/io-error
+       :io-prefix "Failed to inspect source path "}))))
 
 (defn- read-bounded-file-bytes
   [^Path path max-bytes rel-path]
-  (with-open [in (Files/newInputStream path (into-array java.nio.file.OpenOption []))]
-    (let [out (ByteArrayOutputStream.)
-          buf (byte-array 8192)
-          cap (long max-bytes)]
-      (loop [total 0]
-        (let [n (.read in buf)]
-          (cond
-            (neg? n)
-            (result/ok (.toByteArray out))
-
-            (> (+ total (long n)) cap)
-            (result/err :sources/file-too-large
-                        (str "Source file exceeds max_file_bytes (" cap "): " rel-path))
-
-            :else
-            (do
-              (.write out buf 0 n)
-              (recur (+ total (long n))))))))))
+  (containment/read-bounded-bytes
+   path max-bytes :sources/file-too-large
+   #(str "Source file exceeds max_file_bytes (" % "): " rel-path)))
 
 (defn- streaming-sha256-file
   [^Path path max-bytes]
-  (with-open [in (Files/newInputStream path (into-array java.nio.file.OpenOption []))]
-    (let [digest (MessageDigest/getInstance "SHA-256")
-          buf (byte-array 8192)
-          cap (long max-bytes)]
-      (loop [total 0]
-        (let [n (.read in buf)]
-          (cond
-            (neg? n)
-            (str "sha256:" (.formatHex ^HexFormat hex-format (.digest digest)))
-
-            (> (+ total (long n)) cap)
-            nil
-
-            :else
-            (do
-              (.update digest buf 0 n)
-              (recur (+ total (long n))))))))))
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (containment/stream-bounded-file
+     path
+     max-bytes
+     {:on-chunk (fn [^bytes buf ^long n] (.update digest buf 0 (int n)))
+      :on-complete (fn [] (hash/format-sha256-digest (.digest digest)))
+      :on-exceed (constantly nil)})))
 
 (defn read-source-bytes
   "Reads UTF-8 source bytes for `(source-id, rel-path)` under strict path,
@@ -231,70 +145,69 @@
    (let [max-bytes (long (or (:max-file-bytes opts)
                              (:max_file_bytes (defaults/section :limits))))]
      (if-let [^Path root (when (some? rel-path) (get roots source-id))]
-       (let [effective-allowed (cond-> (vec allowed-store-roots)
-                                 (enclosing-nix-store-root root)
-                                 (conj (enclosing-nix-store-root root)))]
-         (result/bind
-          (resolve-contained-path root effective-allowed rel-path)
-          (fn [^Path real-path]
-            (cond
-              (nil? real-path) (result/ok nil)
-              (not (Files/isRegularFile real-path empty-links)) (result/ok nil)
-              :else
-              (try
-                (read-bounded-file-bytes real-path max-bytes rel-path)
-                (catch IOException ex
-                  (result/err :sources/io-error
-                              (str "Failed to read source file " rel-path ": " (.getMessage ex)))))))))
+       (result/bind
+        (resolve-contained-path root (effective-allowed-roots root allowed-store-roots) rel-path)
+        (fn [^Path real-path]
+          (cond
+            (nil? real-path) (result/ok nil)
+            (not (bfs/regular-file? real-path)) (result/ok nil)
+            :else
+            (try
+              (read-bounded-file-bytes real-path max-bytes rel-path)
+              (catch IOException ex
+                (result/err :sources/io-error
+                            (str "Failed to read source file " rel-path ": " (.getMessage ex))))))))
        (result/ok nil)))))
 
 (defn- collect-root-inventory
   [^Path canonical-root allowed-store-roots max-bytes]
-  (let [effective-allowed (cond-> (vec allowed-store-roots)
-                            (enclosing-nix-store-root canonical-root)
-                            (conj (enclosing-nix-store-root canonical-root)))
+  (let [effective-allowed (effective-allowed-roots canonical-root allowed-store-roots)
         files (volatile! (sorted-map))
-        escape-err (volatile! nil)
-        visitor (proxy [SimpleFileVisitor] []
-                  (visitFile [^Path file ^BasicFileAttributes _attrs]
-                    (let [rel (string/replace (str (.relativize canonical-root file)) "\\" "/")]
-                      (try
-                        (let [real (.toRealPath file empty-links)]
-                          (if-not (allowed-real-target? real canonical-root effective-allowed)
-                            (do
-                              (vreset! escape-err
-                                       (result/error :sources/symlink-escape
-                                                     (str "Symlink escapes source root: " rel)))
-                              FileVisitResult/TERMINATE)
-                            (do
-                              (when (Files/isRegularFile real empty-links)
-                                (when-let [sha (streaming-sha256-file real max-bytes)]
-                                  (vswap! files assoc rel sha)))
-                              FileVisitResult/CONTINUE)))
-                        (catch NoSuchFileException _
-                          FileVisitResult/CONTINUE)
-                        (catch IOException ex
-                          (vreset! escape-err
-                                   (result/error :sources/io-error
-                                                 (str "Failed to inventory source file " rel ": " (.getMessage ex))))
-                          FileVisitResult/TERMINATE))))
-                  (preVisitDirectory [^Path dir ^BasicFileAttributes _attrs]
-                    (if (= dir canonical-root)
-                      FileVisitResult/CONTINUE
-                      (try
-                        (let [real (.toRealPath dir empty-links)]
-                          (if (allowed-real-target? real canonical-root effective-allowed)
-                            FileVisitResult/CONTINUE
-                            (do
-                              (vreset! escape-err
-                                       (result/error :sources/symlink-escape
-                                                     (str "Directory symlink escapes source root: "
-                                                          (.relativize canonical-root dir))))
-                              FileVisitResult/TERMINATE)))
-                        (catch IOException _
-                          FileVisitResult/SKIP_SUBTREE)))))]
+        escape-err (volatile! nil)]
     (try
-      (Files/walkFileTree canonical-root visitor)
+      (bfs/walk-file-tree
+       canonical-root
+       {:pre-visit-dir
+        (fn [^Path dir _attrs]
+          (if (= dir canonical-root)
+            :continue
+            (try
+              (let [real (bfs/real-path dir)]
+                (if (containment/allowed-target? real canonical-root effective-allowed)
+                  :continue
+                  (do
+                    (vreset! escape-err
+                             (result/error :sources/symlink-escape
+                                           (str "Directory symlink escapes source root: "
+                                                (bfs/relativize canonical-root dir))))
+                    :terminate)))
+              (catch IOException _
+                :skip-subtree))))
+        :visit-file
+        (fn [^Path file _attrs]
+          (let [rel (string/replace (str (bfs/relativize canonical-root file)) "\\" "/")]
+            (try
+              (let [real (bfs/real-path file)]
+                (if-not (containment/allowed-target? real canonical-root effective-allowed)
+                  (do
+                    (vreset! escape-err
+                             (result/error :sources/symlink-escape
+                                           (str "Symlink escapes source root: " rel)))
+                    :terminate)
+                  (do
+                    (when (bfs/regular-file? real)
+                      (when-let [sha (streaming-sha256-file real max-bytes)]
+                        (vswap! files assoc rel sha)))
+                    :continue)))
+              (catch NoSuchFileException _
+                :continue)
+              (catch IOException ex
+                (vreset! escape-err
+                         (result/error :sources/io-error
+                                       (str "Failed to inventory source file " rel ": " (.getMessage ex))))
+                :terminate))))
+        :post-visit-dir (fn [_dir ex] (when ex (throw ex)) :continue)
+        :visit-file-failed (fn [_file ex] (throw ex))})
       (if-let [err @escape-err]
         (result/errors [err])
         (result/ok @files))
@@ -330,7 +243,7 @@
             (result/collect
              (map (fn [[sid raw-path]]
                     (result/map-ok
-                     (canonical-dir-path raw-path :sources/invalid-root (str "Source root for " sid))
+                     (containment/canonical-dir raw-path :sources/invalid-root (str "Source root for " sid))
                      (fn [canonical] [sid canonical])))
                   spec-map))
             (fn [pairs]
@@ -346,7 +259,7 @@
                 (result/map-ok
                  inv-res
                  (fn [inv-pairs]
-                   (let [store-fn (fn
+                   (let [store-fn (fn store-fn
                                     ([sid rel-path]
                                      (let [res (read-source-bytes roots store-roots sid rel-path
                                                                   {:max-file-bytes max-bytes})]
@@ -355,17 +268,10 @@
                                          (throw (ex-info (-> res :errors first :message)
                                                          {:citena/containment-error (first (:errors res))})))))
                                     ([sid rel-path _overlay]
-                                     (let [res (read-source-bytes roots store-roots sid rel-path
-                                                                  {:max-file-bytes max-bytes})]
-                                       (if (result/ok? res)
-                                         (:value res)
-                                         (throw (ex-info (-> res :errors first :message)
-                                                         {:citena/containment-error (first (:errors res))}))))))]
+                                     (store-fn sid rel-path)))]
                      {:source-store store-fn
                       :inventory (into (sorted-map) inv-pairs)
-                      :roots (reduce-kv (fn [acc k ^Path v] (assoc acc k (str v)))
-                                        (sorted-map)
-                                        roots)
+                      :roots (into (sorted-map) (update-vals roots str))
                       :allowed-store-roots (mapv str store-roots)})))))))))))))
 
 (defn read-candidate-bytes
@@ -396,7 +302,7 @@
         (resolve-allowed-store-roots allowed-store-roots)
         (fn [store-roots]
           (let [p (try
-                    (Path/of ^String candidate-path (into-array String []))
+                    (bfs/path candidate-path)
                     (catch Exception _ nil))]
             (cond
               (nil? p)
@@ -409,26 +315,18 @@
 
               :else
               (let [resolved-res
-                    (if (.isAbsolute p)
-                      (let [parent (.getParent p)
-                            fname (.getFileName p)]
-                        (if (or (nil? parent) (nil? fname))
+                    (if (bfs/absolute? p)
+                      (let [parent (bfs/parent p)
+                            fname (bfs/file-name p)]
+                        (if (or (nil? parent) (string/blank? fname))
                           (result/err :sources/invalid-path
                                       (str "Candidate path must name a file: " candidate-path))
                           (result/bind
-                           (canonical-dir-path (str parent) :sources/not-found "Candidate directory")
-                           (fn [^Path parent-real]
-                             (let [eff-allowed (cond-> (vec store-roots)
-                                                 (enclosing-nix-store-root parent-real)
-                                                 (conj (enclosing-nix-store-root parent-real)))]
-                               (resolve-contained-path parent-real eff-allowed (str fname)))))))
+                           (containment/canonical-dir (str parent) :sources/not-found "Candidate directory")
+                           #(resolve-contained-path % (effective-allowed-roots % store-roots) fname))))
                       (result/bind
-                       (canonical-dir-path "." :sources/io-error "Working directory")
-                       (fn [^Path cwd-real]
-                         (let [eff-allowed (cond-> (vec store-roots)
-                                             (enclosing-nix-store-root cwd-real)
-                                             (conj (enclosing-nix-store-root cwd-real)))]
-                           (resolve-contained-path cwd-real eff-allowed candidate-path)))))]
+                       (containment/canonical-dir "." :sources/io-error "Working directory")
+                       #(resolve-contained-path % (effective-allowed-roots % store-roots) candidate-path)))]
                 (result/bind
                  resolved-res
                  (fn [^Path real-path]
@@ -437,7 +335,7 @@
                      (result/err :sources/not-found
                                  (str "Candidate file not found: " candidate-path))
 
-                     (not (Files/isRegularFile real-path empty-links))
+                     (not (bfs/regular-file? real-path))
                      (result/err :sources/io-error
                                  (str "Candidate path is not a regular file: " candidate-path))
 
@@ -450,7 +348,7 @@
                            (utf8/decode-strict raw-bytes
                                                {:error-code :sources/invalid-utf8
                                                 :error-prefix (str "Invalid UTF-8 in candidate file " candidate-path)})
-                           (fn [_] raw-bytes))))
+                           (constantly raw-bytes))))
                        (catch IOException ex
                          (result/err :sources/io-error
                                      (str "Failed to read candidate file " candidate-path ": " (.getMessage ex)))))))))))))))))

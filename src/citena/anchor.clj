@@ -13,7 +13,8 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.policy :as policy]
    [citena.result :as result]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)))
 
@@ -586,15 +587,15 @@
                             ignore-span-counts
 
                             :else nil)]
-               (cond-> {:quote quote
-                        :match_mode match-mode
-                        :target_text target-text
-                        :span_offsets {:start start :end end}
-                        :occurrence occurrence
-                        :hashes hashes}
-                 has-scope? (assoc :scoped_text scoped-text)
-                 (some? container-node) (assoc :container container-node)
-                 (seq counts) (assoc :ignore_span_counts counts)))))))))))
+               (medley/assoc-some {:quote quote
+                                   :match_mode match-mode
+                                   :target_text target-text
+                                   :span_offsets {:start start :end end}
+                                   :occurrence occurrence
+                                   :hashes hashes}
+                                  :scoped_text (when has-scope? scoped-text)
+                                  :container container-node
+                                  :ignore_span_counts (when (seq counts) counts)))))))))))
 
 (defn resolve-anchor
   "Resolves a 3-level nested-envelope anchor against raw UTF-8 document bytes.

@@ -15,6 +15,10 @@
    [malli.registry :as mr]
    [malli.transform :as mt]))
 
+(def rfc6901-pointer-re
+  "Regular expression matching an empty string or valid RFC 6901 JSON Pointer."
+  #"^(?:|/(?:[^~]|~[01])*)$")
+
 (def ^:private non-empty-string
   [:string {:min 1}])
 
@@ -172,7 +176,7 @@
    [:map {:closed true}
     [:kind [:= :json_pointer]]
     [:pointer [:re {:error/message "must be an empty string or RFC 6901 JSON Pointer starting with /"}
-               #"^(?:|/(?:[^~]|~[01])*)$"]]]
+               rfc6901-pointer-re]]]
 
    :citena/BorderSectionOutputScope
    [:map {:closed true}
@@ -781,12 +785,10 @@
   [x]
   (cond
     (map? x)
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (string? k) (keyword k) k) (keywordize-keys-deep v)))
-               {}
-               x)
+    (-> x
+        (update-keys #(if (string? %) (keyword %) %))
+        (update-vals keywordize-keys-deep))
 
-    (vector? x) (mapv keywordize-keys-deep x)
     (sequential? x) (mapv keywordize-keys-deep x)
     :else x))
 
@@ -1287,18 +1289,16 @@
   [node]
   (cond
     (map? node)
-    (reduce-kv (fn [acc k v]
-                 (let [sk (cond
-                            (string? k) k
-                            (keyword? k) (if (namespace k)
-                                           (str (namespace k) "/" (name k))
-                                           (name k))
-                            :else (str k))]
-                   (assoc acc sk (stringify-json-keys v))))
-               {}
-               node)
+    (-> node
+        (update-keys (fn [k]
+                       (cond
+                         (string? k) k
+                         (keyword? k) (if (namespace k)
+                                        (str (namespace k) "/" (name k))
+                                        (name k))
+                         :else (str k))))
+        (update-vals stringify-json-keys))
 
-    (vector? node) (mapv stringify-json-keys node)
     (sequential? node) (mapv stringify-json-keys node)
     :else node))
 
@@ -1668,11 +1668,7 @@
                                  (assoc acc k v)
 
                                  (and (contains? schema-map-dict-keys k) (map? v))
-                                 (assoc acc k
-                                        (reduce-kv (fn [d pk pv]
-                                                     (assoc d pk (rewrite pv false)))
-                                                   {}
-                                                   v))
+                                 (assoc acc k (update-vals v #(rewrite % false)))
 
                                  (and (= "$ref" k) (string? v) (contains? urn->def v))
                                  (let [base-def (get urn->def v)

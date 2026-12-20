@@ -20,7 +20,8 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.utf8 :as utf8]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)))
 
@@ -56,17 +57,17 @@
 
 (defn- summarize-markdown-container
   [c preview-chars]
-  (cond-> {:address (:address c)
-           :kind (:kind c)
-           :byte_start (:byte-start c)
-           :byte_end (:byte-end c)
-           :text_preview (utf8/surrogate-safe-preview (:text c) preview-chars)
-           :rendered_text_preview (utf8/surrogate-safe-preview (:rendered-text c) preview-chars)
-           :container_exact_sha256 (hash/sha256-bytes (:raw-bytes c))
-           :container_norm_sha256 (hash/container-norm-sha256 (:kind c) (:text c))}
-    (some? (:heading-path c)) (assoc :heading_path (:heading-path c))
-    (some? (:index c)) (assoc :index (:index c))
-    (some? (:lang c)) (assoc :lang (:lang c))))
+  (medley/assoc-some {:address (:address c)
+                      :kind (:kind c)
+                      :byte_start (:byte-start c)
+                      :byte_end (:byte-end c)
+                      :text_preview (utf8/surrogate-safe-preview (:text c) preview-chars)
+                      :rendered_text_preview (utf8/surrogate-safe-preview (:rendered-text c) preview-chars)
+                      :container_exact_sha256 (hash/sha256-bytes (:raw-bytes c))
+                      :container_norm_sha256 (hash/container-norm-sha256 (:kind c) (:text c))}
+                     :heading_path (:heading-path c)
+                     :index (:index c)
+                     :lang (:lang c)))
 
 (defn- filter-markdown-containers
   [containers filter-spec]
@@ -140,10 +141,10 @@
            (if-let [entry (get sources-map source-id)]
              (result/map-ok
               (policy/resolve-effective-policy
-               (cond-> {:all-profiles all-profiles
-                        :source-entry entry
-                        :citation (when (some? check-policy) {:check_policy check-policy})}
-                 (some? max-span-chars) (assoc :max-ignore-span-chars max-span-chars)))
+               (medley/assoc-some {:all-profiles all-profiles
+                                   :source-entry entry
+                                   :citation (when (some? check-policy) {:check_policy check-policy})}
+                                  :max-ignore-span-chars max-span-chars))
               (fn [effective-policy]
                 {:sources-map sources-map
                  :catalog-profiles catalog-profiles
@@ -163,10 +164,10 @@
        (fn [_]
          (result/map-ok
           (policy/resolve-effective-policy
-           (cond-> {:profiles catalog-profiles
-                    :base-profiles base-profiles
-                    :citation {:check_policy check-policy}}
-             (some? max-span-chars) (assoc :max-ignore-span-chars max-span-chars)))
+           (medley/assoc-some {:profiles catalog-profiles
+                               :base-profiles base-profiles
+                               :citation {:check_policy check-policy}}
+                              :max-ignore-span-chars max-span-chars))
           (fn [effective-policy]
             {:sources-map nil
              :catalog-profiles catalog-profiles
@@ -490,9 +491,9 @@
    (anchor/resolve-container-level
     raw-bytes
     {:output_scope output-scope :container container}
-    (cond-> (merge {:parser parser} html-opts)
-      (seq ignore-spans) (assoc :ignore-spans ignore-spans)
-      (some? max-ignore-span-chars) (assoc :max-ignore-span-chars max-ignore-span-chars)))
+    (medley/assoc-some (merge {:parser parser} html-opts)
+                       :ignore-spans (when (seq ignore-spans) ignore-spans)
+                       :max-ignore-span-chars max-ignore-span-chars))
    (fn [{:keys [effective-bytes container-node scoped-text]}]
      (result/map-ok
       (cond
@@ -672,13 +673,13 @@
                            (fn [_]
                              (let [anchor-res (anchor/resolve-anchor
                                                raw-bytes
-                                               (cond-> {}
-                                                 (some? output-scope) (assoc :output_scope output-scope)
-                                                 (some? eval-container) (assoc :container eval-container)
-                                                 (some? final-span) (assoc :span final-span))
-                                               (cond-> (merge {:parser parser} html-opts)
-                                                 (seq ignore-spans) (assoc :ignore-spans ignore-spans)
-                                                 (some? max-ignore-span-chars) (assoc :max-ignore-span-chars max-ignore-span-chars)))]
+                                               (medley/assoc-some {}
+                                                                  :output_scope output-scope
+                                                                  :container eval-container
+                                                                  :span final-span)
+                                               (medley/assoc-some (merge {:parser parser} html-opts)
+                                                                  :ignore-spans (when (seq ignore-spans) ignore-spans)
+                                                                  :max-ignore-span-chars max-ignore-span-chars))]
                                (result/bind
                                 anchor-res
                                 (fn [{:keys [quote match_mode target_text span_offsets occurrence hashes] :as resolved}]
@@ -690,21 +691,21 @@
                                                            effective-policy)
                                         normalized-check-policy (when (some? (:check_policy spec))
                                                                   (policy/normalize-policy-layer (:check_policy spec)))
-                                        citation (cond-> {:source_id source-id
-                                                          :mode mode
-                                                          :hashes hashes}
-                                                   (some? v-status) (assoc :verification_status v-status)
-                                                   (some? path) (assoc :path path)
-                                                   (and explicit-scope? (some? output-scope)) (assoc :output_scope output-scope)
-                                                   (some? emitted-container) (assoc :container emitted-container)
-                                                   (some? final-span) (assoc :span final-span)
-                                                   (some? normalized-check-policy) (assoc :check_policy normalized-check-policy)
-                                                   (some? (:origin spec)) (assoc :origin (schema/decode :citena/Origin (:origin spec)))
-                                                   (some? (:disposition spec)) (assoc :disposition (schema/decode :citena/Disposition (:disposition spec)))
-                                                   (seq (:reasons spec)) (assoc :reasons (:reasons spec))
-                                                   (seq (:traces_to spec)) (assoc :traces_to (vec (:traces_to spec)))
-                                                   (some? (:release_range spec)) (assoc :release_range (:release_range spec))
-                                                   (some? (:notes spec)) (assoc :notes (:notes spec)))]
+                                        citation (medley/assoc-some {:source_id source-id
+                                                                     :mode mode
+                                                                     :hashes hashes}
+                                                                    :verification_status v-status
+                                                                    :path path
+                                                                    :output_scope (when explicit-scope? output-scope)
+                                                                    :container emitted-container
+                                                                    :span final-span
+                                                                    :check_policy normalized-check-policy
+                                                                    :origin (some-> (:origin spec) (->> (schema/decode :citena/Origin)))
+                                                                    :disposition (some-> (:disposition spec) (->> (schema/decode :citena/Disposition)))
+                                                                    :reasons (when (seq (:reasons spec)) (:reasons spec))
+                                                                    :traces_to (when (seq (:traces_to spec)) (vec (:traces_to spec)))
+                                                                    :release_range (:release_range spec)
+                                                                    :notes (:notes spec))]
                                     (result/bind
                                      (schema/validate :citena/Citation citation)
                                      (fn [valid-citation]
@@ -716,12 +717,12 @@
                                                          valid-citation
                                                          verify-sources
                                                          (fn [_ _ _] raw-bytes)
-                                                         (cond-> {:parser parser
-                                                                  :strict? true
-                                                                  :check-mode :full}
-                                                           (some? catalog-profiles) (assoc :profiles catalog-profiles)
-                                                           (some? base-profiles) (assoc :base-profiles base-profiles)
-                                                           (some? max-ignore-span-chars) (assoc :max-ignore-span-chars max-ignore-span-chars)))]
+                                                         (medley/assoc-some {:parser parser
+                                                                             :strict? true
+                                                                             :check-mode :full}
+                                                                            :profiles catalog-profiles
+                                                                            :base-profiles base-profiles
+                                                                            :max-ignore-span-chars max-ignore-span-chars))]
                                          (if (and (= :fresh (:status drift-item))
                                                   (= :unchanged (:reason drift-item)))
                                            (let [inspect-summary

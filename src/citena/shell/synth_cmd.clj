@@ -1,21 +1,21 @@
 (ns citena.shell.synth-cmd
   "Hardened out-of-band external synthesizer runner executing strictly via
-  `ProcessBuilder` argv vectors (never `sh -c`), scrubbing the environment to an
-  explicit allowlist, and enforcing timeout and stdout byte limits from
-  `resources/citena/defaults.yaml`."
+  `clojure.java.process/start` argv vectors (never `sh -c`), scrubbing the
+  environment to an explicit allowlist, and enforcing timeout and stdout byte
+  limits from `resources/citena/defaults.yaml`."
   (:require
+   [babashka.fs :as bfs]
    [cheshire.core :as json]
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
    [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
+   [clojure.java.process :as proc]
    [clojure.string :as string])
   (:import
    (java.io ByteArrayOutputStream IOException InputStream)
-   (java.nio.charset StandardCharsets)
-   (java.util List Map)
-   (java.util.concurrent TimeUnit)))
+   (java.nio.charset StandardCharsets)))
 
 (def default-env-allowlist
   "Explicit environment variable names forwarded to external synthesizer commands."
@@ -60,7 +60,7 @@
      (when cfg-path
        (load-user-synth-cmd cfg-path))))
   ([cfg-path]
-   (when (and cfg-path (.exists (java.io.File. ^String cfg-path)))
+   (when (and cfg-path (bfs/exists? cfg-path))
      (let [res (fs/read-yaml-file cfg-path {:key-fn keyword})]
        (when (result/ok? res)
          (let [cmd (get-in (:value res) [:synthesis :cmd])]
@@ -82,27 +82,17 @@
           {:bytes (.toByteArray out)
            :exceeded? exceeded?}
           (let [room (- cap retained)]
-            (cond
-              (pos? room)
+            (if (pos? room)
               (let [keep-n (int (min (long n) room))
                     now-exceeded? (or exceeded? (> (long n) room))]
                 (.write out buf 0 keep-n)
                 (when (and now-exceeded? (not exceeded?) on-exceed)
                   (on-exceed))
                 (recur (+ retained keep-n) now-exceeded?))
-
-              :else
               (do
                 (when (and (not exceeded?) on-exceed)
                   (on-exceed))
                 (recur retained true)))))))))
-
-(defn- apply-env-allowlist!
-  [^Map proc-env source-env allowlist]
-  (.clear proc-env)
-  (doseq [k allowlist]
-    (when-let [v (get source-env k)]
-      (.put proc-env k v))))
 
 (defn- destroy-process-tree!
   [^Process proc]
@@ -127,8 +117,8 @@
 (defn make-runner
   "Creates a pure-interface synthesizer runner function
   `(fn [{:keys [node-id inputs prompt model params]}] ...)` invoking `argv`
-  strictly through `ProcessBuilder` with scrubbed environment, timeout, and
-  stdout byte caps."
+  strictly through `clojure.java.process/start` with scrubbed environment,
+  timeout, and stdout byte caps."
   ([argv]
    (make-runner argv {}))
   ([argv {:keys [timeout-seconds timeout-ms max-stdout-bytes env-allowlist env-map]
@@ -142,24 +132,27 @@
                                   (:max_stdout_bytes synth-cfg)
                                   (:max_file_bytes (defaults/section :limits))
                                   16777216))
-         eff-env (or env-map (into {} (System/getenv)))]
+         eff-env (or env-map (into {} (System/getenv)))
+         scrubbed-env (into {}
+                            (keep (fn [k]
+                                    (when-let [v (get eff-env k)]
+                                      [k v])))
+                            env-allowlist)]
      (fn [payload]
        (result/bind
         (validate-argv argv)
         (fn [cmd-vec]
-          (let [pb (ProcessBuilder. ^List cmd-vec)
-                _ (apply-env-allowlist! (.environment pb) eff-env env-allowlist)
-                input-bytes (.getBytes (json/generate-string payload) StandardCharsets/UTF_8)
+          (let [input-bytes (.getBytes (json/generate-string payload) StandardCharsets/UTF_8)
                 proc-ref (volatile! nil)
                 futures-ref (volatile! [])
                 finished-ok? (volatile! false)]
             (try
-              (let [^Process proc (.start pb)
+              (let [^Process proc (apply proc/start {:clear-env true :env scrubbed-env} cmd-vec)
                     _ (vreset! proc-ref proc)
                     stdout-exceeded (volatile! false)
                     stdout-f (future
                                (try
-                                 (read-bounded-drain (.getInputStream proc)
+                                 (read-bounded-drain (proc/stdout proc)
                                                      eff-max-stdout
                                                      (fn []
                                                        (vreset! stdout-exceeded true)
@@ -170,27 +163,26 @@
                                     :io-error? (not @stdout-exceeded)})))
                     stderr-f (future
                                (try
-                                 (read-bounded-drain (.getErrorStream proc) 65536 nil)
+                                 (read-bounded-drain (proc/stderr proc) 65536 nil)
                                  (catch IOException _
                                    {:bytes (byte-array 0) :exceeded? false})))
                     stdin-f (future
                               (try
-                                (with-open [stdin (.getOutputStream proc)]
+                                (with-open [stdin (proc/stdin proc)]
                                   (.write stdin input-bytes)
                                   (.flush stdin))
                                 (catch IOException _ nil)))
                     _ (vreset! futures-ref [stdin-f stdout-f stderr-f])
-                    finished? (.waitFor proc eff-timeout-ms TimeUnit/MILLISECONDS)]
-                (if-not finished?
+                    exit-code (deref (proc/exit-ref proc) eff-timeout-ms ::timeout)]
+                (if (= ::timeout exit-code)
                   (do
                     (destroy-and-cancel! proc [stdin-f stdout-f stderr-f])
-                    (.waitFor proc 2 TimeUnit/SECONDS)
+                    (deref (proc/exit-ref proc) 2000 nil)
                     (result/err :synth/timeout
                                 (str "Synthesizer command exceeded timeout (" eff-timeout-ms " ms)")))
                   (let [stdout-res (deref stdout-f 2000 ::drain-timeout)
-                        stderr-res (deref stderr-f 2000 {:bytes (byte-array 0) :exceeded? false})
-                        _ (future-cancel stdin-f)
-                        exit-code (.exitValue proc)]
+                        stderr-res (deref stderr-f 2000 {:bytes (byte-array 0) :exceeded? false})]
+                    (future-cancel stdin-f)
                     (vreset! finished-ok? true)
                     (cond
                       (or @stdout-exceeded

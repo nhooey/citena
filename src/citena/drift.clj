@@ -14,7 +14,8 @@
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.source-cache :as source-cache]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (com.github.difflib DiffUtils UnifiedDiffUtils)
    (java.nio.charset StandardCharsets)
@@ -194,20 +195,20 @@
                                  (:hashes citation)
                                  (:hashes entry))]
              (result/ok
-              (cond-> {:source_id source-id
-                       :disposition (:disposition citation)
-                       :citation_id (:citation_id citation)
-                       :pinned_text (:pinned_text citation)
-                       :pinned_container_text (:pinned_container_text citation)
-                       :effective_policy effective-policy
-                       :extraction_policy extraction-pol}
-                (some? witness) (assoc :witness witness)
-                (some? merged-path) (assoc :path merged-path)
-                (some? merged-output-scope) (assoc :output_scope merged-output-scope)
-                (some? declared-container) (assoc :declared_container declared-container)
-                (some? effective-container) (assoc :container effective-container)
-                (some? merged-span) (assoc :span merged-span)
-                (some? merged-hashes) (assoc :hashes merged-hashes))))))))))
+              (medley/assoc-some {:source_id source-id
+                                  :disposition (:disposition citation)
+                                  :citation_id (:citation_id citation)
+                                  :pinned_text (:pinned_text citation)
+                                  :pinned_container_text (:pinned_container_text citation)
+                                  :effective_policy effective-policy
+                                  :extraction_policy extraction-pol}
+                                 :witness witness
+                                 :path merged-path
+                                 :output_scope merged-output-scope
+                                 :declared_container declared-container
+                                 :container effective-container
+                                 :span merged-span
+                                 :hashes merged-hashes)))))))))
 
 (defn- apply-outer-churn-policy
   [{:keys [status] :as classification} {:keys [effective_policy] :as overlay} {:keys [no-suppress?]}]
@@ -249,24 +250,24 @@
            message pinned-hashes observed-hashes diff]}
    {:keys [show-private] :as opts}]
   (let [suppressed? (true? outer-churn-suppressed?)
-        base (cond-> {:source_id source_id
-                      :status status
-                      :reason reason
-                      :evaluated_to (or evaluated-to :none)
-                      :short_circuited (boolean short-circuited?)
-                      :failed (failed-item? status suppressed? opts)}
-               (some? citation_id) (assoc :citation_id citation_id)
-               (some? path) (assoc :path path)
-               (some? disposition) (assoc :disposition disposition)
-               (some? witness) (assoc :witness (witness-summary witness))
-               suppressed? (assoc :outer_churn_suppressed true)
-               (some? rewrap-only?) (assoc :rewrap_only rewrap-only?)
-               (some? whole-file?) (assoc :whole_file whole-file?)
-               (rejected-alert? disposition status) (assoc :rejected_alert true)
-               (some? message) (assoc :message message)
-               (some? pinned-hashes) (assoc :pinned_hashes pinned-hashes)
-               (seq observed-hashes) (assoc :observed_hashes observed-hashes)
-               (some? diff) (assoc :diff diff))]
+        base (medley/assoc-some {:source_id source_id
+                                 :status status
+                                 :reason reason
+                                 :evaluated_to (or evaluated-to :none)
+                                 :short_circuited (boolean short-circuited?)
+                                 :failed (failed-item? status suppressed? opts)}
+                                :citation_id citation_id
+                                :path path
+                                :disposition disposition
+                                :witness (when (some? witness) (witness-summary witness))
+                                :outer_churn_suppressed (when suppressed? true)
+                                :rewrap_only rewrap-only?
+                                :whole_file whole-file?
+                                :rejected_alert (when (rejected-alert? disposition status) true)
+                                :message message
+                                :pinned_hashes pinned-hashes
+                                :observed_hashes (when (seq observed-hashes) observed-hashes)
+                                :diff diff)]
     (maybe-redact-item base show-private)))
 
 (defn- expected-text-for-diff
@@ -785,16 +786,16 @@
                      :invalid-anchor)]
         [cache
          (build-drift-item
-          (cond-> {:source_id (:source_id citation)
-                   :status :quote-drift
-                   :reason reason
-                   :evaluated-to :none
-                   :short-circuited? false
-                   :message (:message err-info)}
-            (some? (:citation_id citation)) (assoc :citation_id (:citation_id citation))
-            (some? (:path citation)) (assoc :path (:path citation))
-            (some? (:disposition citation)) (assoc :disposition (:disposition citation))
-            (some? (:hashes citation)) (assoc :pinned_hashes (:hashes citation)))
+          (medley/assoc-some {:source_id (:source_id citation)
+                              :status :quote-drift
+                              :reason reason
+                              :evaluated-to :none
+                              :short-circuited? false
+                              :message (:message err-info)}
+                             :citation_id (:citation_id citation)
+                             :path (:path citation)
+                             :disposition (:disposition citation)
+                             :pinned_hashes (:hashes citation))
           resolved-opts)])
       (evaluate-resolved-overlay cache (:value overlay-res) source-store resolved-opts))))
 
@@ -1002,10 +1003,10 @@
                                              (not= pinned-sha current-sha)) :modified
                                         :else nil)]
                          :when (some? change)]
-                     (cond-> {:path path
-                              :pattern pattern
-                              :change change}
-                       (some? source_id) (assoc :source_id source_id))))))
+                     (medley/assoc-some {:path path
+                                         :pattern pattern
+                                         :change change}
+                                        :source_id source_id)))))
        (distinct)
        (sort-by (juxt #(or (:source_id %) "") :path :pattern))
        (vec)))

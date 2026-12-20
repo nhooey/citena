@@ -8,7 +8,8 @@
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
-   [clojure.string :as string]))
+   [clojure.string :as string]
+   [medley.core :as medley]))
 
 (def synth-lock-schema-key
   "Root Malli schema key for `synth.lock.json`."
@@ -216,18 +217,18 @@
 (defn- build-lock-entry
   [computed output priv? show-private]
   (let [safe-params (privacy/redact-provenance (:params computed) {:show-private show-private})
-        entry (cond-> {:node_id (:node_id computed)
-                       :input_hash (:input_hash computed)
-                       :prompt_hash (:prompt_hash computed)
-                       :config_hash (:config_hash computed)
-                       :output_hash (hash/sha256-string output)
-                       :output output}
-                (seq (:model computed)) (assoc :model (:model computed))
-                (seq safe-params) (assoc :params safe-params)
-                (seq (:input_ids computed)) (assoc :input_ids (:input_ids computed))
-                (seq (:witness_ids computed)) (assoc :witness_ids (:witness_ids computed))
-                (seq (:source_ids computed)) (assoc :source_ids (:source_ids computed))
-                priv? (assoc :redacted true))]
+        entry (medley/assoc-some {:node_id (:node_id computed)
+                                  :input_hash (:input_hash computed)
+                                  :prompt_hash (:prompt_hash computed)
+                                  :config_hash (:config_hash computed)
+                                  :output_hash (hash/sha256-string output)
+                                  :output output}
+                                 :model (when (seq (:model computed)) (:model computed))
+                                 :params (when (seq safe-params) safe-params)
+                                 :input_ids (when (seq (:input_ids computed)) (:input_ids computed))
+                                 :witness_ids (when (seq (:witness_ids computed)) (:witness_ids computed))
+                                 :source_ids (when (seq (:source_ids computed)) (:source_ids computed))
+                                 :redacted (when priv? true))]
     (privacy/redact-provenance entry {:show-private show-private})))
 
 (defn- invoke-runner

@@ -4,164 +4,96 @@
   (:require
    [citena.result :as result]
    [citena.yaml :as yaml]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io]
+   [malli.core :as m]
+   [malli.error :as me]
+   [malli.transform :as mt]
+   [medley.core :as medley]))
 
 (def ^:private defaults-resource "citena/defaults.yaml")
 
-(defn- non-empty-string?
-  [x]
-  (and (string? x) (pos? (count x))))
+(def ^:private non-empty-string
+  [:string {:min 1}])
 
-(def ^:private valid-match-modes
-  #{"raw_markdown" "rendered_text" :raw_markdown :rendered_text})
+(def ^:private pos-int-schema
+  [:int {:min 1}])
 
-(def ^:private valid-drift-statuses
-  #{"fresh" "ambient-update" "context-drift" "quote-drift" "unanchored"
-    :fresh :ambient-update :context-drift :quote-drift :unanchored})
+(def ^:private ignore-span-schema
+  [:map {:closed true}
+   [:start non-empty-string]
+   [:end non-empty-string]
+   [:max_chars {:optional true} pos-int-schema]])
 
-(def ^:private valid-check-modes
-  #{"layered" "full" :layered :full})
+(def ^:private profile-schema
+  [:map {:closed true}
+   [:extends {:optional true} non-empty-string]
+   [:outer_churn {:optional true} [:enum "report" "suppress" :report :suppress]]
+   [:html_exclude {:optional true} [:vector non-empty-string]]
+   [:html_exclude_extra {:optional true} [:vector non-empty-string]]
+   [:ignore_spans {:optional true} [:vector {:min 1} ignore-span-schema]]])
 
-(def ^:private valid-outer-churn-policies
-  #{"report" "suppress" :report :suppress})
+(def ^:private config-schema
+  "Compiled closed Malli schema mirroring `resources/citena/defaults.yaml`."
+  (m/schema
+   [:map {:closed true}
+    [:anchor {:optional true}
+     [:map {:closed true}
+      [:allow_duplicate_keys {:optional true} :boolean]
+      [:hash_algorithm {:optional true} [:= "sha256"]]
+      [:match_mode {:optional true} [:enum "raw_markdown" "rendered_text" :raw_markdown :rendered_text]]
+      [:max_aliases {:optional true} [:int {:min 0}]]]]
+    [:drift {:optional true}
+     [:map {:closed true}
+      [:check_mode {:optional true} [:enum "layered" "full" :layered :full]]
+      [:fail_on {:optional true}
+       [:vector [:enum "fresh" "ambient-update" "context-drift" "quote-drift" "unanchored"
+                 :fresh :ambient-update :context-drift :quote-drift :unanchored]]]
+      [:profiles {:optional true} [:map-of :keyword profile-schema]]
+      [:show_suppressed {:optional true} :boolean]
+      [:strict {:optional true} :boolean]
+      [:watch_gaps {:optional true} :boolean]]]
+    [:emit {:optional true}
+     [:map {:closed true}
+      [:drift_report_filename {:optional true} non-empty-string]
+      [:primary_filename {:optional true} non-empty-string]
+      [:provenance_filename {:optional true} non-empty-string]
+      [:rationale_filename {:optional true} non-empty-string]
+      [:schemas_dir {:optional true} non-empty-string]]]
+    [:limits {:optional true}
+     [:map {:closed true}
+      [:max_ast_nodes {:optional true} pos-int-schema]
+      [:max_file_bytes {:optional true} pos-int-schema]
+      [:max_ignore_span_chars {:optional true} pos-int-schema]
+      [:max_recovery_candidates {:optional true} pos-int-schema]
+      [:max_yaml_code_points {:optional true} pos-int-schema]]]
+    [:privacy {:optional true}
+     [:map {:closed true}
+      [:redacted_excerpt_placeholder {:optional true} non-empty-string]
+      [:redacted_path_placeholder {:optional true} non-empty-string]
+      [:show_private {:optional true} :boolean]]]
+    [:schema {:optional true}
+     [:map {:closed true}
+      [:definitions_path {:optional true} non-empty-string]
+      [:draft {:optional true} non-empty-string]
+      [:exported_schemas {:optional true} [:vector non-empty-string]]]]
+    [:synthesis {:optional true}
+     [:map {:closed true}
+      [:lock_path {:optional true} non-empty-string]
+      [:max_stdout_bytes {:optional true} pos-int-schema]
+      [:timeout_seconds {:optional true} pos-int-schema]]]]))
 
 (defn- normalize-key
   [k]
-  (cond
-    (keyword? k) k
-    (and (string? k) (pos? (count k))) (keyword k)
-    :else nil))
+  (if (and (string? k) (pos? (count k)))
+    (keyword k)
+    k))
 
-(defn- valid-ignore-span?
-  [x]
-  (and (map? x)
-       (let [norm (reduce-kv (fn [acc k v]
-                               (if-let [nk (normalize-key k)]
-                                 (assoc acc nk v)
-                                 (assoc acc ::invalid true)))
-                             {}
-                             x)]
-         (and (not (::invalid norm))
-              (every? #{:start :end :max_chars} (keys norm))
-              (non-empty-string? (:start norm))
-              (non-empty-string? (:end norm))
-              (or (not (contains? norm :max_chars))
-                  (pos-int? (:max_chars norm)))))))
-
-(defn- normalize-ignore-span
-  [x]
-  (reduce-kv (fn [acc k v]
-               (assoc acc (normalize-key k) v))
-             {}
-             x))
-
-(def ^:private profile-field-specs
-  {:extends {:pred non-empty-string?
-             :desc "must be a non-empty string"}
-   :outer_churn {:pred #(contains? valid-outer-churn-policies %)
-                 :desc "must be \"report\" or \"suppress\""}
-   :html_exclude {:pred #(and (vector? %) (every? non-empty-string? %))
-                  :desc "must be a vector of non-empty strings"}
-   :html_exclude_extra {:pred #(and (vector? %) (every? non-empty-string? %))
-                        :desc "must be a vector of non-empty strings"}
-   :ignore_spans {:pred #(and (vector? %) (pos? (count %)) (every? valid-ignore-span? %))
-                  :desc "must be a non-empty vector of ignore_span maps (start, end, optional max_chars)"}})
-
-(defn- valid-profile-map?
-  [p]
-  (and (map? p)
-       (every? (fn [[k v]]
-                 (let [nk (normalize-key k)
-                       spec (when nk (get profile-field-specs nk))]
-                   (and (some? spec)
-                        ((:pred spec) v))))
-               p)))
-
-(defn- valid-profiles-map?
-  [m]
-  (and (map? m)
-       (every? (fn [[k v]]
-                 (and (some? (normalize-key k))
-                      (valid-profile-map? v)))
-               m)))
-
-(defn- normalize-profiles-map
-  [m]
-  (reduce-kv (fn [acc k v]
-               (assoc acc
-                      (normalize-key k)
-                      (reduce-kv (fn [pa pk pv]
-                                   (let [npk (normalize-key pk)]
-                                     (assoc pa npk (if (= npk :ignore_spans)
-                                                     (mapv normalize-ignore-span pv)
-                                                     pv))))
-                                 {}
-                                 v)))
-             {}
-             m))
-
-(def ^:private config-spec
-  "Closed data-driven validation spec mirroring `resources/citena/defaults.yaml`."
-  {:anchor {:allow_duplicate_keys {:pred boolean?
-                                   :desc "must be a boolean"}
-            :hash_algorithm {:pred #(= "sha256" %)
-                             :desc "must be \"sha256\""}
-            :match_mode {:pred #(contains? valid-match-modes %)
-                         :desc "must be \"raw_markdown\" or \"rendered_text\""}
-            :max_aliases {:pred #(and (int? %) (not (neg? %)))
-                          :desc "must be a non-negative integer"}}
-   :drift {:check_mode {:pred #(contains? valid-check-modes %)
-                        :desc "must be \"layered\" or \"full\""}
-           :fail_on {:pred #(and (vector? %)
-                                 (every? (fn [x] (contains? valid-drift-statuses x)) %))
-                     :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift, unanchored)"}
-           :profiles {:pred valid-profiles-map?
-                      :normalize normalize-profiles-map
-                      :desc "must be a map of profile names to closed profile maps (extends, outer_churn, html_exclude, html_exclude_extra, ignore_spans)"}
-           :show_suppressed {:pred boolean?
-                             :desc "must be a boolean"}
-           :strict {:pred boolean?
-                    :desc "must be a boolean"}
-           :watch_gaps {:pred boolean?
-                        :desc "must be a boolean"}}
-   :emit {:drift_report_filename {:pred non-empty-string?
-                                  :desc "must be a non-empty string"}
-          :primary_filename {:pred non-empty-string?
-                             :desc "must be a non-empty string"}
-          :provenance_filename {:pred non-empty-string?
-                                :desc "must be a non-empty string"}
-          :rationale_filename {:pred non-empty-string?
-                               :desc "must be a non-empty string"}
-          :schemas_dir {:pred non-empty-string?
-                        :desc "must be a non-empty string"}}
-   :limits {:max_ast_nodes {:pred pos-int?
-                            :desc "must be a positive integer"}
-            :max_file_bytes {:pred pos-int?
-                             :desc "must be a positive integer"}
-            :max_ignore_span_chars {:pred pos-int?
-                                    :desc "must be a positive integer"}
-            :max_recovery_candidates {:pred pos-int?
-                                      :desc "must be a positive integer"}
-            :max_yaml_code_points {:pred pos-int?
-                                   :desc "must be a positive integer"}}
-   :privacy {:redacted_excerpt_placeholder {:pred non-empty-string?
-                                            :desc "must be a non-empty string"}
-             :redacted_path_placeholder {:pred non-empty-string?
-                                         :desc "must be a non-empty string"}
-             :show_private {:pred boolean?
-                            :desc "must be a boolean"}}
-   :schema {:definitions_path {:pred non-empty-string?
-                               :desc "must be a non-empty string"}
-            :draft {:pred non-empty-string?
-                    :desc "must be a non-empty string"}
-            :exported_schemas {:pred #(and (vector? %) (every? non-empty-string? %))
-                               :desc "must be a vector of non-empty strings"}}
-   :synthesis {:lock_path {:pred non-empty-string?
-                           :desc "must be a non-empty string"}
-               :max_stdout_bytes {:pred pos-int?
-                                  :desc "must be a positive integer"}
-               :timeout_seconds {:pred pos-int?
-                                 :desc "must be a positive integer"}}})
+(def ^:private key-transformer
+  "Normalizes valid non-empty string keys to keywords across `:map` and
+  `:map-of` nodes without mutating enum string or keyword values."
+  (mt/transformer
+   (mt/key-transformer {:decode normalize-key})
+   {:decoders {:map-of {:enter (fn [x] (if (map? x) (update-keys x normalize-key) x))}}}))
 
 (defn validate-override
   "Validates and normalizes a sparse configuration override map against the
@@ -177,68 +109,21 @@
                 "Configuration overrides must be a map")
 
     :else
-    (let [{:keys [normalized errors]}
-          (reduce-kv
-           (fn [state raw-sec raw-fields]
-             (let [sec-k (normalize-key raw-sec)
-                   sec-spec (when sec-k (get config-spec sec-k))]
-               (cond
-                 (nil? sec-k)
-                 (update state :errors conj
-                         (result/error :defaults/unknown-key
-                                       (str "Unknown configuration section key: " (pr-str raw-sec))
-                                       [raw-sec]))
-
-                 (nil? sec-spec)
-                 (update state :errors conj
-                         (result/error :defaults/unknown-key
-                                       (str "Unknown configuration section: " (name sec-k))
-                                       [sec-k]))
-
-                 (not (map? raw-fields))
-                 (update state :errors conj
-                         (result/error :defaults/invalid-value
-                                       (str "Configuration section " (name sec-k) " must be a map")
-                                       [sec-k]))
-
-                 :else
-                 (let [sec-res
-                       (reduce-kv
-                        (fn [s2 raw-field v]
-                          (let [field-k (normalize-key raw-field)
-                                field-spec (when field-k (get sec-spec field-k))]
-                            (cond
-                              (nil? field-k)
-                              (update s2 :errors conj
-                                      (result/error :defaults/unknown-key
-                                                    (str "Unknown configuration key under " (name sec-k) ": " (pr-str raw-field))
-                                                    [sec-k raw-field]))
-
-                              (nil? field-spec)
-                              (update s2 :errors conj
-                                      (result/error :defaults/unknown-key
-                                                    (str "Unknown configuration key " (name sec-k) "." (name field-k))
-                                                    [sec-k field-k]))
-
-                              (not ((:pred field-spec) v))
-                              (update s2 :errors conj
-                                      (result/error :defaults/invalid-value
-                                                    (str "Invalid configuration value for " (name sec-k) "." (name field-k) ": " (:desc field-spec))
-                                                    [sec-k field-k]))
-
-                              :else
-                              (let [norm-fn (:normalize field-spec)
-                                    norm-v (if norm-fn (norm-fn v) v)]
-                                (assoc-in s2 [:fields field-k] norm-v)))))
-                        {:fields {} :errors []}
-                        raw-fields)]
-                   (-> state
-                       (update :errors into (:errors sec-res))
-                       (assoc-in [:normalized sec-k] (:fields sec-res)))))))
-           {:normalized {} :errors []}
-           overrides)]
-      (if (seq errors)
-        (result/errors errors)
+    (let [normalized (m/decode config-schema overrides key-transformer)]
+      (if-let [explanation (m/explain config-schema normalized)]
+        (let [with-msgs (me/with-error-messages explanation)]
+          (result/errors
+           (mapv (fn [{:keys [in type message]}]
+                   (let [path (vec in)
+                         unknown? (= ::m/extra-key type)]
+                     (result/error (if unknown? :defaults/unknown-key :defaults/invalid-value)
+                                   (if unknown?
+                                     (str "Unknown configuration key " (pr-str path))
+                                     (str "Invalid configuration value"
+                                          (when (seq path) (str " at " (pr-str path)))
+                                          ": " message))
+                                   path)))
+                 (:errors with-msgs))))
         (result/ok normalized)))))
 
 (defn deep-merge
@@ -246,12 +131,7 @@
   whole."
   [base override]
   (if (and (map? base) (map? override))
-    (reduce-kv (fn [acc k v]
-                 (assoc acc k (if (contains? acc k)
-                                (deep-merge (get acc k) v)
-                                v)))
-               base
-               override)
+    (medley/deep-merge base override)
     override))
 
 (defn load-defaults

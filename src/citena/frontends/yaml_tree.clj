@@ -7,7 +7,8 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
    [citena.schema :as schema]
-   [citena.yaml :as yaml]))
+   [citena.yaml :as yaml]
+   [medley.core :as medley]))
 
 (defn- coerce-keyword
   [v]
@@ -19,10 +20,7 @@
 (defn- keywordize-shallow
   [m]
   (if (map? m)
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (string? k) (keyword k) k) v))
-               {}
-               m)
+    (update-keys m #(if (string? %) (keyword %) %))
     m))
 
 (defn- infer-node-kind
@@ -45,10 +43,10 @@
     (result/ok raw-node)
     (let [node (keywordize-shallow raw-node)
           kind (infer-node-kind node)
-          base (cond-> node
-                 (some? kind) (assoc :kind kind)
-                 (contains? node :origin) (update :origin coerce-keyword)
-                 (contains? node :verification_status) (update :verification_status coerce-keyword))
+          base (-> node
+                   (medley/assoc-some :kind kind)
+                   (medley/update-existing :origin coerce-keyword)
+                   (medley/update-existing :verification_status coerce-keyword))
           with-inherited (cond-> base
                            (and (not (contains? base :origin))
                                 (some? (:origin inherited)))
@@ -116,13 +114,13 @@
       (ir/validate-leaf-handlers leaf-handlers)
       (fn [_]
         (let [doc (keywordize-shallow raw-doc)
-              doc-inherited (cond-> {}
-                              (contains? doc :origin)
-                              (assoc :origin (coerce-keyword (:origin doc)))
-                              (contains? doc :verification_status)
-                              (assoc :verification_status (coerce-keyword (:verification_status doc)))
-                              (vector? (:tags doc))
-                              (assoc :tags (:tags doc)))
+              doc-inherited (medley/assoc-some {}
+                                               :origin (when (contains? doc :origin)
+                                                         (coerce-keyword (:origin doc)))
+                                               :verification_status (when (contains? doc :verification_status)
+                                                                      (coerce-keyword (:verification_status doc)))
+                                               :tags (when (vector? (:tags doc))
+                                                       (:tags doc)))
               stripped-doc (dissoc doc :origin :verification_status)
               normalized-doc (cond-> stripped-doc
                                (not (contains? stripped-doc :schema_version))

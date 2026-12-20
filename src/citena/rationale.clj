@@ -97,7 +97,7 @@
                            (assoc :witness_ids (:witness_ids alt))))))))
       alts))))
 
-(defn- sanitize-primary-citation
+(defn- sanitize-citation
   [citation include-agent-reasons?]
   (let [base (dissoc citation :reasons :rejected_alternatives :maintainer_reasons :classifier_reason)]
     (if (and include-agent-reasons? (vector? (:reasons citation)))
@@ -113,9 +113,25 @@
       (not (contains? citation :disposition))
       (= :included (:disposition citation))))
 
-(defn- sanitize-primary-node
-  [node include-agent-reasons? agent-reasons]
-  (let [stripped (apply dissoc node primary-stripped-node-keys)
+(defn sanitize-node
+  "Strips maintainer rationale, non-included citations, `rejected_alternatives`,
+  and `classifier_reason` from `node` before primary emission or extension
+  rendering.
+
+  Options:
+  - `:include-agent-reasons?` — preserve `:agent` citation reasons and attach
+    `:agent_reasons` when non-empty (default `false`).
+  - `:agent-reasons` — pre-split `:agent` reasons vector for `:agent_reasons`.
+  - `:keep-node-agent-reasons?` — retain `:agent`-only entries under `:reasons`
+    on `node` (used by `:leaf-handlers` renderers, default `false`).
+  - `:force-included-disposition?` — set `:disposition :included` (default `true`)."
+  [node {:keys [include-agent-reasons? agent-reasons keep-node-agent-reasons? force-included-disposition?]
+         :or {include-agent-reasons? false
+              keep-node-agent-reasons? false
+              force-included-disposition? true}}]
+  (let [agent-only (when (and keep-node-agent-reasons? (vector? (:reasons node)))
+                     (filterv #(= :agent (:audience %)) (:reasons node)))
+        stripped (apply dissoc node primary-stripped-node-keys)
         with-cits (if (vector? (:citations stripped))
                     (update stripped :citations
                             (fn [cits]
@@ -123,11 +139,13 @@
                                     (comp (filter citation-included?)
                                           (map (fn [c]
                                                  (if (map? c)
-                                                   (sanitize-primary-citation c include-agent-reasons?)
+                                                   (sanitize-citation c include-agent-reasons?)
                                                    c))))
                                     cits)))
                     stripped)]
-    (cond-> (assoc with-cits :disposition :included)
+    (cond-> with-cits
+      force-included-disposition? (assoc :disposition :included)
+      (seq agent-only) (assoc :reasons agent-only)
       (and include-agent-reasons? (seq agent-reasons))
       (assoc :agent_reasons agent-reasons))))
 
@@ -148,10 +166,8 @@
                       r-res (if has-reasons?
                               (split-reasons (:reasons c))
                               (result/ok {:maintainer [] :agent []}))
-                      c-errs (concat (when (result/err? disp-res)
-                                       (:errors (result/map-error-path disp-res (conj c-path :disposition))))
-                                     (when (result/err? r-res)
-                                       (:errors (result/map-error-path r-res (conj c-path :reasons)))))]
+                      c-errs (concat (result/errors-at disp-res (conj c-path :disposition))
+                                     (result/errors-at r-res (conj c-path :reasons)))]
                   (if (seq c-errs)
                     (update acc :errors into c-errs)
                     (let [{:keys [maintainer agent]} (:value r-res)
@@ -205,15 +221,11 @@
                             :else
                             (validate-classifier-output (node-classifier node ctx)
                                                         [:node-classifier]))
-           errs (vec (concat (when (result/err? disp-res)
-                               (:errors (result/map-error-path disp-res [:disposition])))
-                             (when (result/err? reasons-res)
-                               (:errors (result/map-error-path reasons-res [:reasons])))
-                             (when (result/err? alts-res)
-                               (:errors alts-res))
+           errs (vec (concat (result/errors-at disp-res [:disposition])
+                             (result/errors-at reasons-res [:reasons])
+                             (result/errors-at alts-res [])
                              (:errors cit-outcome)
-                             (when (result/err? classifier-res)
-                               (:errors classifier-res))))]
+                             (result/errors-at classifier-res [])))]
        (if (seq errs)
          (result/errors errs)
          (let [cls (:value classifier-res)
@@ -274,10 +286,45 @@
     (some? (:classifier_reason classified))
     (assoc :classifier_reason (:classifier_reason classified))))
 
-(defn- has-maintainer-rationale?
+(defn has-maintainer-rationale?
+  "Returns true when classified node record `classified` carries node-level or
+  citation-level `:maintainer` reasons."
   [classified]
   (boolean (or (seq (:maintainer_reasons classified))
                (some #(seq (:maintainer_reasons %)) (:citation_reasons classified)))))
+
+(defn disposition-counts
+  "Returns an insertion-ordered `array-map` counting records across
+  `:included`, `:omitted`, `:rejected`, and `:superseded`."
+  [records]
+  (let [freqs (frequencies (map :disposition records))]
+    (into (array-map)
+          (map (fn [k] [k (get freqs k 0)]))
+          disposition-keys)))
+
+(defn summarize-records
+  "Aggregates classified node `records` into the canonical rationale summary
+  map and redacts it via `citena.privacy/redact-provenance` unless
+  `:show-private true`. Optional `entry-fn` projects each record before
+  inclusion (default `identity`)."
+  ([records opts]
+   (summarize-records records identity opts))
+  ([records entry-fn opts]
+   (let [by-disp (group-by :disposition records)
+         raw {:included_maintainer_reasons
+              (into []
+                    (keep (fn [r]
+                            (when (and (:included? r) (has-maintainer-rationale? r))
+                              (entry-fn r))))
+                    records)
+              :non_included (into [] (comp (filter #(not (:included? %))) (map entry-fn)) records)
+              :omitted (mapv entry-fn (get by-disp :omitted []))
+              :rejected (mapv entry-fn (get by-disp :rejected []))
+              :superseded (mapv entry-fn (get by-disp :superseded []))
+              :citation_reasons (into [] (mapcat :citation_reasons) records)
+              :non_included_citations (into [] (mapcat :non_included_citations) records)
+              :rejected_alternatives (into [] (mapcat :rejected_alternatives) records)}]
+     (privacy/redact-provenance raw opts))))
 
 (defn partition-nodes
   "Classifies every node in `nodes` (a vector/sequence of node maps or a map
@@ -301,58 +348,30 @@
   ([nodes]
    (partition-nodes nodes {}))
   ([nodes opts]
-   (result/bind
-    (normalize-nodes nodes)
-    (fn [node-vec]
-      (let [include-agent? (true? (:include-agent-reasons? opts))
-            classified-res (result/collect
+   (result/let-ok [node-vec (normalize-nodes nodes)
+                   :let [include-agent? (true? (:include-agent-reasons? opts))]
+                   entries (result/collect
                             (map-indexed
                              (fn [idx node]
                                (result/map-error-path (classify-node node opts) [idx]))
                              node-vec))]
-        (result/map-ok
-         classified-res
-         (fn [entries]
-           (let [by-disp (reduce (fn [acc entry]
-                                   (update acc (:disposition entry) conj entry))
-                                 {:included [] :omitted [] :rejected [] :superseded []}
-                                 entries)
-                 primary (mapv (fn [entry]
-                                 (let [sanitized (sanitize-primary-node (:node entry)
-                                                                        include-agent?
-                                                                        (:agent_reasons entry))]
-                                   (cond-> {:id (:id entry)
-                                            :disposition :included
-                                            :node sanitized}
-                                     (and include-agent? (seq (:agent_reasons entry)))
-                                     (assoc :agent_reasons (:agent_reasons entry)))))
-                               (:included by-disp))
-                 rationale-raw {:included_maintainer_reasons
-                                (into []
-                                      (keep (fn [entry]
-                                              (when (has-maintainer-rationale? entry)
-                                                (rationale-entry entry))))
-                                      (:included by-disp))
-                                :non_included (mapv rationale-entry
-                                                    (filter #(not (:included? %)) entries))
-                                :omitted (mapv rationale-entry (:omitted by-disp))
-                                :rejected (mapv rationale-entry (:rejected by-disp))
-                                :superseded (mapv rationale-entry (:superseded by-disp))
-                                :citation_reasons (into []
-                                                        (mapcat :citation_reasons)
-                                                        entries)
-                                :non_included_citations (into []
-                                                              (mapcat :non_included_citations)
-                                                              entries)
-                                :rejected_alternatives (into []
-                                                             (mapcat :rejected_alternatives)
-                                                             entries)}
-                 provenance-raw {:nodes (mapv rationale-entry entries)}
-                 counts (into (array-map)
-                              (map (fn [k] [k (count (get by-disp k))]))
-                              disposition-keys)]
-             {:primary primary
-              :rationale (privacy/redact-provenance rationale-raw opts)
-              :provenance (privacy/redact-provenance provenance-raw opts)
-              :dispositions by-disp
-              :counts counts}))))))))
+     (let [by-disp (reduce (fn [acc entry]
+                             (update acc (:disposition entry) conj entry))
+                           {:included [] :omitted [] :rejected [] :superseded []}
+                           entries)
+           primary (mapv (fn [entry]
+                           (let [sanitized (sanitize-node (:node entry)
+                                                          {:include-agent-reasons? include-agent?
+                                                           :agent-reasons (:agent_reasons entry)})]
+                             (cond-> {:id (:id entry)
+                                      :disposition :included
+                                      :node sanitized}
+                               (and include-agent? (seq (:agent_reasons entry)))
+                               (assoc :agent_reasons (:agent_reasons entry)))))
+                         (:included by-disp))
+           provenance-raw {:nodes (mapv rationale-entry entries)}]
+       (result/ok {:primary primary
+                   :rationale (summarize-records entries rationale-entry opts)
+                   :provenance (privacy/redact-provenance provenance-raw opts)
+                   :dispositions by-disp
+                   :counts (disposition-counts entries)})))))

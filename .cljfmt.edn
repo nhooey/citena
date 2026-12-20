@@ -1,4 +1,6 @@
-{:indentation? true
+{:extra-indents {let-ok [[:block 1]]
+                 with-project [[:block 2]]}
+ :indentation? true
  :insert-missing-whitespace? true
  :remove-consecutive-blank-lines? true
  :remove-surrounding-whitespace? true

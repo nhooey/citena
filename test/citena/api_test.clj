@@ -601,3 +601,11 @@
     (is (= 1 (count (get-in rec-res [:value :proposals]))))
     (is (result/err? bad-load))
     (is (= :schema/invalid-css-selector (-> bad-load :errors first :code)))))
+
+(deftest load-project-rejects-literal-false-artifacts-test
+  (doseq [k [:sources :citations :watch]]
+    (testing (str "literal false on " k " fails closed with schema error")
+      (let [res (api/load-project {k false})]
+        (is (result/err? res) (pr-str res))
+        (is (= :schema/invalid (-> res :errors first :code)))
+        (is (= [k] (-> res :errors first :path)))))))

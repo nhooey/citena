@@ -487,24 +487,20 @@
 
 (defn- parse-document-ast
   [^Parser parser-inst input {:keys [max-file-bytes max-ast-nodes]}]
-  (result/bind
-   (markdown/->utf8-bytes input)
-   (fn [^bytes raw-bytes]
-     (result/bind
-      (markdown/decode-utf8 raw-bytes {:max-file-bytes max-file-bytes})
-      (fn [^String text]
-        (let [doc (.parse parser-inst text)
-              node-count (count-ast-nodes doc)]
-          (if (and (some? max-ast-nodes) (> node-count (long max-ast-nodes)))
-            (result/err :markdown/ast-too-large
-                        (str "Parsed AST exceeds max_ast_nodes limit of " max-ast-nodes))
-            (let [table (utf8/utf16->utf8-table text)
-                  lines (split-lines text table)]
-              (result/ok {:raw-bytes raw-bytes
-                          :text text
-                          :doc doc
-                          :byte-table table
-                          :lines lines})))))))))
+  (result/let-ok [{:keys [^bytes raw-bytes ^String text]}
+                  (markdown/decode-input input {:max-file-bytes max-file-bytes})]
+    (let [doc (.parse parser-inst text)
+          node-count (count-ast-nodes doc)]
+      (if (and (some? max-ast-nodes) (> node-count (long max-ast-nodes)))
+        (result/err :markdown/ast-too-large
+                    (str "Parsed AST exceeds max_ast_nodes limit of " max-ast-nodes))
+        (let [table (utf8/utf16->utf8-table text)
+              lines (split-lines text table)]
+          (result/ok {:raw-bytes raw-bytes
+                      :text text
+                      :doc doc
+                      :byte-table table
+                      :lines lines}))))))
 
 (defn- public-heading
   [h]

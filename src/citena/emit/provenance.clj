@@ -14,26 +14,9 @@
   "Root Malli schema key for `provenance.json`."
   :citena/ProvenanceReport)
 
-(defn- collect-witnesses
-  [sources top-witnesses]
-  (let [from-sources (into {}
-                           (keep (fn [[_ entry]]
-                                   (when-let [w (:witness entry)]
-                                     [(:witness_id w) w])))
-                           sources)]
-    (merge from-sources top-witnesses)))
-
-(defn- attach-citation-witness
-  [citation sources]
-  (if (and (map? citation) (nil? (:witness citation)))
-    (if-let [entry (get sources (:source_id citation))]
-      (medley/assoc-some citation :witness (:witness entry))
-      citation)
-    citation))
-
 (defn- format-provenance-node
   [rec sources]
-  (let [cits (mapv #(attach-citation-witness % sources) (or (:citations rec) []))
+  (let [cits (mapv #(privacy/attach-source-witness % sources) (or (:citations rec) []))
         base {:id (:id rec)
               :declared_disposition (or (:declared_disposition rec) :included)
               :disposition (or (:disposition rec) :included)
@@ -132,7 +115,7 @@
          works (into (sorted-map) (or (:works resolved-ctx) {}))
          sources (into (sorted-map) (or (:sources resolved-ctx) {}))
          top-witnesses (or (:witnesses resolved-ctx) {})
-         witnesses (into (sorted-map) (collect-witnesses sources top-witnesses))
+         witnesses (into (sorted-map) (privacy/collect-witnesses sources top-witnesses))
          records (sort-by :id (or (:records resolved-ctx) []))
          graph-map (build-graph-map works sources witnesses records)
          priv-paths (when-not show-private
@@ -156,10 +139,16 @@
   [report]
   (schema/validate provenance-schema-key report))
 
+(defn render-report
+  "Serializes a built provenance `report` map as canonical RFC 8785 JCS JSON
+  with a trailing newline."
+  [report]
+  (str (hash/canonical-json report) "\n"))
+
 (defn render
   "Renders `provenance.json` as canonical RFC 8785 JCS JSON with a trailing
   newline."
   ([resolved-ctx]
    (render resolved-ctx {}))
   ([resolved-ctx opts]
-   (str (hash/canonical-json (build-report resolved-ctx opts)) "\n")))
+   (render-report (build-report resolved-ctx opts))))

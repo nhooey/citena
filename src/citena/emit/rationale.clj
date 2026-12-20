@@ -6,30 +6,14 @@
   (:require
    [citena.defaults :as defaults]
    [citena.privacy :as privacy]
+   [citena.rationale :as rationale]
    [clojure.string :as string]))
-
-(defn- scrub-private-paths
-  [^String text paths placeholder]
-  (if (or (empty? paths) (string/blank? text))
-    text
-    (reduce (fn [s p]
-              (string/replace s p placeholder))
-            text
-            paths)))
-
-(defn- attach-source-witness
-  [citation sources]
-  (if (and (map? citation) (nil? (:witness citation)))
-    (if-let [w (get-in sources [(:source_id citation) :witness])]
-      (assoc citation :witness w)
-      citation)
-    citation))
 
 (defn- redact-record
   [record sources redact-opts]
   (let [with-witnesses (cond-> record
                          (vector? (:citations record))
-                         (update :citations #(mapv (fn [c] (attach-source-witness c sources)) %)))]
+                         (update :citations #(mapv (fn [c] (privacy/attach-source-witness c sources)) %)))]
     (privacy/redact-provenance with-witnesses redact-opts)))
 
 (defn- witness-label
@@ -78,11 +62,7 @@
 (defn- render-included-rationale
   [records]
   (let [with-maint (->> records
-                        (filter (fn [r]
-                                  (and (:included? r)
-                                       (or (seq (:maintainer_reasons r))
-                                           (some #(seq (:maintainer_reasons %))
-                                                 (:citation_reasons r))))))
+                        (filter #(and (:included? %) (rationale/has-maintainer-rationale? %)))
                         (sort-by :id))]
     (render-disposition-section "Included maintainer rationale" with-maint)))
 
@@ -113,7 +93,7 @@
                                 (for [c (:citations rec)
                                       :when (= :diverge (:mode c))]
                                   {:node_id (:id rec)
-                                   :citation (privacy/redact-provenance (attach-source-witness c sources)
+                                   :citation (privacy/redact-provenance (privacy/attach-source-witness c sources)
                                                                         redact-opts)})))
                       (sort-by (juxt :node_id #(or (get-in % [:citation :source_id]) ""))))]
     (when (seq diverges)
@@ -165,6 +145,6 @@
                 "# Rationale\n\nNo omitted items, rejected alternatives, divergence notes, or maintainer rationale entries were recorded.\n")]
      (if show-private
        body
-       (scrub-private-paths body
-                            (privacy/collect-private-paths sources witnesses raw-records)
-                            placeholder)))))
+       (privacy/scrub-string body
+                             (privacy/collect-private-paths sources witnesses raw-records)
+                             placeholder)))))

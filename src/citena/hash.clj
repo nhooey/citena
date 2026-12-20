@@ -3,6 +3,7 @@
   normalization, and RFC 8785 JCS canonical JSON hashing."
   (:require
    [cheshire.core :as json]
+   [citena.utf8 :as utf8]
    [clojure.string :as string])
   (:import
    (java.nio.charset StandardCharsets)
@@ -43,12 +44,9 @@
 
 (defn- normalize-line-endings-and-trailing-spaces
   [^String text]
-  (let [lf (-> text
-               (string/replace "\r\n" "\n")
-               (string/replace "\r" "\n"))]
-    (->> (string/split lf #"\n" -1)
-         (map #(string/replace % #"[ \t]+$" ""))
-         (string/join "\n"))))
+  (->> (string/split (utf8/normalize-line-endings text) #"\n" -1)
+       (map #(string/replace % #"[ \t]+$" ""))
+       (string/join "\n")))
 
 (defn- normalize-prose
   [^String text]

@@ -36,6 +36,12 @@
    [:differs_in :release_differs :differs]
    [:changed_in :release_changed :changed]])
 
+(def ^:private release-status->flag
+  (into {:before_since :release_before_since
+         :incomparable :release_incomparable}
+        (map (fn [[_bound flag st]] [st flag]))
+        release-bound-flags))
+
 (defn parse-iso8601
   "Strictly parses an ISO-8601 date (`YYYY-MM-DD`) or offset timestamp
   (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|±HH:MM)`) against the real proleptic
@@ -152,14 +158,8 @@
       [(result/error :ledger/unknown-detail-schema
                      (str "Unknown detail schema key: " detail-schema)
                      (conj path :details))]
-      (let [details (:details entry)
-            res (if (keyword? detail-schema)
-                  (schema/validate detail-schema details {:registry registry})
-                  (let [ext (assoc registry :citena.ledger/detail detail-schema)]
-                    (schema/validate :citena.ledger/detail details {:registry ext})))]
-        (if (result/err? res)
-          (:errors (result/map-error-path res (conj path :details)))
-          [])))
+      (result/errors-at (schema/validate detail-schema (:details entry) {:registry registry})
+                        (conj path :details)))
     []))
 
 (defn- validate-as-of
@@ -250,15 +250,13 @@
                                                           (not (neg? (get comparisons bound))))
                                                  bound)))
                                        (reverse release-bound-flags)))
-              status (cond
-                       before-since? :before_since
-                       (and (contains? comparisons :fails_in)
-                            (not (neg? (:fails_in comparisons)))) :fails
-                       (and (contains? comparisons :differs_in)
-                            (not (neg? (:differs_in comparisons)))) :differs
-                       (and (contains? comparisons :changed_in)
-                            (not (neg? (:changed_in comparisons)))) :changed
-                       :else :applicable)]
+              status (or (when before-since? :before_since)
+                         (some (fn [[bound _flag st]]
+                                 (when (and (contains? comparisons bound)
+                                            (not (neg? (get comparisons bound))))
+                                   st))
+                               release-bound-flags)
+                         :applicable)]
           {:status status
            :triggered triggered-bounds
            :target_release target-release
@@ -283,18 +281,15 @@
 
 (defn- entry-flags
   [outcome age-status mismatched-hashes missing-artifacts release-status]
-  (let [flags (cond-> []
+  (let [release-flag (get release-status->flag release-status)
+        flags (cond-> []
                 (= :changed outcome) (conj :outcome_changed)
                 (= :inconclusive outcome) (conj :outcome_inconclusive)
                 (= :expired age-status) (conj :expired)
                 (= :future age-status) (conj :future_observation)
                 (seq mismatched-hashes) (conj :hash_drift)
                 (seq missing-artifacts) (conj :missing_artifact)
-                (= :before_since release-status) (conj :release_before_since)
-                (= :changed release-status) (conj :release_changed)
-                (= :differs release-status) (conj :release_differs)
-                (= :fails release-status) (conj :release_fails)
-                (= :incomparable release-status) (conj :release_incomparable))]
+                (some? release-flag) (conj release-flag))]
     (vec (sort flags))))
 
 (defn- evaluate-validated-entry
@@ -321,6 +316,36 @@
                                :max_age_days (:max_age_days entry))
       (contains? entry :details) (assoc :details (:details entry)))))
 
+(defn- validate-and-parse-ledger
+  [ledger {:keys [ledger-detail-schemas registry]
+           :or {registry (schema/base-registry)}
+           :as opts} check-target-release?]
+  (let [pre-checks (cond-> [(schema/validate :citena/Ledger ledger {:registry registry})
+                            (validate-as-of opts)]
+                     check-target-release? (conj (validate-target-release opts)))]
+    (result/let-ok [[_ as-of-parsed target-release] (result/collect pre-checks)]
+      (let [ledger-id (:ledger_id ledger)
+            outcome (reduce
+                     (fn [acc [idx entry]]
+                       (let [entry-path [:entries idx]
+                             date-res (parse-iso8601 (:observed_at entry))
+                             date-errs (result/errors-at date-res (conj entry-path :observed_at))
+                             detail-errs (validate-details ledger-id entry ledger-detail-schemas registry entry-path)]
+                         (if (or (seq date-errs) (seq detail-errs))
+                           (update acc :errors into (concat date-errs detail-errs))
+                           (update acc :parsed-entries conj {:idx idx
+                                                             :entry entry
+                                                             :observed-parsed (:value date-res)}))))
+                     {:errors [] :parsed-entries []}
+                     (map-indexed vector (:entries ledger)))]
+        (if (seq (:errors outcome))
+          (result/errors (:errors outcome))
+          (result/ok {:ledger ledger
+                      :ledger-id ledger-id
+                      :as-of-parsed as-of-parsed
+                      :target-release target-release
+                      :parsed-entries (:parsed-entries outcome)}))))))
+
 (defn validate-ledger
   "Validates a 3-state observation ledger against `:citena/Ledger`, strict
   real-calendar ISO-8601 dates/timestamps, optional caller-typed
@@ -333,32 +358,8 @@
   - `:as-of` — optional ISO-8601 date or timestamp string (default `nil`)."
   ([ledger]
    (validate-ledger ledger {}))
-  ([ledger {:keys [ledger-detail-schemas registry]
-            :or {registry (schema/base-registry)}
-            :as opts}]
-   (let [schema-res (schema/validate :citena/Ledger ledger {:registry registry})
-         as-of-res (validate-as-of opts)]
-     (if (or (result/err? schema-res) (result/err? as-of-res))
-       (result/errors (vec (concat (when (result/err? schema-res) (:errors schema-res))
-                                   (when (result/err? as-of-res) (:errors as-of-res)))))
-       (let [ledger-id (:ledger_id ledger)
-             entry-errs (into []
-                              (mapcat (fn [[idx entry]]
-                                        (let [entry-path [:entries idx]
-                                              date-res (parse-iso8601 (:observed_at entry))
-                                              date-errs (if (result/err? date-res)
-                                                          (:errors (result/map-error-path date-res (conj entry-path :observed_at)))
-                                                          [])
-                                              detail-errs (validate-details ledger-id
-                                                                            entry
-                                                                            ledger-detail-schemas
-                                                                            registry
-                                                                            entry-path)]
-                                          (concat date-errs detail-errs))))
-                              (map-indexed vector (:entries ledger)))]
-         (if (seq entry-errs)
-           (result/errors entry-errs)
-           (result/ok ledger)))))))
+  ([ledger opts]
+   (result/map-ok (validate-and-parse-ledger ledger opts false) :ledger)))
 
 (defn evaluate-entry
   "Validates and evaluates a single observation entry offline against optional
@@ -376,11 +377,11 @@
                     (parse-iso8601 (:observed_at entry)))
          detail-errs (when (result/ok? schema-res)
                        (validate-details ledger-id entry ledger-detail-schemas registry []))
-         errs (vec (concat (when (result/err? schema-res) (:errors schema-res))
-                           (when (result/err? as-of-res) (:errors as-of-res))
-                           (when (result/err? release-res) (:errors release-res))
-                           (when (and date-res (result/err? date-res))
-                             (:errors (result/map-error-path date-res [:observed_at])))
+         errs (vec (concat (result/errors-at schema-res [])
+                           (result/errors-at as-of-res [])
+                           (result/errors-at release-res [])
+                           (when date-res
+                             (result/errors-at date-res [:observed_at]))
                            detail-errs))]
      (if (seq errs)
        (result/errors errs)
@@ -421,49 +422,20 @@
   - `:registry` — optional Malli registry map."
   ([ledger]
    (evaluate-ledger ledger {}))
-  ([ledger {:keys [ledger-detail-schemas registry target-hashes]
-            :or {registry (schema/base-registry)}
-            :as opts}]
-   (let [schema-res (schema/validate :citena/Ledger ledger {:registry registry})
-         as-of-res (validate-as-of opts)
-         release-res (validate-target-release opts)]
-     (if (or (result/err? schema-res)
-             (result/err? as-of-res)
-             (result/err? release-res))
-       (result/errors (vec (concat (when (result/err? schema-res) (:errors schema-res))
-                                   (when (result/err? as-of-res) (:errors as-of-res))
-                                   (when (result/err? release-res) (:errors release-res)))))
-       (let [ledger-id (:ledger_id ledger)
-             as-of-parsed (:value as-of-res)
-             target-release (:value release-res)
-             outcome (reduce
-                      (fn [acc [idx entry]]
-                        (let [entry-path [:entries idx]
-                              date-res (parse-iso8601 (:observed_at entry))
-                              detail-errs (validate-details ledger-id
-                                                            entry
-                                                            ledger-detail-schemas
-                                                            registry
-                                                            entry-path)]
-                          (if (or (result/err? date-res) (seq detail-errs))
-                            (update acc :errors into
-                                    (concat (when (result/err? date-res)
-                                              (:errors (result/map-error-path date-res (conj entry-path :observed_at))))
-                                            detail-errs))
-                            (update acc :evaluated conj
-                                    (evaluate-validated-entry idx
-                                                              entry
-                                                              (:value date-res)
-                                                              as-of-parsed
-                                                              target-hashes
-                                                              target-release)))))
-                      {:errors [] :evaluated []}
-                      (map-indexed vector (:entries ledger)))]
-         (if (seq (:errors outcome))
-           (result/errors (:errors outcome))
-           (let [evaluated (:evaluated outcome)]
-             (result/ok (medley/assoc-some {:as_of (:raw as-of-parsed)
-                                            :target_release target-release
-                                            :entries evaluated
-                                            :summary (summarize-entries evaluated)}
-                                           :ledger_id ledger-id)))))))))
+  ([ledger {:keys [target-hashes] :as opts}]
+   (result/map-ok
+    (validate-and-parse-ledger ledger opts true)
+    (fn [{:keys [ledger-id as-of-parsed target-release parsed-entries]}]
+      (let [evaluated (mapv (fn [{:keys [idx entry observed-parsed]}]
+                              (evaluate-validated-entry idx
+                                                        entry
+                                                        observed-parsed
+                                                        as-of-parsed
+                                                        target-hashes
+                                                        target-release))
+                            parsed-entries)]
+        (medley/assoc-some {:as_of (:raw as-of-parsed)
+                            :target_release target-release
+                            :entries evaluated
+                            :summary (summarize-entries evaluated)}
+                           :ledger_id ledger-id))))))

@@ -22,6 +22,12 @@
 (def ^:private non-empty-string
   [:string {:min 1}])
 
+(def ^:private non-negative-int
+  [:int {:min 0}])
+
+(def ^:private positive-int
+  [:int {:min 1}])
+
 (def ^:private sha256-digest
   [:re {:error/message "must be sha256:<64 lowercase hex chars>"}
    #"^sha256:[0-9a-f]{64}$"])
@@ -36,6 +42,43 @@
 
 (def ^:private visibility-schema
   [:enum :public :private :copyrighted])
+
+(def ^:private witness-kind-enum
+  [:enum :git_span :web_doc :local_file :local_cli :experiment :bibliographic])
+
+(def ^:private policy-entries
+  [[:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
+   [:html_exclude {:optional true} [:vector non-empty-string]]
+   [:html_exclude_extra {:optional true} [:vector non-empty-string]]
+   [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]])
+
+(def ^:private span-common-entries
+  [[:match_mode [:ref :citena/MatchMode]]
+   [:prefix {:optional true} :string]
+   [:suffix {:optional true} :string]
+   [:occurrence {:optional true} positive-int]])
+
+(def ^:private anchor-overlay-entries
+  [[:path {:optional true} non-empty-string]
+   [:output_scope {:optional true} [:ref :citena/OutputScope]]
+   [:container {:optional true} [:ref :citena/Container]]
+   [:span {:optional true} [:ref :citena/SpanSelector]]])
+
+(def ^:private citation-head-entries
+  (into [[:source_id non-empty-string]
+         [:mode [:ref :citena/Mode]]
+         [:verification_status {:optional true} [:ref :citena/VerificationStatus]]]
+        (concat anchor-overlay-entries
+                [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
+                 [:check_policy {:optional true} [:ref :citena/CheckPolicy]]])))
+
+(def ^:private citation-tail-entries
+  [[:origin {:optional true} [:ref :citena/Origin]]
+   [:disposition {:optional true} [:ref :citena/Disposition]]
+   [:reasons {:optional true} [:ref :citena/Reasons]]
+   [:traces_to {:optional true} [:vector non-empty-string]]
+   [:release_range {:optional true} [:ref :citena/ReleaseRange]]
+   [:notes {:optional true} :string]])
 
 (def ^:private witness-metadata-entries
   [[:work_id {:optional true} non-empty-string]
@@ -54,7 +97,25 @@
          [:kind [:= kind]]]
         (concat fields witness-metadata-entries)))
 
-(def ^:private ir-common-node-entries
+(defn- indexed-container
+  ([kind]
+   (indexed-container kind nil))
+  ([kind extra-entries]
+   (into [:map {:closed true}
+          [:kind [:= kind]]
+          [:heading_path {:optional true} [:vector non-empty-string]]]
+         (concat extra-entries
+                 [[:index non-negative-int]
+                  [:occurrence {:optional true} positive-int]]))))
+
+(defn- count-map
+  [ks]
+  (into [:map {:closed true}]
+        (map (fn [k] [k non-negative-int]))
+        ks))
+
+(def ir-common-node-entries
+  "Shared Malli `:map` entry vectors present on every IR node schema."
   [[:id non-empty-string]
    [:title {:optional true} non-empty-string]
    [:disposition {:optional true} [:ref :citena/Disposition]]
@@ -93,22 +154,15 @@
    [:map {:closed true}
     [:start non-empty-string]
     [:end non-empty-string]
-    [:max_chars {:optional true} [:int {:min 1}]]]
+    [:max_chars {:optional true} positive-int]]
 
    :citena/CheckPolicy
-   [:map {:closed true}
-    [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
-    [:html_exclude {:optional true} [:vector non-empty-string]]
-    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
-    [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]]
+   (into [:map {:closed true}] policy-entries)
 
    :citena/SourceProfile
-   [:map {:closed true}
-    [:extends {:optional true} non-empty-string]
-    [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
-    [:html_exclude {:optional true} [:vector non-empty-string]]
-    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
-    [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]]
+   (into [:map {:closed true}
+          [:extends {:optional true} non-empty-string]]
+         policy-entries)
 
    :citena/Reason
    [:map {:closed true}
@@ -238,43 +292,13 @@
    [:map {:closed true}
     [:kind [:= :heading_section]]
     [:heading_path [:vector {:min 1} non-empty-string]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+    [:occurrence {:optional true} positive-int]]
 
-   :citena/ParagraphContainer
-   [:map {:closed true}
-    [:kind [:= :paragraph]]
-    [:heading_path {:optional true} [:vector non-empty-string]]
-    [:index [:int {:min 0}]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
-
-   :citena/ListItemContainer
-   [:map {:closed true}
-    [:kind [:= :list_item]]
-    [:heading_path {:optional true} [:vector non-empty-string]]
-    [:index [:int {:min 0}]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
-
-   :citena/BlockquoteContainer
-   [:map {:closed true}
-    [:kind [:= :blockquote]]
-    [:heading_path {:optional true} [:vector non-empty-string]]
-    [:index [:int {:min 0}]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
-
-   :citena/FencedCodeContainer
-   [:map {:closed true}
-    [:kind [:= :fenced_code]]
-    [:heading_path {:optional true} [:vector non-empty-string]]
-    [:lang {:optional true} :string]
-    [:index [:int {:min 0}]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
-
-   :citena/TableContainer
-   [:map {:closed true}
-    [:kind [:= :table]]
-    [:heading_path {:optional true} [:vector non-empty-string]]
-    [:index [:int {:min 0}]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+   :citena/ParagraphContainer (indexed-container :paragraph)
+   :citena/ListItemContainer (indexed-container :list_item)
+   :citena/BlockquoteContainer (indexed-container :blockquote)
+   :citena/FencedCodeContainer (indexed-container :fenced_code [[:lang {:optional true} :string]])
+   :citena/TableContainer (indexed-container :table)
 
    :citena/CodeFormContainer
    [:map {:closed true}
@@ -282,7 +306,7 @@
     [:language non-empty-string]
     [:node_type non-empty-string]
     [:symbol_path [:vector {:min 1} non-empty-string]]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+    [:occurrence {:optional true} positive-int]]
 
    :citena/HtmlElementContainer
    [:map {:closed true}
@@ -290,7 +314,7 @@
     [:selector non-empty-string]
     [:exclude {:optional true} [:vector {:min 1} non-empty-string]]
     [:inherit_exclude {:optional true} :boolean]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+    [:occurrence {:optional true} positive-int]]
 
    :citena/Container
    [:multi {:dispatch :kind}
@@ -304,21 +328,15 @@
     [:html_element [:ref :citena/HtmlElementContainer]]]
 
    :citena/ExactSpan
-   [:map {:closed true}
-    [:exact non-empty-string]
-    [:match_mode [:ref :citena/MatchMode]]
-    [:prefix {:optional true} :string]
-    [:suffix {:optional true} :string]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+   (into [:map {:closed true}
+          [:exact non-empty-string]]
+         span-common-entries)
 
    :citena/BorderSpan
-   [:map {:closed true}
-    [:start non-empty-string]
-    [:end non-empty-string]
-    [:match_mode [:ref :citena/MatchMode]]
-    [:prefix {:optional true} :string]
-    [:suffix {:optional true} :string]
-    [:occurrence {:optional true} [:int {:min 1}]]]
+   (into [:map {:closed true}
+          [:start non-empty-string]
+          [:end non-empty-string]]
+         span-common-entries)
 
    :citena/SpanSelector
    [:or
@@ -333,31 +351,14 @@
     [:quote_sha256 [:ref :citena/Sha256]]]
 
    :citena/Anchor
-   [:map {:closed true}
-    [:source_id non-empty-string]
-    [:path {:optional true} non-empty-string]
-    [:output_scope {:optional true} [:ref :citena/OutputScope]]
-    [:container {:optional true} [:ref :citena/Container]]
-    [:span {:optional true} [:ref :citena/SpanSelector]]
-    [:hashes [:ref :citena/AnchorHashes]]]
+   (into [:map {:closed true}
+          [:source_id non-empty-string]]
+         (concat anchor-overlay-entries
+                 [[:hashes [:ref :citena/AnchorHashes]]]))
 
    :citena/Citation
-   [:map {:closed true}
-    [:source_id non-empty-string]
-    [:mode [:ref :citena/Mode]]
-    [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
-    [:path {:optional true} non-empty-string]
-    [:output_scope {:optional true} [:ref :citena/OutputScope]]
-    [:container {:optional true} [:ref :citena/Container]]
-    [:span {:optional true} [:ref :citena/SpanSelector]]
-    [:hashes {:optional true} [:ref :citena/AnchorHashes]]
-    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
-    [:origin {:optional true} [:ref :citena/Origin]]
-    [:disposition {:optional true} [:ref :citena/Disposition]]
-    [:reasons {:optional true} [:ref :citena/Reasons]]
-    [:traces_to {:optional true} [:vector non-empty-string]]
-    [:release_range {:optional true} [:ref :citena/ReleaseRange]]
-    [:notes {:optional true} :string]]
+   (into [:map {:closed true}]
+         (concat citation-head-entries citation-tail-entries))
 
    :citena/CitationsManifest
    [:map {:closed true}
@@ -372,17 +373,14 @@
     [:release_range {:optional true} [:ref :citena/ReleaseRange]]]
 
    :citena/SourceEntry
-   [:map {:closed true}
-    [:witness [:ref :citena/Witness]]
-    [:path {:optional true} non-empty-string]
-    [:output_scope {:optional true} [:ref :citena/OutputScope]]
-    [:container {:optional true} [:ref :citena/Container]]
-    [:span {:optional true} [:ref :citena/SpanSelector]]
-    [:hashes {:optional true} [:ref :citena/AnchorHashes]]
-    [:profile {:optional true} non-empty-string]
-    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
-    [:tags {:optional true} [:vector non-empty-string]]
-    [:notes {:optional true} :string]]
+   (into [:map {:closed true}
+          [:witness [:ref :citena/Witness]]]
+         (concat anchor-overlay-entries
+                 [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
+                  [:profile {:optional true} non-empty-string]
+                  [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
+                  [:tags {:optional true} [:vector non-empty-string]]
+                  [:notes {:optional true} :string]]))
 
    :citena/SourcesCatalog
    [:map {:closed true}
@@ -430,7 +428,7 @@
    :citena/DriftWitness
    [:map {:closed true}
     [:witness_id non-empty-string]
-    [:kind [:enum :git_span :web_doc :local_file :local_cli :experiment :bibliographic]]
+    [:kind witness-kind-enum]
     [:path {:optional true} non-empty-string]
     [:visibility {:optional true} visibility-schema]
     [:private {:optional true} :boolean]
@@ -440,13 +438,9 @@
    :citena/EvaluatedTo [:enum :file :container :span :none]
 
    :citena/DriftStats
-   [:map {:closed true}
-    [:sources_loaded [:int {:min 0}]]
-    [:files_parsed [:int {:min 0}]]
-    [:containers_evaluated [:int {:min 0}]]
-    [:short_circuited_file [:int {:min 0}]]
-    [:short_circuited_container [:int {:min 0}]]
-    [:full_span_evaluations [:int {:min 0}]]]
+   (count-map [:sources_loaded :files_parsed :containers_evaluated
+               :short_circuited_file :short_circuited_container
+               :full_span_evaluations])
 
    :citena/DriftItem
    [:map {:closed true}
@@ -492,17 +486,9 @@
      [:watch [:vector [:ref :citena/WatchEntry]]]]]
 
    :citena/DriftSummary
-   [:map {:closed true}
-    [:total [:int {:min 0}]]
-    [:fresh [:int {:min 0}]]
-    [:suppressed_outer_churn [:int {:min 0}]]
-    [:ambient-update [:int {:min 0}]]
-    [:context-drift [:int {:min 0}]]
-    [:quote-drift [:int {:min 0}]]
-    [:unanchored [:int {:min 0}]]
-    [:failed [:int {:min 0}]]
-    [:rejected_alerts [:int {:min 0}]]
-    [:watch_gaps [:int {:min 0}]]]
+   (count-map [:total :fresh :suppressed_outer_churn :ambient-update
+               :context-drift :quote-drift :unanchored :failed
+               :rejected_alerts :watch_gaps])
 
    :citena/DriftReport
    [:map {:closed true}
@@ -547,25 +533,12 @@
     [:entries [:vector [:ref :citena/ObservationEntry]]]]
 
    :citena/IrCitation
-   [:map {:closed true}
-    [:id {:optional true} non-empty-string]
-    [:citation_id {:optional true} non-empty-string]
-    [:source_id non-empty-string]
-    [:mode [:ref :citena/Mode]]
-    [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
-    [:path {:optional true} non-empty-string]
-    [:output_scope {:optional true} [:ref :citena/OutputScope]]
-    [:container {:optional true} [:ref :citena/Container]]
-    [:span {:optional true} [:ref :citena/SpanSelector]]
-    [:hashes {:optional true} [:ref :citena/AnchorHashes]]
-    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
-    [:quote {:optional true} :string]
-    [:origin {:optional true} [:ref :citena/Origin]]
-    [:disposition {:optional true} [:ref :citena/Disposition]]
-    [:reasons {:optional true} [:ref :citena/Reasons]]
-    [:traces_to {:optional true} [:vector non-empty-string]]
-    [:release_range {:optional true} [:ref :citena/ReleaseRange]]
-    [:notes {:optional true} :string]]
+   (into [:map {:closed true}
+          [:id {:optional true} non-empty-string]
+          [:citation_id {:optional true} non-empty-string]]
+         (concat citation-head-entries
+                 [[:quote {:optional true} :string]]
+                 citation-tail-entries))
 
    :citena/IrSectionNode
    (closed-ir-node :section
@@ -701,10 +674,7 @@
     [:original [:vector non-empty-string]]
     [:derived [:vector non-empty-string]]
     [:untraced [:vector non-empty-string]]
-    [:counts [:map {:closed true}
-              [:original [:int {:min 0}]]
-              [:derived [:int {:min 0}]]
-              [:untraced [:int {:min 0}]]]]]
+    [:counts (count-map [:original :derived :untraced])]]
 
    :citena/SynthProvenanceEntry
    [:map {:closed true}
@@ -718,15 +688,8 @@
     [:redacted {:optional true} :boolean]]
 
    :citena/LedgerSummary
-   [:map {:closed true}
-    [:total [:int {:min 0}]]
-    [:confirmed [:int {:min 0}]]
-    [:changed [:int {:min 0}]]
-    [:inconclusive [:int {:min 0}]]
-    [:expired [:int {:min 0}]]
-    [:hash_drifted [:int {:min 0}]]
-    [:hash_missing [:int {:min 0}]]
-    [:release_triggered [:int {:min 0}]]]
+   (count-map [:total :confirmed :changed :inconclusive
+               :expired :hash_drifted :hash_missing :release_triggered])
 
    :citena/LedgerProvenanceEntry
    [:map {:closed true}
@@ -774,12 +737,14 @@
   (mr/composite-registry (m/default-schemas) definitions))
 
 (defn schema-for
-  "Compiles the Malli schema for `schema-key` against `definitions` (defaulting
-  to `base-registry`)."
-  ([schema-key]
-   (schema-for schema-key core-definitions))
-  ([schema-key definitions]
-   (m/schema [:ref schema-key] {:registry (malli-registry definitions)})))
+  "Compiles the Malli schema for registry keyword `schema-or-key` (resolved via
+  `[:ref schema-or-key]`) or an inline Malli schema vector against
+  `definitions` (defaulting to `base-registry`)."
+  ([schema-or-key]
+   (schema-for schema-or-key core-definitions))
+  ([schema-or-key definitions]
+   (let [form (if (keyword? schema-or-key) [:ref schema-or-key] schema-or-key)]
+     (m/schema form {:registry (malli-registry definitions)}))))
 
 (defn- keywordize-keys-deep
   [x]
@@ -843,10 +808,8 @@
                      path)]
       [])))
 
-(defn- check-container-hash-pair
-  "Validates bidirectional `container` <-> `container_*_sha256` pairing on
-  self-contained records that cannot inherit a container from `sources.yaml`."
-  [path container hashes]
+(defn- check-hash-pair
+  [path container hashes {:keys [allow-inherited-container? missing-msg]}]
   (let [co-errs (check-hash-co-presence (conj path :hashes) hashes)]
     (if (seq co-errs)
       co-errs
@@ -856,32 +819,32 @@
         (cond
           (and has-container? (not has-both?))
           [(result/error :schema/missing-container-hashes
-                         "Anchors with a container must include both container_exact_sha256 and container_norm_sha256"
+                         missing-msg
                          (conj path :hashes))]
 
-          (and (not has-container?) has-both?)
+          (and (not allow-inherited-container?) (not has-container?) has-both?)
           [(result/error :schema/unexpected-container-hashes
                          "Whole-file anchors without a container must omit container_exact_sha256 and container_norm_sha256"
                          (conj path :hashes))]
 
           :else [])))))
 
-(defn- check-overlay-hash-pair
+(defn- check-container-hash-pair
+  "Validates bidirectional `container` <-> `container_*_sha256` pairing on
+  self-contained records that cannot inherit a container from `sources.yaml`."
+  [path container hashes]
+  (check-hash-pair path container hashes
+                   {:allow-inherited-container? false
+                    :missing-msg "Anchors with a container must include both container_exact_sha256 and container_norm_sha256"}))
+
+(defn check-overlay-hash-pair
   "Validates unresolved citation overlays: enforces co-presence and requires
   both container hashes when `:container` is present, while allowing omitted
   `:container` with both container hashes (inherited from `sources.yaml`)."
   [path container hashes]
-  (let [co-errs (check-hash-co-presence (conj path :hashes) hashes)]
-    (if (seq co-errs)
-      co-errs
-      (let [has-container? (some? container)
-            has-both? (and (contains? hashes :container_exact_sha256)
-                           (contains? hashes :container_norm_sha256))]
-        (if (and has-container? (not has-both?))
-          [(result/error :schema/missing-container-hashes
-                         "Citations with a container must include both container_exact_sha256 and container_norm_sha256"
-                         (conj path :hashes))]
-          [])))))
+  (check-hash-pair path container hashes
+                   {:allow-inherited-container? true
+                    :missing-msg "Citations with a container must include both container_exact_sha256 and container_norm_sha256"}))
 
 (defn- check-output-scope
   [path scope]
@@ -926,23 +889,39 @@
                    (check-css-selector-list (conj path :html_exclude_extra) (:html_exclude_extra policy)))))
     []))
 
+(defn- check-entry-invariants
+  [path entry {:keys [hashes-mode check-witness-scope? check-policy?]}]
+  (concat
+   (case hashes-mode
+     :always-container (check-container-hash-pair path (:container entry) (:hashes entry))
+     :container (when (contains? entry :hashes)
+                  (check-container-hash-pair path (:container entry) (:hashes entry)))
+     :overlay (when (contains? entry :hashes)
+                (check-overlay-hash-pair path (:container entry) (:hashes entry)))
+     nil)
+   (when (contains? entry :output_scope)
+     (check-output-scope (conj path :output_scope) (:output_scope entry)))
+   (when (and check-witness-scope? (contains? (:witness entry) :output_scope))
+     (check-output-scope (conj path :witness :output_scope)
+                         (get-in entry [:witness :output_scope])))
+   (when (and check-policy? (contains? entry :check_policy))
+     (check-policy-selectors (conj path :check_policy) (:check_policy entry)))))
+
+(defn- check-indexed-entries
+  [base-path entries opts]
+  (mapcat (fn [[idx entry]]
+            (check-entry-invariants (conj base-path idx) entry opts))
+          (map-indexed vector entries)))
+
 (defn- check-ir-nodes-invariants
   [nodes path]
   (into []
         (mapcat (fn [[idx node]]
-                  (let [n-path (conj path idx)
-                        cit-errs (mapcat (fn [[ci c]]
-                                           (concat
-                                            (when (contains? c :output_scope)
-                                              (check-output-scope (conj n-path :citations ci :output_scope)
-                                                                  (:output_scope c)))
-                                            (when (contains? c :check_policy)
-                                              (check-policy-selectors (conj n-path :citations ci :check_policy)
-                                                                      (:check_policy c)))))
-                                         (map-indexed vector (:citations node)))
-                        child-errs (when (vector? (:children node))
-                                     (check-ir-nodes-invariants (:children node) (conj n-path :children)))]
-                    (concat cit-errs child-errs))))
+                  (let [n-path (conj path idx)]
+                    (concat
+                     (check-indexed-entries (conj n-path :citations) (:citations node) {:check-policy? true})
+                     (when (vector? (:children node))
+                       (check-ir-nodes-invariants (:children node) (conj n-path :children)))))))
         (map-indexed vector nodes)))
 
 (defn- invariant-errors
@@ -968,20 +947,12 @@
                    [(result/error :schema/missing-span
                                   "Anchor must specify :span or :output_scope"
                                   [:span])])
-                 (check-container-hash-pair [] (:container value) (:hashes value))
-                 (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))))
+                 (check-entry-invariants [] value {:hashes-mode :always-container})))
 
     :citena/SourceEntry
-    (vec (concat (when (contains? value :hashes)
-                   (check-container-hash-pair [] (:container value) (:hashes value)))
-                 (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))
-                 (when (contains? (:witness value) :output_scope)
-                   (check-output-scope [:witness :output_scope]
-                                       (get-in value [:witness :output_scope])))
-                 (when (contains? value :check_policy)
-                   (check-policy-selectors [:check_policy] (:check_policy value)))))
+    (vec (check-entry-invariants [] value {:hashes-mode :container
+                                           :check-witness-scope? true
+                                           :check-policy? true}))
 
     :citena/SourcesCatalog
     (vec (concat
@@ -989,60 +960,22 @@
                     (check-policy-selectors [:profiles profile-id] profile))
                   (:profiles value))
           (mapcat (fn [[source-id entry]]
-                    (concat (when (contains? entry :hashes)
-                              (check-container-hash-pair [:sources source-id]
-                                                         (:container entry)
-                                                         (:hashes entry)))
-                            (when (contains? entry :output_scope)
-                              (check-output-scope [:sources source-id :output_scope]
-                                                  (:output_scope entry)))
-                            (when (contains? (:witness entry) :output_scope)
-                              (check-output-scope [:sources source-id :witness :output_scope]
-                                                  (get-in entry [:witness :output_scope])))
-                            (when (contains? entry :check_policy)
-                              (check-policy-selectors [:sources source-id :check_policy]
-                                                      (:check_policy entry)))))
+                    (check-entry-invariants [:sources source-id] entry
+                                            {:hashes-mode :container
+                                             :check-witness-scope? true
+                                             :check-policy? true}))
                   (:sources value))))
 
-    :citena/Citation
-    (vec (concat (when (contains? value :hashes)
-                   (check-overlay-hash-pair [] (:container value) (:hashes value)))
-                 (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))
-                 (when (contains? value :check_policy)
-                   (check-policy-selectors [:check_policy] (:check_policy value)))))
+    (:citena/Citation :citena/IrCitation)
+    (vec (check-entry-invariants [] value {:hashes-mode :overlay
+                                           :check-policy? true}))
 
     :citena/CitationsManifest
-    (into []
-          (mapcat (fn [[idx citation]]
-                    (concat (when (contains? citation :hashes)
-                              (check-overlay-hash-pair [:citations idx]
-                                                       (:container citation)
-                                                       (:hashes citation)))
-                            (when (contains? citation :output_scope)
-                              (check-output-scope [:citations idx :output_scope]
-                                                  (:output_scope citation)))
-                            (when (contains? citation :check_policy)
-                              (check-policy-selectors [:citations idx :check_policy]
-                                                      (:check_policy citation))))))
-          (map-indexed vector (:citations value)))
-
-    :citena/IrCitation
-    (vec (concat (when (contains? value :hashes)
-                   (check-overlay-hash-pair [] (:container value) (:hashes value)))
-                 (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))
-                 (when (contains? value :check_policy)
-                   (check-policy-selectors [:check_policy] (:check_policy value)))))
+    (vec (check-indexed-entries [:citations] (:citations value) {:hashes-mode :overlay
+                                                                 :check-policy? true}))
 
     :citena/IrDocument
-    (vec (concat (mapcat (fn [[ci c]]
-                           (concat
-                            (when (contains? c :output_scope)
-                              (check-output-scope [:citations ci :output_scope] (:output_scope c)))
-                            (when (contains? c :check_policy)
-                              (check-policy-selectors [:citations ci :check_policy] (:check_policy c)))))
-                         (map-indexed vector (:citations value)))
+    (vec (concat (check-indexed-entries [:citations] (:citations value) {:check-policy? true})
                  (check-ir-nodes-invariants (:nodes value) [:nodes])))
 
     []))
@@ -1058,15 +991,18 @@
           (:errors with-msgs))))
 
 (defn validate
-  "Validates `value` against `schema-key` (and cross-field anchor invariants),
+  "Validates `value` against registry keyword or inline Malli schema
+  `schema-or-key` (plus cross-field anchor invariants for registry keywords),
   returning a `citena.result` envelope."
-  ([schema-key value]
-   (validate schema-key value {}))
-  ([schema-key value {:keys [registry] :or {registry core-definitions}}]
-   (let [compiled (schema-for schema-key registry)]
+  ([schema-or-key value]
+   (validate schema-or-key value {}))
+  ([schema-or-key value {:keys [registry] :or {registry core-definitions}}]
+   (let [compiled (schema-for schema-or-key registry)]
      (if-let [explanation (m/explain compiled value)]
        (result/errors (explain->errors explanation))
-       (let [inv-errs (invariant-errors schema-key value)]
+       (let [inv-errs (if (keyword? schema-or-key)
+                        (invariant-errors schema-or-key value)
+                        [])]
          (if (seq inv-errs)
            (result/errors inv-errs)
            (result/ok value)))))))
@@ -1157,13 +1093,16 @@
    {"key_column" ["row_key"]
     "row_key" ["key_column"]}})
 
+(defn- json-nodes
+  [node]
+  (tree-seq #(or (map? %) (sequential? %))
+            #(if (map? %) (vals %) %)
+            node))
+
 (defn- references-ref?
   [node ref-uri]
-  (cond
-    (map? node) (or (= ref-uri (get node "$ref"))
-                    (boolean (some #(references-ref? % ref-uri) (vals node))))
-    (sequential? node) (boolean (some #(references-ref? % ref-uri) node))
-    :else false))
+  (boolean (some #(and (map? %) (= ref-uri (get % "$ref")))
+                 (json-nodes node))))
 
 (defn- apply-dependent-required-to-defs
   [defs]
@@ -1255,32 +1194,21 @@
      :or {registry core-definitions}}]
    (let [schema-cfg (defaults/section :schema)
          draft (:draft schema-cfg)
-         defs-path (:definitions_path schema-cfg)]
-     (if (some? exports)
-       (into (sorted-map)
-             (map (fn [[base-name schema-key]]
-                    (let [schema-doc (if (= :citena/Defs schema-key)
-                                       (export-defs-schema-doc registry draft defs-path)
-                                       (transform-root-schema schema-key registry draft defs-path))
-                          rendered (str (json/generate-string schema-doc {:pretty true}) "\n")]
-                      [(str base-name ".schema.json") rendered])))
-             exports)
-       (let [export-names (:exported_schemas schema-cfg)]
-         (into (sorted-map)
-               (keep (fn [base-name]
-                       (cond
-                         (= "defs" base-name)
-                         (let [doc (export-defs-schema-doc registry draft defs-path)]
-                           ["defs.schema.json" (str (json/generate-string doc {:pretty true}) "\n")])
-
-                         (contains? default-export-roots base-name)
-                         (let [schema-key (get default-export-roots base-name)
-                               doc (transform-root-schema schema-key registry draft defs-path)]
-                           [(str base-name ".schema.json")
-                            (str (json/generate-string doc {:pretty true}) "\n")])
-
-                         :else nil)))
-               export-names))))))
+         defs-path (:definitions_path schema-cfg)
+         default-roots (assoc default-export-roots "defs" :citena/Defs)
+         pairs (or exports
+                   (keep (fn [base-name]
+                           (when-let [schema-key (get default-roots base-name)]
+                             [base-name schema-key]))
+                         (:exported_schemas schema-cfg)))]
+     (into (sorted-map)
+           (map (fn [[base-name schema-key]]
+                  (let [schema-doc (if (= :citena/Defs schema-key)
+                                     (export-defs-schema-doc registry draft defs-path)
+                                     (transform-root-schema schema-key registry draft defs-path))]
+                    [(str base-name ".schema.json")
+                     (str (json/generate-string schema-doc {:pretty true}) "\n")])))
+           pairs))))
 
 (def ^:private citena-urn-re
   #"^urn:citena:schema:([A-Za-z0-9._-]+)(?:#/\$defs/([A-Za-z0-9._-]+))?$")
@@ -1320,20 +1248,13 @@
 (defn- collect-local-def-refs
   "Returns a set of def-names referenced via `#/$defs/<name>` inside `node`."
   [node defs-path]
-  (let [acc (transient #{})
-        walk-fn (fn walk-fn [x]
-                  (cond
-                    (map? x)
-                    (do
-                      (when-let [r (get x "$ref")]
-                        (when (and (string? r) (string/starts-with? r defs-path))
-                          (conj! acc (subs r (count defs-path)))))
-                      (doseq [v (vals x)] (walk-fn v)))
-
-                    (sequential? x)
-                    (doseq [v x] (walk-fn v))))]
-    (walk-fn node)
-    (persistent! acc)))
+  (into #{}
+        (keep (fn [x]
+                (when (map? x)
+                  (when-let [r (get x "$ref")]
+                    (when (and (string? r) (string/starts-with? r defs-path))
+                      (subs r (count defs-path)))))))
+        (json-nodes node)))
 
 (defn- build-export-def-index
   [registry draft defs-path all-defs]
@@ -1385,50 +1306,42 @@
         direct-targets (atom #{})
         allof-targets (atom #{})
         urn->def (atom {})
+        err! (fn [code msg p]
+               (swap! errors conj (result/error code msg p)))
         scan
         (fn scan [x path in-allof-item?]
           (cond
             (map? x)
             (do
               (when (contains? x "definitions")
-                (swap! errors conj
-                       (result/error :schema/legacy-definitions
-                                     "Legacy Draft-07 'definitions' keyword is forbidden; use Draft 2020-12 '$defs'"
-                                     (conj path "definitions"))))
+                (err! :schema/legacy-definitions
+                      "Legacy Draft-07 'definitions' keyword is forbidden; use Draft 2020-12 '$defs'"
+                      (conj path "definitions")))
               (when (and (contains? x "$defs") (not (map? (get x "$defs"))))
-                (swap! errors conj
-                       (result/error :schema/invalid-input
-                                     "Consumer schema '$defs' must be a JSON object map"
-                                     (conj path "$defs"))))
+                (err! :schema/invalid-input
+                      "Consumer schema '$defs' must be a JSON object map"
+                      (conj path "$defs")))
               (when (contains? x "$id")
                 (let [id-val (get x "$id")]
                   (cond
                     (not (string? id-val))
-                    (swap! errors conj
-                           (result/error :schema/invalid-input
-                                         "Consumer schema $id must be a string"
-                                         (conj path "$id")))
+                    (err! :schema/invalid-input "Consumer schema $id must be a string" (conj path "$id"))
 
                     (not (valid-offline-id? id-val))
-                    (swap! errors conj
-                           (result/error :schema/remote-id
-                                         (str "Consumer schema $id must be an offline urn: identifier without remote or filesystem paths: "
-                                              id-val)
-                                         (conj path "$id"))))))
+                    (err! :schema/remote-id
+                          (str "Consumer schema $id must be an offline urn: identifier without remote or filesystem paths: "
+                               id-val)
+                          (conj path "$id")))))
               (when (contains? x "$ref")
                 (let [ref-val (get x "$ref")]
                   (cond
                     (not (string? ref-val))
-                    (swap! errors conj
-                           (result/error :schema/invalid-input
-                                         "Consumer schema $ref must be a string"
-                                         (conj path "$ref")))
+                    (err! :schema/invalid-input "Consumer schema $ref must be a string" (conj path "$ref"))
 
                     (string/starts-with? ref-val "#/definitions/")
-                    (swap! errors conj
-                           (result/error :schema/legacy-definitions
-                                         (str "Legacy #/definitions/ $ref is forbidden; use #/$defs/: " ref-val)
-                                         (conj path "$ref")))
+                    (err! :schema/legacy-definitions
+                          (str "Legacy #/definitions/ $ref is forbidden; use #/$defs/: " ref-val)
+                          (conj path "$ref"))
 
                     (string/starts-with? ref-val "#")
                     nil
@@ -1439,22 +1352,18 @@
                         (swap! errors into (:errors res))
                         (let [def-name (:value res)]
                           (swap! urn->def assoc ref-val def-name)
-                          (if in-allof-item?
-                            (swap! allof-targets conj def-name)
-                            (swap! direct-targets conj def-name)))))
+                          (swap! (if in-allof-item? allof-targets direct-targets) conj def-name))))
 
                     (string/starts-with? ref-val "urn:")
-                    (swap! errors conj
-                           (result/error :schema/unknown-urn
-                                         (str "Unrecognized external URN $ref: " ref-val)
-                                         (conj path "$ref")))
+                    (err! :schema/unknown-urn
+                          (str "Unrecognized external URN $ref: " ref-val)
+                          (conj path "$ref"))
 
                     :else
-                    (swap! errors conj
-                           (result/error :schema/remote-ref
-                                         (str "Consumer schema $ref must be a local # fragment or urn:citena:schema: URN: "
-                                              ref-val)
-                                         (conj path "$ref"))))))
+                    (err! :schema/remote-ref
+                          (str "Consumer schema $ref must be a local # fragment or urn:citena:schema: URN: "
+                               ref-val)
+                          (conj path "$ref")))))
               (doseq [[k v] x]
                 (cond
                   (contains? non-schema-value-keys k)
@@ -1480,20 +1389,26 @@
      :allof-targets @allof-targets
      :urn->def @urn->def}))
 
+(defn- bfs-closure
+  "Deterministically computes the reachable node set from `seeds` via sorted
+  BFS where `(neighbors-fn node)` yields candidate neighbor nodes."
+  [seeds neighbors-fn]
+  (loop [pending (vec (sort seeds))
+         seen #{}]
+    (if-let [item (first pending)]
+      (if (contains? seen item)
+        (recur (subvec pending 1) seen)
+        (let [next-items (sort (remove seen (neighbors-fn item)))]
+          (recur (into (subvec pending 1) next-items)
+                 (conj seen item))))
+      seen)))
+
 (defn- transitive-citena-defs
   [roots all-defs defs-path]
-  (loop [pending (vec (sort roots))
-         collected {}]
-    (if-let [def-name (first pending)]
-      (if (contains? collected def-name)
-        (recur (subvec pending 1) collected)
-        (let [def-schema (get all-defs def-name)
-              deps (sort (remove #(contains? collected %)
-                                 (filter #(contains? all-defs %)
-                                         (collect-local-def-refs def-schema defs-path))))]
-          (recur (into (subvec pending 1) deps)
-                 (assoc collected def-name def-schema))))
-      collected)))
+  (let [reachable (bfs-closure roots
+                               #(filter (partial contains? all-defs)
+                                        (collect-local-def-refs (get all-defs %) defs-path)))]
+    (into {} (map (fn [d] [d (get all-defs d)])) reachable)))
 
 (defn- union-branch-refs
   "Returns local `#/$defs/<name>` targets appearing directly inside `oneOf` or
@@ -1535,33 +1450,34 @@
 
 (defn- collect-closed-needed-defs
   [direct-targets allof-targets base-defs defs-path]
-  (let [allof-open-set
-        (loop [pending (vec (sort allof-targets))
-               seen #{}]
-          (if-let [d (first pending)]
-            (if (contains? seen d)
-              (recur (subvec pending 1) seen)
-              (let [branches (filter #(contains? base-defs %)
-                                     (union-branch-refs (get base-defs d) defs-path))]
-                (recur (into (subvec pending 1) (sort branches))
-                       (conj seen d))))
-            seen))
-        closed-seeds
-        (reduce (fn [acc d]
-                  (into acc (filter #(contains? base-defs %)
-                                    (non-branch-refs (get base-defs d) defs-path))))
-                (set direct-targets)
-                allof-open-set)]
-    (loop [pending (vec (sort closed-seeds))
-           closed #{}]
-      (if-let [d (first pending)]
-        (if (contains? closed d)
-          (recur (subvec pending 1) closed)
-          (let [deps (filter #(contains? base-defs %)
-                             (collect-local-def-refs (get base-defs d) defs-path))]
-            (recur (into (subvec pending 1) (sort deps))
-                   (conj closed d))))
-        closed))))
+  (let [in-base? #(contains? base-defs %)
+        allof-open-set (bfs-closure allof-targets
+                                    #(filter in-base? (union-branch-refs (get base-defs %) defs-path)))
+        closed-seeds (reduce (fn [acc d]
+                               (into acc (filter in-base? (non-branch-refs (get base-defs d) defs-path))))
+                             (set direct-targets)
+                             allof-open-set)]
+    (bfs-closure closed-seeds
+                 #(filter in-base? (collect-local-def-refs (get base-defs %) defs-path)))))
+
+(declare open-allof-node)
+
+(defn- open-def-entry
+  [state def-name base-defs closed-needed defs-path visiting]
+  (if-let [existing (get-in state [:opened-name def-name])]
+    [state existing]
+    (let [raw-def (get base-defs def-name)
+          [state' opened-def]
+          (open-allof-node state raw-def base-defs closed-needed defs-path (conj visiting def-name))]
+      (if (= raw-def opened-def)
+        [(assoc-in state' [:opened-name def-name] def-name) def-name]
+        (let [final-name (if (contains? closed-needed def-name)
+                           (str def-name ".open")
+                           def-name)]
+          [(-> state'
+               (assoc-in [:defs final-name] opened-def)
+               (assoc-in [:opened-name def-name] final-name))
+           final-name])))))
 
 (defn- open-allof-node
   "Recursively strips `additionalProperties: false` from an `allOf`-targeted
@@ -1583,22 +1499,7 @@
                                      (if (and (contains? base-defs bname)
                                               (not (contains? visiting bname)))
                                        (let [[s2 final-bname]
-                                             (let [existing (get-in s [:opened-name bname])]
-                                               (if (some? existing)
-                                                 [s existing]
-                                                 (let [raw-b (get base-defs bname)
-                                                       [s-rec opened-b]
-                                                       (open-allof-node s raw-b base-defs closed-needed
-                                                                        defs-path (conj visiting bname))]
-                                                   (if (= raw-b opened-b)
-                                                     [(assoc-in s-rec [:opened-name bname] bname) bname]
-                                                     (let [target-bname (if (contains? closed-needed bname)
-                                                                          (str bname ".open")
-                                                                          bname)]
-                                                       [(-> s-rec
-                                                            (assoc-in [:defs target-bname] opened-b)
-                                                            (assoc-in [:opened-name bname] target-bname))
-                                                        target-bname])))))]
+                                             (open-def-entry s bname base-defs closed-needed defs-path visiting)]
                                          [s2 (conj acc (assoc branch "$ref" (str defs-path final-bname)))])
                                        [s (conj acc branch)]))
                                    (let [[s2 opened-branch]
@@ -1625,22 +1526,9 @@
       (let [closed-needed (collect-closed-needed-defs direct-targets allof-targets base-defs defs-path)
             final-state
             (reduce (fn [st target-name]
-                      (if-let [already (get-in st [:opened-name target-name])]
-                        (assoc-in st [:allof-def-name target-name] already)
-                        (let [raw-def (get base-defs target-name)
-                              [st' opened-def]
-                              (open-allof-node st raw-def base-defs closed-needed defs-path #{target-name})]
-                          (if (= raw-def opened-def)
-                            (-> st'
-                                (assoc-in [:opened-name target-name] target-name)
-                                (assoc-in [:allof-def-name target-name] target-name))
-                            (let [final-name (if (contains? closed-needed target-name)
-                                               (str target-name ".open")
-                                               target-name)]
-                              (-> st'
-                                  (assoc-in [:defs final-name] opened-def)
-                                  (assoc-in [:opened-name target-name] final-name)
-                                  (assoc-in [:allof-def-name target-name] final-name)))))))
+                      (let [[st' final-name]
+                            (open-def-entry st target-name base-defs closed-needed defs-path #{})]
+                        (assoc-in st' [:allof-def-name target-name] final-name)))
                     {:defs base-defs
                      :opened-name {}
                      :allof-def-name {}}

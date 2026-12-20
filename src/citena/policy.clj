@@ -6,6 +6,7 @@
   All baseline profiles are loaded from `resources/citena/defaults.yaml` via
   `citena.defaults` with zero hardcoded defaults in Clojure."
   (:require
+   [citena.dag :as dag]
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -93,52 +94,6 @@
   []
   (apply-policy-layer {:html_exclude []} (get (shipped-profiles) "static-file")))
 
-(defn- canonicalize-cycle
-  "Rotates a cycle path `[a b c a]` to begin at its lexicographically smallest
-  profile ID while preserving directed `extends` edge order."
-  [cycle-path]
-  (let [body (pop cycle-path)
-        n (count body)
-        min-idx (first (sort-by #(nth body %) (range n)))
-        rotated (into (subvec body min-idx) (subvec body 0 min-idx))]
-    (conj rotated (first rotated))))
-
-(defn- find-profile-cycles
-  "Deterministically detects directed cycles in profile `extends` chains
-  (including self-`extends`) and returns a sorted vector of canonical cycle
-  paths."
-  [profiles]
-  (let [sorted-ids (vec (sort (keys profiles)))]
-    (loop [remaining sorted-ids
-           visited #{}
-           cycles #{}]
-      (if-let [start-id (first remaining)]
-        (if (contains? visited start-id)
-          (recur (rest remaining) visited cycles)
-          (let [[visited' cycles']
-                (loop [cur start-id
-                       stack []
-                       on-stack {}
-                       vis visited]
-                  (cond
-                    (contains? on-stack cur)
-                    (let [raw-cycle (conj (subvec stack (get on-stack cur)) cur)
-                          canon (canonicalize-cycle raw-cycle)]
-                      [(into vis stack) (conj cycles canon)])
-
-                    (contains? vis cur)
-                    [(into vis stack) cycles]
-
-                    :else
-                    (let [parent (get-in profiles [cur :extends])
-                          stack' (conj stack cur)
-                          on-stack' (assoc on-stack cur (count stack))]
-                      (if (and (string? parent) (contains? profiles parent))
-                        (recur parent stack' on-stack' vis)
-                        [(into vis stack') cycles]))))]
-            (recur (rest remaining) visited' cycles')))
-        (vec (sort cycles))))))
-
 (defn validate-ignore-spans-bounds
   "Validates that every rule in `ignore-spans` declaring `:max_chars` does not
   exceed `max-limit` (`limits.max_ignore_span_chars`), returning a vector of
@@ -168,7 +123,7 @@
                           norm-prof (schema/decode :citena/SourceProfile raw-prof)
                           res (schema/validate :citena/SourceProfile norm-prof)]
                       (if (result/err? res)
-                        (:errors (result/map-error-path res [:profiles (key->str pid)]))
+                        (result/errors-at res [:profiles (key->str pid)])
                         (validate-ignore-spans-bounds
                          (:ignore_spans (:value res))
                          max-limit
@@ -219,7 +174,7 @@
                                              (string/join " -> " cycle-path))
                                         [:profiles (first cycle-path) :extends])
                           :cycle cycle-path))
-                 (find-profile-cycles combined))
+                 (dag/find-cycles (update-vals combined #(when-let [p (:extends %)] [p]))))
            all-errs (vec (concat schema-errs unknown-extends-errs cycle-errs))]
        (if (seq all-errs)
          (result/errors all-errs)
@@ -238,7 +193,7 @@
         (cond
           (contains? on-stack cur)
           (let [raw-cycle (conj (subvec stack (get on-stack cur)) cur)
-                canon (canonicalize-cycle raw-cycle)]
+                canon (dag/canonicalize-cycle raw-cycle)]
             (result/errors
              [(assoc (result/error :graph/profile-cycle
                                    (str "Cycle detected in profile extends chain: "
@@ -318,28 +273,22 @@
   [{:keys [all-profiles profiles base-profiles source-entry citation] :as opts}]
   (let [max-limit (max-ignore-span-chars (:max-ignore-span-chars opts))
         combined (or all-profiles (combine-profiles base-profiles profiles))
-        profile-name (:profile source-entry)
-        base-res (if (some? profile-name)
-                   (resolve-profile combined profile-name [:profile])
-                   (resolve-baseline-policy combined))]
-    (result/bind
-     base-res
-     (fn [from-profile]
-       (let [prof-bound-errs (validate-ignore-spans-bounds
-                              (:ignore_spans from-profile)
-                              max-limit
-                              [:profile :ignore_spans])]
-         (if (seq prof-bound-errs)
-           (result/errors prof-bound-errs)
-           (result/bind
-            (validate-optional-policy (:check_policy source-entry) [:check_policy] max-limit)
-            (fn [src-policy]
-              (result/map-ok
-               (validate-optional-policy (:check_policy citation) [:check_policy] max-limit)
-               (fn [cit-policy]
-                 (-> from-profile
+        profile-name (:profile source-entry)]
+    (result/let-ok [from-profile (if (some? profile-name)
+                                   (resolve-profile combined profile-name [:profile])
+                                   (resolve-baseline-policy combined))
+                    :let [prof-bound-errs (validate-ignore-spans-bounds
+                                           (:ignore_spans from-profile)
+                                           max-limit
+                                           [:profile :ignore_spans])]
+                    _ (if (seq prof-bound-errs)
+                        (result/errors prof-bound-errs)
+                        (result/ok nil))
+                    src-policy (validate-optional-policy (:check_policy source-entry) [:check_policy] max-limit)
+                    cit-policy (validate-optional-policy (:check_policy citation) [:check_policy] max-limit)]
+      (result/ok (-> from-profile
                      (apply-policy-layer src-policy)
-                     (apply-policy-layer cit-policy))))))))))))
+                     (apply-policy-layer cit-policy))))))
 
 (defn effective-container
   "Applies effective DOM `html_exclude` selectors to an `:html_element`
@@ -527,10 +476,8 @@
            norm-rules (mapv #(schema/decode :citena/IgnoreSpan %) ignore-spans)
            schema-errs (into []
                              (mapcat (fn [[idx rule]]
-                                       (let [res (schema/validate :citena/IgnoreSpan rule)]
-                                         (if (result/err? res)
-                                           (:errors (result/map-error-path res [:check_policy :ignore_spans idx]))
-                                           []))))
+                                       (result/errors-at (schema/validate :citena/IgnoreSpan rule)
+                                                         [:check_policy :ignore_spans idx])))
                              (map-indexed vector norm-rules))
            bound-errs (if (empty? schema-errs)
                         (validate-ignore-spans-bounds norm-rules max-limit [:check_policy :ignore_spans])

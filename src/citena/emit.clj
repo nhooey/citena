@@ -120,7 +120,7 @@
              prov-val-res (when emit-provenance?
                             (emit-prov/validate-report prov-report))
              prov-entry (when (and emit-provenance? (result/ok? prov-val-res))
-                          [prov-path (emit-prov/render resolved-ctx {:show-private show-private})])
+                          [prov-path (emit-prov/render-report prov-report)])
              proj-outcome (run-projectors projectors resolved-ctx)
              built-entries (cond-> []
                              (some? primary-entry) (conj primary-entry)
@@ -128,8 +128,8 @@
                              (some? prov-entry) (conj prov-entry)
                              (seq (:entries proj-outcome)) (into (:entries proj-outcome)))
              merged (merge-checked-outputs {:files (sorted-map)
-                                            :errors (into (if (and prov-val-res (result/err? prov-val-res))
-                                                            (:errors (result/map-error-path prov-val-res [:provenance]))
+                                            :errors (into (if prov-val-res
+                                                            (result/errors-at prov-val-res [:provenance])
                                                             [])
                                                           (:errors proj-outcome))}
                                            built-entries)]

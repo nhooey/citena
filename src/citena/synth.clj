@@ -107,6 +107,23 @@
      :missing-lock (get freqs :missing-lock 0)
      :corrupt-output (get freqs :corrupt-output 0)}))
 
+(defn- inspect-nodes
+  [synth-nodes entries sources witnesses]
+  (mapv (fn [node]
+          (let [computed (compute-node-hashes node)
+                nid (:node_id computed)
+                entry (get entries nid)
+                {:keys [status stale_fields]} (classify-entry computed entry)
+                priv? (or (true? (:redacted entry))
+                          (node-private? node sources witnesses))]
+            {:node_id nid
+             :computed computed
+             :entry entry
+             :status status
+             :stale_fields stale_fields
+             :private? priv?}))
+        (sort-by #(or (:node_id %) (:id %)) synth-nodes)))
+
 (defn verify-lock
   "Verifies every synthesis node strictly offline against committed
   `synth.lock.json` entries (zero network calls).
@@ -123,30 +140,23 @@
    (result/map-ok
     (normalize-lock lock)
     (fn [valid-lock]
-      (let [entries (:entries valid-lock)
-            ordered-nodes (sort-by #(or (:node_id %) (:id %)) synth-nodes)
-            results (mapv (fn [node]
-                            (let [computed (compute-node-hashes node)
-                                  nid (:node_id computed)
-                                  entry (get entries nid)
-                                  {:keys [status stale_fields]} (classify-entry computed entry)
-                                  priv? (or (true? (:redacted entry))
-                                            (node-private? node sources witnesses))
-                                  base (cond-> {:node_id nid
+      (let [inspected (inspect-nodes synth-nodes (:entries valid-lock) sources witnesses)
+            results (mapv (fn [{:keys [node_id computed entry status stale_fields private?]}]
+                            (let [base (cond-> {:node_id node_id
                                                 :status status
                                                 :stale_fields stale_fields
                                                 :input_hash (:input_hash computed)
                                                 :prompt_hash (:prompt_hash computed)
                                                 :config_hash (:config_hash computed)
                                                 :model (:model computed)
-                                                :redacted priv?}
+                                                :redacted private?}
                                          (some? entry) (assoc :locked_input_hash (:input_hash entry)
                                                               :locked_prompt_hash (:prompt_hash entry)
                                                               :locked_config_hash (:config_hash entry)
                                                               :output_hash (:output_hash entry))
                                          (= :fresh status) (assoc :output (:output entry)))]
                               (privacy/redact-provenance base {:show-private show-private})))
-                          ordered-nodes)
+                          inspected)
             outputs (into (sorted-map)
                           (keep (fn [r]
                                   (when (= :fresh (:status r))
@@ -177,42 +187,30 @@
    (result/map-ok
     (normalize-lock lock)
     (fn [valid-lock]
-      (let [entries (:entries valid-lock)
-            ordered-nodes (sort-by #(or (:node_id %) (:id %)) synth-nodes)
+      (let [inspected (inspect-nodes synth-nodes (:entries valid-lock) sources witnesses)
             items (into []
-                        (keep (fn [node]
-                                (let [computed (compute-node-hashes node)
-                                      nid (:node_id computed)
-                                      entry (get entries nid)
-                                      {:keys [status stale_fields]} (classify-entry computed entry)]
-                                  (when (not= :fresh status)
-                                    (let [priv? (or (true? (:redacted entry))
-                                                    (node-private? node sources witnesses))
-                                          prev-text (get previous-inputs nid "")
-                                          curr-text (format-inputs-text (:inputs computed))
-                                          raw-diff (drift/unified-diff nid prev-text curr-text)
-                                          diff (if (and priv? (not show-private))
-                                                 (privacy/redact-diff (assoc raw-diff :private true)
-                                                                      {:show-private false})
-                                                 raw-diff)]
-                                      {:node_id nid
-                                       :status status
-                                       :stale_fields stale_fields
-                                       :input_hash (:input_hash computed)
-                                       :prompt_hash (:prompt_hash computed)
-                                       :config_hash (:config_hash computed)
-                                       :model (:model computed)
-                                       :redacted priv?
-                                       :diff diff})))))
-                        ordered-nodes)]
+                        (keep (fn [{:keys [node_id computed status stale_fields private?]}]
+                                (when (not= :fresh status)
+                                  (let [prev-text (get previous-inputs node_id "")
+                                        curr-text (format-inputs-text (:inputs computed))
+                                        raw-diff (drift/unified-diff node_id prev-text curr-text)
+                                        diff (if (and private? (not show-private))
+                                               (privacy/redact-diff (assoc raw-diff :private true)
+                                                                    {:show-private false})
+                                               raw-diff)]
+                                    {:node_id node_id
+                                     :status status
+                                     :stale_fields stale_fields
+                                     :input_hash (:input_hash computed)
+                                     :prompt_hash (:prompt_hash computed)
+                                     :config_hash (:config_hash computed)
+                                     :model (:model computed)
+                                     :redacted private?
+                                     :diff diff}))))
+                        inspected)]
         {:up_to_date? (empty? items)
          :items items
-         :summary (summarize-statuses
-                   (mapv (fn [node]
-                           (let [computed (compute-node-hashes node)
-                                 entry (get entries (:node_id computed))]
-                             (classify-entry computed entry)))
-                         ordered-nodes))})))))
+         :summary (summarize-statuses inspected)})))))
 
 (defn- build-lock-entry
   [computed output priv? show-private]
@@ -265,40 +263,30 @@
                              :or {sources {} witnesses {} force? false show-private false}}]
    (if-not (ifn? runner)
      (result/err :synth/invalid-runner "Synthesis runner must be callable")
-     (result/bind
-      (normalize-lock lock)
-      (fn [valid-lock]
-        (let [existing-entries (:entries valid-lock)
-              ordered-nodes (sort-by #(or (:node_id %) (:id %)) synth-nodes)]
-          (result/map-ok
-           (result/collect
-            (map (fn [node]
-                   (let [computed (compute-node-hashes node)
-                         nid (:node_id computed)
-                         entry (get existing-entries nid)
-                         {:keys [status]} (classify-entry computed entry)
-                         priv? (or (true? (:redacted entry))
-                                   (node-private? node sources witnesses))]
-                     (if (and (not force?) (= :fresh status))
-                       (result/ok {:node_id nid
-                                   :action :reused
-                                   :entry (privacy/redact-provenance entry {:show-private show-private})})
-                       (result/map-ok
-                        (result/map-error-path (invoke-runner runner computed) [:nodes nid])
-                        (fn [output]
-                          {:node_id nid
-                           :action :updated
-                           :entry (build-lock-entry computed output priv? show-private)})))))
-                 ordered-nodes))
-           (fn [outcomes]
-             (let [updated-entries (reduce (fn [acc {:keys [node_id entry]}]
-                                             (assoc acc node_id entry))
-                                           (into (sorted-map) existing-entries)
-                                           outcomes)]
-               {:lock {:schema_version 1
-                       :entries updated-entries}
-                :updated_ids (into [] (comp (filter #(= :updated (:action %))) (map :node_id)) outcomes)
-                :reused_ids (into [] (comp (filter #(= :reused (:action %))) (map :node_id)) outcomes)})))))))))
+     (result/let-ok [valid-lock (normalize-lock lock)
+                     :let [existing-entries (:entries valid-lock)
+                           inspected (inspect-nodes synth-nodes existing-entries sources witnesses)]
+                     outcomes (result/collect
+                               (map (fn [{:keys [node_id computed entry status private?]}]
+                                      (if (and (not force?) (= :fresh status))
+                                        (result/ok {:node_id node_id
+                                                    :action :reused
+                                                    :entry (privacy/redact-provenance entry {:show-private show-private})})
+                                        (result/map-ok
+                                         (result/map-error-path (invoke-runner runner computed) [:nodes node_id])
+                                         (fn [output]
+                                           {:node_id node_id
+                                            :action :updated
+                                            :entry (build-lock-entry computed output private? show-private)}))))
+                                    inspected))]
+       (let [updated-entries (reduce (fn [acc {:keys [node_id entry]}]
+                                       (assoc acc node_id entry))
+                                     (into (sorted-map) existing-entries)
+                                     outcomes)]
+         (result/ok {:lock {:schema_version 1
+                            :entries updated-entries}
+                     :updated_ids (into [] (comp (filter #(= :updated (:action %))) (map :node_id)) outcomes)
+                     :reused_ids (into [] (comp (filter #(= :reused (:action %))) (map :node_id)) outcomes)}))))))
 
 (defn canonical-lock-json
   "Serializes a `synth.lock.json` map as canonical RFC 8785 JCS JSON with a

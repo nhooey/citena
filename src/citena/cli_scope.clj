@@ -8,17 +8,12 @@
    [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.utf8 :as utf8]
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
    (com.fasterxml.jackson.core JsonFactory JsonParser)
    (java.util.regex Pattern)))
-
-(defn- normalize-line-endings
-  [^String text]
-  (-> (or text "")
-      (string/replace "\r\n" "\n")
-      (string/replace "\r" "\n")))
 
 (defn- ascii-blank-line?
   [^String line]
@@ -98,96 +93,87 @@
   `:delimiter`, optional `:header_row`, optional `:key_column`/`:row_key`
   filtering, and canonical `:space` (default) or `:tab` joining."
   [^String text scope]
-  (result/bind
-   (decode-and-validate-scope :citena/ColumnsOutputScope
-                              (if (map? scope) (assoc scope :kind :columns) scope))
-   (fn [{:keys [delimiter columns header_row key_column row_key join]}]
-     (let [ws-mode? (= :whitespace delimiter)
-           join-kw (or join :space)
-           delim-re (when-not ws-mode?
-                      (Pattern/compile (Pattern/quote ^String delimiter)))
-           normalized (normalize-line-endings text)
-           raw-lines (string/split normalized #"\n" -1)
-           lines (if ws-mode?
-                   (into [] (remove ascii-blank-line?) raw-lines)
-                   (into [] (remove empty?) raw-lines))
-           split-row (if ws-mode?
-                       split-ascii-whitespace
-                       #(string/split % delim-re -1))
-           header-idx (cond
-                        (true? header_row) 1
-                        (and (integer? header_row) (pos? header_row)) (long header_row)
-                        :else nil)]
-       (if (and (some? header-idx) (> header-idx (count lines)))
-         (result/err :scope/missing-header-row
-                     (str "Header row " header-idx " out of range (only " (count lines) " non-empty line(s))")
-                     [:output_scope :header_row])
-         (let [{:keys [index dups]} (if (some? header-idx)
-                                      (build-header-lookup (split-row (nth lines (dec header-idx))))
-                                      {:index nil :dups #{}})
-               data-lines (if (some? header-idx)
-                            (subvec lines header-idx)
-                            lines)
-               cols-res (result/collect
-                         (map-indexed
-                          (fn [i c]
-                            (resolve-column-index c index dups [:output_scope :columns i]))
-                          columns))
-               key-res (if (some? key_column)
-                         (resolve-column-index key_column index dups [:output_scope :key_column])
-                         (result/ok nil))]
-           (result/bind
-            cols-res
-            (fn [col-indices]
-              (result/bind
-               key-res
-               (fn [key-idx]
-                 (if (empty? data-lines)
-                   (result/err :scope/empty-projection
-                               "columns output_scope found no data rows to project"
-                               [:output_scope])
-                   (let [rows (mapv split-row data-lines)
-                         filtered-res
-                         (if (nil? key-idx)
-                           (result/ok rows)
-                           (loop [idx 0
-                                  matched (transient [])]
-                             (if (< idx (count rows))
-                               (let [cells (nth rows idx)]
-                                 (if (> key-idx (count cells))
-                                   (result/err :scope/column-out-of-range
-                                               (str "key_column " key-idx " out of range for row " (inc idx)
-                                                    " (row has " (count cells) " column(s))")
-                                               [:output_scope :key_column])
-                                   (recur (inc idx)
-                                          (if (= row_key (nth cells (dec key-idx)))
-                                            (conj! matched cells)
-                                            matched))))
-                               (let [res-rows (persistent! matched)]
-                                 (if (empty? res-rows)
-                                   (result/err :scope/row-not-found
-                                               (str "No row matched row_key " (pr-str row_key)
-                                                    " in key_column " (pr-str key_column))
-                                               [:output_scope :row_key])
-                                   (result/ok res-rows))))))]
-                     (result/bind
-                      filtered-res
-                      (fn [retained-rows]
-                        (let [out-sep (if (= :tab join-kw) "\t" " ")]
-                          (loop [r-idx 0
-                                 emitted (transient [])]
-                            (if (< r-idx (count retained-rows))
-                              (let [cells (nth retained-rows r-idx)
-                                    bad-col (medley/find-first #(> % (count cells)) col-indices)]
-                                (if (some? bad-col)
-                                  (result/err :scope/column-out-of-range
-                                              (str "Column index " bad-col " out of range for row " (inc r-idx)
-                                                   " (row has " (count cells) " column(s))")
-                                              [:output_scope :columns])
-                                  (let [selected (mapv #(nth cells (dec %)) col-indices)]
-                                    (recur (inc r-idx)
-                                           (conj! emitted (string/join out-sep selected))))))
-                              (result/ok (string/join "\n" (persistent! emitted))))))))))))))))))))
+  (result/let-ok [{:keys [delimiter columns header_row key_column row_key join]}
+                  (decode-and-validate-scope :citena/ColumnsOutputScope
+                                             (if (map? scope) (assoc scope :kind :columns) scope))
+                  :let [ws-mode? (= :whitespace delimiter)
+                        join-kw (or join :space)
+                        delim-re (when-not ws-mode?
+                                   (Pattern/compile (Pattern/quote ^String delimiter)))
+                        normalized (utf8/normalize-line-endings text)
+                        raw-lines (string/split normalized #"\n" -1)
+                        lines (if ws-mode?
+                                (into [] (remove ascii-blank-line?) raw-lines)
+                                (into [] (remove empty?) raw-lines))
+                        split-row (if ws-mode?
+                                    split-ascii-whitespace
+                                    #(string/split % delim-re -1))
+                        header-idx (cond
+                                     (true? header_row) 1
+                                     (and (integer? header_row) (pos? header_row)) (long header_row)
+                                     :else nil)]
+                  _ (if (and (some? header-idx) (> header-idx (count lines)))
+                      (result/err :scope/missing-header-row
+                                  (str "Header row " header-idx " out of range (only " (count lines) " non-empty line(s))")
+                                  [:output_scope :header_row])
+                      (result/ok nil))
+                  :let [{:keys [index dups]} (if (some? header-idx)
+                                               (build-header-lookup (split-row (nth lines (dec header-idx))))
+                                               {:index nil :dups #{}})
+                        data-lines (if (some? header-idx)
+                                     (subvec lines header-idx)
+                                     lines)]
+                  col-indices (result/collect
+                               (map-indexed
+                                (fn [i c]
+                                  (resolve-column-index c index dups [:output_scope :columns i]))
+                                columns))
+                  key-idx (if (some? key_column)
+                            (resolve-column-index key_column index dups [:output_scope :key_column])
+                            (result/ok nil))
+                  _ (if (empty? data-lines)
+                      (result/err :scope/empty-projection
+                                  "columns output_scope found no data rows to project"
+                                  [:output_scope])
+                      (result/ok nil))
+                  :let [rows (mapv split-row data-lines)]
+                  retained-rows (if (nil? key-idx)
+                                  (result/ok rows)
+                                  (loop [idx 0
+                                         matched (transient [])]
+                                    (if (< idx (count rows))
+                                      (let [cells (nth rows idx)]
+                                        (if (> key-idx (count cells))
+                                          (result/err :scope/column-out-of-range
+                                                      (str "key_column " key-idx " out of range for row " (inc idx)
+                                                           " (row has " (count cells) " column(s))")
+                                                      [:output_scope :key_column])
+                                          (recur (inc idx)
+                                                 (if (= row_key (nth cells (dec key-idx)))
+                                                   (conj! matched cells)
+                                                   matched))))
+                                      (let [res-rows (persistent! matched)]
+                                        (if (empty? res-rows)
+                                          (result/err :scope/row-not-found
+                                                      (str "No row matched row_key " (pr-str row_key)
+                                                           " in key_column " (pr-str key_column))
+                                                      [:output_scope :row_key])
+                                          (result/ok res-rows))))))]
+    (let [out-sep (if (= :tab join-kw) "\t" " ")]
+      (loop [r-idx 0
+             emitted (transient [])]
+        (if (< r-idx (count retained-rows))
+          (let [cells (nth retained-rows r-idx)
+                bad-col (medley/find-first #(> % (count cells)) col-indices)]
+            (if (some? bad-col)
+              (result/err :scope/column-out-of-range
+                          (str "Column index " bad-col " out of range for row " (inc r-idx)
+                               " (row has " (count cells) " column(s))")
+                          [:output_scope :columns])
+              (let [selected (mapv #(nth cells (dec %)) col-indices)]
+                (recur (inc r-idx)
+                       (conj! emitted (string/join out-sep selected))))))
+          (result/ok (string/join "\n" (persistent! emitted))))))))
 
 (defn parse-json-pointer
   "Parses an RFC 6901 JSON Pointer string into a vector of unescaped reference
@@ -277,93 +263,64 @@
   `:pointer`, and serializes the selected value via RFC 8785 JCS
   (`citena.hash/canonical-json`)."
   [^String text {:keys [pointer]}]
-  (result/bind
-   (parse-json-pointer pointer)
-   (fn [tokens]
-     (result/bind
-      (parse-json-strict text)
-      (fn [parsed]
-        (result/map-ok
-         (resolve-json-pointer parsed tokens)
-         hash/canonical-json))))))
-
-(defn- find-all-indices
-  [^String haystack ^String needle]
-  (if (empty? needle)
-    []
-    (loop [pos (int 0)
-           acc []]
-      (let [hit (.indexOf haystack needle pos)]
-        (if (neg? hit)
-          acc
-          (recur (inc hit) (conj acc hit)))))))
-
-(defn- prefix-matches?
-  [^String text ^long start-idx ^String prefix]
-  (or (empty? prefix)
-      (let [plen (.length prefix)]
-        (and (>= start-idx plen)
-             (.regionMatches text (int (- start-idx plen)) prefix 0 plen)))))
-
-(defn- suffix-matches?
-  [^String text ^long end-idx ^String suffix]
-  (or (empty? suffix)
-      (.startsWith text suffix (int end-idx))))
+  (result/let-ok [tokens (parse-json-pointer pointer)
+                  parsed (parse-json-strict text)
+                  selected (resolve-json-pointer parsed tokens)]
+    (result/ok (hash/canonical-json selected))))
 
 (defn project-border-section
   "Extracts the UTF-8 substring bounded by literal `:start` and `:end` markers
   (with optional `:prefix`, `:suffix`, and 1-based `:occurrence`) after CRLF/CR
   normalization, matching `BorderSpan` deterministic semantics."
   [^String text scope]
-  (result/bind
-   (decode-and-validate-scope :citena/BorderSectionOutputScope
-                              (if (map? scope) (assoc scope :kind :border_section) scope))
-   (fn [{:keys [start end prefix suffix occurrence]}]
-     (let [normalized (normalize-line-endings text)
-           start-hits (find-all-indices normalized start)
-           slen (.length ^String start)
-           elen (.length ^String end)
-           unbordered
-           (into []
-                 (keep (fn [s-pos]
-                         (let [after-start (+ s-pos slen)
-                               e-pos (.indexOf ^String normalized ^String end (int after-start))]
-                           (when (not (neg? e-pos))
-                             {:start s-pos
-                              :end (+ e-pos elen)}))))
-                 start-hits)
-           filtered
-           (into []
-                 (keep (fn [{:keys [start end]}]
-                         (when (and (prefix-matches? normalized start prefix)
-                                    (suffix-matches? normalized end suffix))
-                           (subs normalized start end))))
-                 unbordered)]
-       (cond
-         (empty? filtered)
-         (if (pos? (count unbordered))
-           (result/err :scope/border-mismatch
-                       "border_section start/end markers existed but did not satisfy prefix/suffix borders"
-                       [:output_scope])
-           (result/err :scope/missing-border
-                       "border_section start/end markers not found in CLI stdout"
-                       [:output_scope]))
+  (result/let-ok [{:keys [start end prefix suffix occurrence]}
+                  (decode-and-validate-scope :citena/BorderSectionOutputScope
+                                             (if (map? scope) (assoc scope :kind :border_section) scope))]
+    (let [normalized (utf8/normalize-line-endings text)
+          start-hits (utf8/find-all-indices normalized start)
+          slen (.length ^String start)
+          elen (.length ^String end)
+          unbordered
+          (into []
+                (keep (fn [s-pos]
+                        (let [after-start (+ s-pos slen)
+                              e-pos (.indexOf ^String normalized ^String end (int after-start))]
+                          (when (not (neg? e-pos))
+                            {:start s-pos
+                             :end (+ e-pos elen)}))))
+                start-hits)
+          filtered
+          (into []
+                (keep (fn [{:keys [start end]}]
+                        (when (and (utf8/prefix-matches? normalized start prefix)
+                                   (utf8/suffix-matches? normalized end suffix))
+                          (subs normalized start end))))
+                unbordered)]
+      (cond
+        (empty? filtered)
+        (if (pos? (count unbordered))
+          (result/err :scope/border-mismatch
+                      "border_section start/end markers existed but did not satisfy prefix/suffix borders"
+                      [:output_scope])
+          (result/err :scope/missing-border
+                      "border_section start/end markers not found in CLI stdout"
+                      [:output_scope]))
 
-         (some? occurrence)
-         (if (<= 1 occurrence (count filtered))
-           (result/ok (nth filtered (dec occurrence)))
-           (result/err :scope/missing-border
-                       (str "border_section occurrence " occurrence " out of range (found " (count filtered) ")")
-                       [:output_scope :occurrence]))
+        (some? occurrence)
+        (if (<= 1 occurrence (count filtered))
+          (result/ok (nth filtered (dec occurrence)))
+          (result/err :scope/missing-border
+                      (str "border_section occurrence " occurrence " out of range (found " (count filtered) ")")
+                      [:output_scope :occurrence]))
 
-         (> (count filtered) 1)
-         (result/err :scope/ambiguous-border
-                     (str "border_section matched " (count filtered)
-                          " occurrences; specify :occurrence or tighter borders")
-                     [:output_scope])
+        (> (count filtered) 1)
+        (result/err :scope/ambiguous-border
+                    (str "border_section matched " (count filtered)
+                         " occurrences; specify :occurrence or tighter borders")
+                    [:output_scope])
 
-         :else
-         (result/ok (first filtered)))))))
+        :else
+        (result/ok (first filtered))))))
 
 (defn validate-output-scope
   "Validates the structural shape of an `output_scope` specification (`:columns`,
@@ -381,22 +338,15 @@
   [doc-input output-scope]
   (if-not (map? output-scope)
     (result/err :scope/invalid-scope "output_scope must be a map" [:output_scope])
-    (result/bind
-     (markdown/->utf8-bytes doc-input)
-     (fn [^bytes raw-bytes]
-       (result/bind
-        (markdown/decode-utf8 raw-bytes)
-        (fn [^String text]
-          (let [kind (let [k (:kind output-scope)]
-                       (if (string? k) (keyword k) k))
-                proj-res (case kind
-                           :columns (project-columns text output-scope)
-                           :json_pointer (project-json-pointer text output-scope)
-                           :border_section (project-border-section text output-scope)
-                           (result/err :scope/invalid-scope
-                                       (str "Unsupported output_scope kind: " (pr-str (:kind output-scope)))
-                                       [:output_scope :kind]))]
-            (result/map-ok proj-res
-                           (fn [projected]
-                             {:text projected
-                              :kind kind})))))))))
+    (result/let-ok [{:keys [^String text]} (markdown/decode-input doc-input)
+                    :let [k (:kind output-scope)
+                          kind (if (string? k) (keyword k) k)]
+                    projected (case kind
+                                :columns (project-columns text output-scope)
+                                :json_pointer (project-json-pointer text output-scope)
+                                :border_section (project-border-section text output-scope)
+                                (result/err :scope/invalid-scope
+                                            (str "Unsupported output_scope kind: " (pr-str k))
+                                            [:output_scope :kind]))]
+      (result/ok {:text projected
+                  :kind kind}))))

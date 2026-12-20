@@ -29,7 +29,11 @@
 (def ^:private local-file-kinds
   #{:local_file "local_file"})
 
-(def ^:private snapshot-witness-kinds
+(def snapshot-witness-kinds
+  "Witness kinds representing mounted point-in-time snapshots (`web_doc`, `local_cli`)."
+  #{:web_doc :local_cli})
+
+(def ^:private snapshot-witness-kind-values
   #{:web_doc "web_doc" :local_cli "local_cli"})
 
 (def ^:private private-visibilities
@@ -60,12 +64,45 @@
   [m k]
   (or (safe-get m k) (safe-get m (name k))))
 
+(defn show-private?
+  "Resolves `:show-private` from `opts`, falling back to `privacy.show_private`
+  in shipped defaults."
+  [opts]
+  (true? (if (contains? opts :show-private)
+           (:show-private opts)
+           (:show_private (defaults/section :privacy)))))
+
+(defn witness-summary
+  "Extracts the canonical redaction-relevant summary keys from witness map `witness`."
+  [witness]
+  (when (map? witness)
+    (select-keys witness [:witness_id :kind :path :visibility :private :copyrighted])))
+
+(defn collect-witnesses
+  "Merges witnesses declared on `sources` entries with top-level `top-witnesses`,
+  preferring explicit top-level entries on `:witness_id` collision."
+  [sources top-witnesses]
+  (let [from-sources (into {}
+                           (keep (fn [[_ entry]]
+                                   (when-let [w (:witness entry)]
+                                     [(:witness_id w) w])))
+                           sources)]
+    (merge from-sources top-witnesses)))
+
+(defn attach-source-witness
+  "Attaches the matching source entry's `:witness` onto `citation` when
+  `citation` is a map without `:witness`."
+  [citation sources]
+  (if (and (map? citation) (nil? (:witness citation)))
+    (if-let [w (get-in sources [(:source_id citation) :witness])]
+      (assoc citation :witness w)
+      citation)
+    citation))
+
 (defn- redact-opts
   [opts]
   (let [privacy-cfg (defaults/section :privacy)]
-    {:show-private (true? (if (contains? opts :show-private)
-                            (:show-private opts)
-                            (:show_private privacy-cfg)))
+    {:show-private (show-private? opts)
      :path-placeholder (or (:redacted-path-placeholder opts)
                            (:redacted_path_placeholder privacy-cfg))
      :excerpt-placeholder (or (:redacted-excerpt-placeholder opts)
@@ -79,7 +116,7 @@
 (defn- snapshot-witness?
   [m]
   (and (map? m)
-       (contains? snapshot-witness-kinds (fetch m :kind))))
+       (contains? snapshot-witness-kind-values (fetch m :kind))))
 
 (defn private-witness?
   "Returns true when witness or entry `m` references a `local_file` or marks
@@ -209,20 +246,26 @@
   #{:text :notes :option :title :description :message :claim
     "text" "notes" "option" "title" "description" "message" "claim"})
 
+(defn scrub-string
+  "Replaces every collected private path in `paths` inside string `text` with
+  `placeholder`."
+  [^String text paths placeholder]
+  (if (or (empty? paths) (not (string? text)) (string/blank? text))
+    text
+    (reduce (fn [acc p] (string/replace acc p placeholder)) text paths)))
+
 (defn scrub-private-strings
   "Replaces every collected private path in `paths` inside free-text string
   fields (`free-text-scrub-keys`) throughout `data` with `placeholder`."
   [data paths placeholder]
   (if (empty? paths)
     data
-    (let [scrub-str (fn [s]
-                      (reduce (fn [acc p] (string/replace acc p placeholder)) s paths))
-          scrub (fn scrub [x]
+    (let [scrub (fn scrub [x]
                   (cond
                     (map? x)
                     (reduce-kv (fn [acc k v]
                                  (assoc acc k (if (and (string? v) (contains? free-text-scrub-keys k))
-                                                (scrub-str v)
+                                                (scrub-string v paths placeholder)
                                                 (scrub v))))
                                (empty x)
                                x)

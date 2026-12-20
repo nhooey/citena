@@ -19,14 +19,6 @@
    [citena.source-cache :as source-cache]
    [medley.core :as medley]))
 
-(def ^:private snapshot-witness-kinds
-  #{:web_doc :local_cli})
-
-(defn- witness-summary
-  [witness]
-  (when (map? witness)
-    (select-keys witness [:witness_id :kind :path :visibility :private :copyrighted])))
-
 (defn- citation-effective-path
   [citation source-entry]
   (or (:path citation)
@@ -95,16 +87,13 @@
   [{:keys [source-id target-path source-entry witness snapshot-sha
            source-effective-policy candidate-bytes observed-file-sha
            mounted-baseline-bytes kernel-only? show-private cache-opts
-           citations-checked results]}]
+           cand-store citations-checked results]}]
   (let [source-outer-churn (:outer_churn source-effective-policy)
         mounted-baseline-sha (when (some? mounted-baseline-bytes)
                                (hash/sha256-bytes mounted-baseline-bytes))
         baseline-file-sha (or snapshot-sha
                               (get-in source-entry [:hashes :file_sha256])
                               mounted-baseline-sha)
-        cand-store (fn [sid p _overlay]
-                     (when (and (= sid source-id) (= p target-path))
-                       candidate-bytes))
         cache0 (source-cache/new-cache cache-opts)
         [cache1 _] (source-cache/load-source cache0 cand-store source-id target-path source-entry)
         base-report (medley/assoc-some {:schema_version 1
@@ -117,31 +106,32 @@
                                         :results (vec results)}
                                        :path target-path
                                        :baseline_file_sha256 baseline-file-sha
-                                       :witness (when (some? witness) (witness-summary witness)))]
+                                       :witness (when (some? witness) (privacy/witness-summary witness)))
+        finish-report (fn [verdict raw-changed? kernel-changed? should-update? msg stats-cache
+                           & {:keys [baseline-kernel observed-kernel]}]
+                        (-> (medley/assoc-some (assoc base-report
+                                                      :verdict verdict
+                                                      :raw_changed raw-changed?
+                                                      :kernel_changed kernel-changed?
+                                                      :should_update should-update?
+                                                      :message msg
+                                                      :stats (source-cache/stats stats-cache))
+                                               :baseline_kernel_sha256 baseline-kernel
+                                               :observed_kernel_sha256 observed-kernel)
+                            (privacy/redact-provenance {:show-private show-private})))]
     (if (and (some? baseline-file-sha) (= observed-file-sha baseline-file-sha))
-      (let [cache2 (source-cache/record-stat cache1 :short_circuited_file)
-            report (assoc base-report
-                          :verdict :identical
-                          :raw_changed false
-                          :kernel_changed false
-                          :should_update false
-                          :message "Candidate matches baseline file digest"
-                          :stats (source-cache/stats cache2))]
-        (privacy/redact-provenance report {:show-private show-private}))
+      (finish-report :identical false false false
+                     "Candidate matches baseline file digest"
+                     (source-cache/record-stat cache1 :short_circuited_file))
       (let [declared-container (:container source-entry)
             effective-container (policy/effective-container declared-container source-effective-policy)
             output-scope (or (:output_scope source-entry) (:output_scope witness))
             has-container? (some? effective-container)
             has-level2? (or has-container? (some? output-scope))]
         (if-not has-level2?
-          (let [report (assoc base-report
-                              :verdict :kernel-changed
-                              :raw_changed true
-                              :kernel_changed true
-                              :should_update true
-                              :message "Source declares no Level 2 container or output_scope boundary for kernel comparison"
-                              :stats (source-cache/stats cache1))]
-            (privacy/redact-provenance report {:show-private show-private}))
+          (finish-report :kernel-changed true true true
+                         "Source declares no Level 2 container or output_scope boundary for kernel comparison"
+                         cache1)
           (let [extraction-pol (policy/extraction-policy declared-container source-effective-policy)
                 anchor-spec {:output_scope output-scope :container effective-container}
                 [cache2 cand-l2-res] (source-cache/resolve-container-level
@@ -167,54 +157,32 @@
                                   (level2-kernel-digest (:value cand-l2-res) has-container?))]
             (cond
               (nil? base-kernel-sha)
-              (let [report (medley/assoc-some (assoc base-report
-                                                     :verdict :kernel-changed
-                                                     :raw_changed true
-                                                     :kernel_changed true
-                                                     :should_update true
-                                                     :message "No mounted baseline snapshot kernel available for comparison"
-                                                     :stats (source-cache/stats cache2))
-                                              :observed_kernel_sha256 cand-kernel-sha)]
-                (privacy/redact-provenance report {:show-private show-private}))
+              (finish-report :kernel-changed true true true
+                             "No mounted baseline snapshot kernel available for comparison"
+                             cache2
+                             :observed-kernel cand-kernel-sha)
 
               (result/err? cand-l2-res)
-              (let [report (assoc base-report
-                                  :verdict :kernel-changed
-                                  :raw_changed true
-                                  :kernel_changed true
-                                  :should_update true
-                                  :baseline_kernel_sha256 base-kernel-sha
-                                  :message (or (-> cand-l2-res :errors first :message)
-                                               "Candidate failed Level 2 kernel extraction")
-                                  :stats (source-cache/stats cache2))]
-                (privacy/redact-provenance report {:show-private show-private}))
+              (finish-report :kernel-changed true true true
+                             (or (-> cand-l2-res :errors first :message)
+                                 "Candidate failed Level 2 kernel extraction")
+                             cache2
+                             :baseline-kernel base-kernel-sha)
 
               (= base-kernel-sha cand-kernel-sha)
-              (let [cache3 (source-cache/record-stat cache2 :short_circuited_container)
-                    should-update? (and (not kernel-only?)
-                                        (= :report source-outer-churn))
-                    report (assoc base-report
-                                  :verdict :outer-churn-only
-                                  :raw_changed true
-                                  :kernel_changed false
-                                  :should_update should-update?
-                                  :baseline_kernel_sha256 base-kernel-sha
-                                  :observed_kernel_sha256 cand-kernel-sha
-                                  :message "Outer bytes changed while source Level 2 kernel digest remained identical"
-                                  :stats (source-cache/stats cache3))]
-                (privacy/redact-provenance report {:show-private show-private}))
+              (finish-report :outer-churn-only true false
+                             (and (not kernel-only?) (= :report source-outer-churn))
+                             "Outer bytes changed while source Level 2 kernel digest remained identical"
+                             (source-cache/record-stat cache2 :short_circuited_container)
+                             :baseline-kernel base-kernel-sha
+                             :observed-kernel cand-kernel-sha)
 
               :else
-              (let [report (assoc base-report
-                                  :verdict :kernel-changed
-                                  :raw_changed true
-                                  :kernel_changed true
-                                  :should_update true
-                                  :baseline_kernel_sha256 base-kernel-sha
-                                  :observed_kernel_sha256 cand-kernel-sha
-                                  :message "Source Level 2 kernel digest changed"
-                                  :stats (source-cache/stats cache2))]
-                (privacy/redact-provenance report {:show-private show-private})))))))))
+              (finish-report :kernel-changed true true true
+                             "Source Level 2 kernel digest changed"
+                             cache2
+                             :baseline-kernel base-kernel-sha
+                             :observed-kernel cand-kernel-sha))))))))
 
 (defn check-snapshot
   "Compares caller-supplied `candidate-input` (UTF-8 bytes or string) for
@@ -232,12 +200,9 @@
    (check-snapshot project-spec candidate-input {}))
   ([{:keys [sources citations profiles base-profiles all-profiles]} candidate-input opts]
    (let [limits-cfg (defaults/section :limits)
-         privacy-cfg (defaults/section :privacy)
          source-id (:source-id opts)
          kernel-only? (boolean (:kernel-only? opts))
-         show-private (true? (if (contains? opts :show-private)
-                               (:show-private opts)
-                               (:show_private privacy-cfg)))
+         show-private (privacy/show-private? opts)
          max-file-bytes (long (or (:max-file-bytes opts) (:max_file_bytes limits-cfg)))
          max-ast-nodes (or (:max-ast-nodes opts) (:max_ast_nodes limits-cfg))
          max-ignore-span-chars (or (:max-ignore-span-chars opts) (:max_ignore_span_chars limits-cfg))
@@ -258,187 +223,163 @@
        :else
        (let [source-entry (get sources-map source-id)
              witness (:witness source-entry)
-             combined-profiles (or all-profiles (policy/combine-profiles base-profiles profiles))
-             source-pol-res (policy/resolve-effective-policy
-                             {:all-profiles combined-profiles
-                              :source-entry source-entry
-                              :citation nil
-                              :max-ignore-span-chars max-ignore-span-chars})]
-         (result/bind
-          source-pol-res
-          (fn [source-effective-policy]
-            (result/bind
-             (markdown/->utf8-bytes candidate-input)
-             (fn [^bytes candidate-bytes]
-               (result/bind
-                (markdown/decode-utf8 candidate-bytes {:max-file-bytes max-file-bytes})
-                (fn [_decoded]
-                  (let [observed-file-sha (hash/sha256-bytes candidate-bytes)
-                        source-default-path (or (:path source-entry) (:path witness))
-                        explicit-path (:path opts)
-                        prelim-path (or explicit-path source-default-path)
-                        same-source-cits (filterv #(= source-id (:source_id %)) (or citations []))
-                        path-res (if (some? prelim-path)
-                                   (result/ok {:target-path prelim-path
-                                               :matching (filterv #(= prelim-path (citation-effective-path % source-entry))
-                                                                  same-source-cits)})
-                                   (let [distinct-paths (vec (distinct (keep #(citation-effective-path % source-entry)
-                                                                             same-source-cits)))]
-                                     (cond
-                                       (> (count distinct-paths) 1)
-                                       (result/err :snapshot/ambiguous-path
-                                                   (str "Source " source-id " has citations across multiple paths; specify --path")
-                                                   [:path])
+             combined-profiles (or all-profiles (policy/combine-profiles base-profiles profiles))]
+         (result/let-ok [source-effective-policy
+                         (policy/resolve-effective-policy
+                          {:all-profiles combined-profiles
+                           :source-entry source-entry
+                           :citation nil
+                           :max-ignore-span-chars max-ignore-span-chars})
+                         {:keys [^bytes raw-bytes]}
+                         (markdown/decode-input candidate-input {:max-file-bytes max-file-bytes})
+                         :let [candidate-bytes raw-bytes
+                               observed-file-sha (hash/sha256-bytes candidate-bytes)
+                               source-default-path (or (:path source-entry) (:path witness))
+                               prelim-path (or (:path opts) source-default-path)
+                               same-source-cits (filterv #(= source-id (:source_id %)) (or citations []))]
+                         {:keys [target-path matching]}
+                         (if (some? prelim-path)
+                           (result/ok {:target-path prelim-path
+                                       :matching (filterv #(= prelim-path (citation-effective-path % source-entry))
+                                                          same-source-cits)})
+                           (let [distinct-paths (vec (distinct (keep #(citation-effective-path % source-entry)
+                                                                     same-source-cits)))]
+                             (cond
+                               (> (count distinct-paths) 1)
+                               (result/err :snapshot/ambiguous-path
+                                           (str "Source " source-id " has citations across multiple paths; specify --path")
+                                           [:path])
 
-                                       (= 1 (count distinct-paths))
-                                       (result/ok {:target-path (first distinct-paths)
-                                                   :matching same-source-cits})
+                               (= 1 (count distinct-paths))
+                               (result/ok {:target-path (first distinct-paths)
+                                           :matching same-source-cits})
 
-                                       :else
-                                       (result/ok {:target-path nil
-                                                   :matching same-source-cits}))))]
-                    (result/bind
-                     path-res
-                     (fn [{:keys [target-path matching]}]
-                       (let [snapshot-sha (when (contains? snapshot-witness-kinds (:kind witness))
-                                            (:snapshot_sha256 witness))
-                             cache-opts {:parser parser
-                                         :max-file-bytes max-file-bytes
-                                         :max-ast-nodes max-ast-nodes
-                                         :max-ignore-span-chars max-ignore-span-chars}
-                             mounted-baseline-bytes (load-mounted-baseline-bytes
-                                                     source-store source-id target-path source-entry max-file-bytes)
-                             report-res
-                             (if (empty? matching)
-                               (result/ok
-                                (evaluate-zero-citation-snapshot
-                                 {:source-id source-id
-                                  :target-path target-path
-                                  :source-entry source-entry
-                                  :witness witness
-                                  :snapshot-sha snapshot-sha
-                                  :source-effective-policy source-effective-policy
-                                  :candidate-bytes candidate-bytes
-                                  :observed-file-sha observed-file-sha
-                                  :mounted-baseline-bytes mounted-baseline-bytes
-                                  :kernel-only? kernel-only?
-                                  :show-private show-private
-                                  :cache-opts cache-opts
-                                  :citations-checked 0
-                                  :results []}))
-                               (let [overlay-opts {:all-profiles combined-profiles
-                                                   :profiles profiles
-                                                   :base-profiles base-profiles
-                                                   :max-ignore-span-chars max-ignore-span-chars}
-                                     overlays-res (result/collect
-                                                   (map #(drift/merge-source-overlay sources-map % overlay-opts)
-                                                        matching))]
-                                 (result/bind
-                                  overlays-res
-                                  (fn [overlays]
-                                    (let [cand-store (fn [sid p _overlay]
-                                                       (when (and (= sid source-id) (= p target-path))
-                                                         candidate-bytes))
-                                          drift-report (drift/evaluate-drift
-                                                        matching
-                                                        {:sources sources-map
-                                                         :all-profiles combined-profiles
-                                                         :profiles profiles
-                                                         :base-profiles base-profiles
-                                                         :source-store cand-store
-                                                         :watch-gaps? false
-                                                         :strict? false
-                                                         :check-mode :layered
-                                                         :no-suppress? false
-                                                         :show-private show-private
-                                                         :max-ignore-span-chars max-ignore-span-chars
-                                                         :parser parser})
-                                          raw-items (:results drift-report)]
-                                      (if (every? #(= :unanchored (:status %)) raw-items)
-                                        (result/ok
-                                         (evaluate-zero-citation-snapshot
-                                          {:source-id source-id
-                                           :target-path target-path
-                                           :source-entry source-entry
-                                           :witness witness
-                                           :snapshot-sha snapshot-sha
-                                           :source-effective-policy source-effective-policy
-                                           :candidate-bytes candidate-bytes
-                                           :observed-file-sha observed-file-sha
-                                           :mounted-baseline-bytes mounted-baseline-bytes
-                                           :kernel-only? kernel-only?
-                                           :show-private show-private
-                                           :cache-opts cache-opts
-                                           :citations-checked (count matching)
-                                           :results raw-items}))
-                                        (let [enriched-items
-                                              (vec (map (fn [overlay item]
-                                                          (maybe-attach-context-diff
-                                                           item overlay candidate-bytes mounted-baseline-bytes
-                                                           source-id target-path cache-opts show-private))
-                                                        overlays
-                                                        raw-items))
-                                              raw-changed? (boolean
-                                                            (or (and (some? snapshot-sha)
-                                                                     (not= snapshot-sha observed-file-sha))
-                                                                (some (fn [ov]
-                                                                        (when-let [pinned-sha (get-in ov [:hashes :file_sha256])]
-                                                                          (not= pinned-sha observed-file-sha)))
-                                                                      overlays)))
-                                              baseline-file-sha (or snapshot-sha
-                                                                    (some #(get-in % [:hashes :file_sha256]) overlays)
-                                                                    (when (some? mounted-baseline-bytes)
-                                                                      (hash/sha256-bytes mounted-baseline-bytes)))
-                                              affected-ids
-                                              (into []
-                                                    (keep-indexed
-                                                     (fn [idx [ov item]]
-                                                       (let [anchored? (or (some? (:span ov))
-                                                                           (some? (:hashes ov)))
-                                                             has-verified-l2? (policy/hash-verified-level2-boundary? ov)
-                                                             drifted? (contains? #{:context-drift :quote-drift} (:status item))
-                                                             unverified-l2-changed? (and raw-changed? anchored? (not has-verified-l2?))]
-                                                         (when (or drifted? unverified-l2-changed?)
-                                                           (or (:citation_id item)
-                                                               (str source-id "#" idx))))))
-                                                    (map vector overlays enriched-items))
-                                              any-report-outer? (boolean
-                                                                 (some #(= :report (get-in % [:effective_policy :outer_churn]))
-                                                                       overlays))
-                                              effective-outer-churn (if any-report-outer? :report :suppress)
-                                              [verdict kernel-changed? should-update? msg]
-                                              (cond
-                                                (seq affected-ids)
-                                                [:kernel-changed true true
-                                                 (str (count affected-ids) " citation(s) affected by candidate kernel change")]
+                               :else
+                               (result/ok {:target-path nil
+                                           :matching same-source-cits}))))
+                         :let [snapshot-sha (when (contains? privacy/snapshot-witness-kinds (:kind witness))
+                                              (:snapshot_sha256 witness))
+                               cache-opts {:parser parser
+                                           :max-file-bytes max-file-bytes
+                                           :max-ast-nodes max-ast-nodes
+                                           :max-ignore-span-chars max-ignore-span-chars}
+                               mounted-baseline-bytes (load-mounted-baseline-bytes
+                                                       source-store source-id target-path source-entry max-file-bytes)
+                               cand-store (fn [sid p _overlay]
+                                            (when (and (= sid source-id) (= p target-path))
+                                              candidate-bytes))
+                               zero-cit-base {:source-id source-id
+                                              :target-path target-path
+                                              :source-entry source-entry
+                                              :witness witness
+                                              :snapshot-sha snapshot-sha
+                                              :source-effective-policy source-effective-policy
+                                              :candidate-bytes candidate-bytes
+                                              :observed-file-sha observed-file-sha
+                                              :mounted-baseline-bytes mounted-baseline-bytes
+                                              :kernel-only? kernel-only?
+                                              :show-private show-private
+                                              :cache-opts cache-opts
+                                              :cand-store cand-store}]
+                         report
+                         (if (empty? matching)
+                           (result/ok
+                            (evaluate-zero-citation-snapshot
+                             (assoc zero-cit-base :citations-checked 0 :results [])))
+                           (let [overlay-opts {:all-profiles combined-profiles
+                                               :profiles profiles
+                                               :base-profiles base-profiles
+                                               :max-ignore-span-chars max-ignore-span-chars}]
+                             (result/let-ok [overlays (result/collect
+                                                       (map #(drift/merge-source-overlay sources-map % overlay-opts)
+                                                            matching))]
+                               (let [drift-report (drift/evaluate-drift
+                                                   matching
+                                                   {:sources sources-map
+                                                    :all-profiles combined-profiles
+                                                    :profiles profiles
+                                                    :base-profiles base-profiles
+                                                    :source-store cand-store
+                                                    :watch-gaps? false
+                                                    :strict? false
+                                                    :check-mode :layered
+                                                    :no-suppress? false
+                                                    :show-private show-private
+                                                    :max-ignore-span-chars max-ignore-span-chars
+                                                    :parser parser})
+                                     raw-items (:results drift-report)]
+                                 (if (every? #(= :unanchored (:status %)) raw-items)
+                                   (result/ok
+                                    (evaluate-zero-citation-snapshot
+                                     (assoc zero-cit-base
+                                            :citations-checked (count matching)
+                                            :results raw-items)))
+                                   (let [enriched-items
+                                         (vec (map (fn [overlay item]
+                                                     (maybe-attach-context-diff
+                                                      item overlay candidate-bytes mounted-baseline-bytes
+                                                      source-id target-path cache-opts show-private))
+                                                   overlays
+                                                   raw-items))
+                                         raw-changed? (boolean
+                                                       (or (and (some? snapshot-sha)
+                                                                (not= snapshot-sha observed-file-sha))
+                                                           (some (fn [ov]
+                                                                   (when-let [pinned-sha (get-in ov [:hashes :file_sha256])]
+                                                                     (not= pinned-sha observed-file-sha)))
+                                                                 overlays)))
+                                         baseline-file-sha (or snapshot-sha
+                                                               (some #(get-in % [:hashes :file_sha256]) overlays)
+                                                               (when (some? mounted-baseline-bytes)
+                                                                 (hash/sha256-bytes mounted-baseline-bytes)))
+                                         affected-ids
+                                         (into []
+                                               (keep-indexed
+                                                (fn [idx [ov item]]
+                                                  (let [anchored? (or (some? (:span ov))
+                                                                      (some? (:hashes ov)))
+                                                        has-verified-l2? (policy/hash-verified-level2-boundary? ov)
+                                                        drifted? (contains? #{:context-drift :quote-drift} (:status item))
+                                                        unverified-l2-changed? (and raw-changed? anchored? (not has-verified-l2?))]
+                                                    (when (or drifted? unverified-l2-changed?)
+                                                      (or (:citation_id item)
+                                                          (str source-id "#" idx))))))
+                                               (map vector overlays enriched-items))
+                                         any-report-outer? (boolean
+                                                            (some #(= :report (get-in % [:effective_policy :outer_churn]))
+                                                                  overlays))
+                                         effective-outer-churn (if any-report-outer? :report :suppress)
+                                         [verdict kernel-changed? should-update? msg]
+                                         (cond
+                                           (seq affected-ids)
+                                           [:kernel-changed true true
+                                            (str (count affected-ids) " citation(s) affected by candidate kernel change")]
 
-                                                (not raw-changed?)
-                                                [:identical false false
-                                                 "Candidate matches all pinned file digests"]
+                                           (not raw-changed?)
+                                           [:identical false false
+                                            "Candidate matches all pinned file digests"]
 
-                                                :else
-                                                [:outer-churn-only false
-                                                 (and (not kernel-only?) any-report-outer?)
-                                                 "Outer bytes changed while all scoped Level 2 kernels remained identical"])
-                                              report (medley/assoc-some {:schema_version 1
-                                                                         :source_id source-id
-                                                                         :verdict verdict
-                                                                         :raw_changed raw-changed?
-                                                                         :kernel_changed kernel-changed?
-                                                                         :should_update should-update?
-                                                                         :outer_churn effective-outer-churn
-                                                                         :kernel_only kernel-only?
-                                                                         :observed_file_sha256 observed-file-sha
-                                                                         :citations_checked (count matching)
-                                                                         :affected_citation_ids affected-ids
-                                                                         :message msg
-                                                                         :stats (:stats drift-report)
-                                                                         :results enriched-items}
-                                                                        :path target-path
-                                                                        :baseline_file_sha256 baseline-file-sha
-                                                                        :witness (when (some? witness) (witness-summary witness)))]
-                                          (result/ok
-                                           (privacy/redact-provenance report {:show-private show-private})))))))))]
-                         (result/bind
-                          report-res
-                          #(schema/validate :citena/SnapshotCheckReport %)))))))))))))))))
+                                           :else
+                                           [:outer-churn-only false
+                                            (and (not kernel-only?) any-report-outer?)
+                                            "Outer bytes changed while all scoped Level 2 kernels remained identical"])
+                                         built (medley/assoc-some {:schema_version 1
+                                                                   :source_id source-id
+                                                                   :verdict verdict
+                                                                   :raw_changed raw-changed?
+                                                                   :kernel_changed kernel-changed?
+                                                                   :should_update should-update?
+                                                                   :outer_churn effective-outer-churn
+                                                                   :kernel_only kernel-only?
+                                                                   :observed_file_sha256 observed-file-sha
+                                                                   :citations_checked (count matching)
+                                                                   :affected_citation_ids affected-ids
+                                                                   :message msg
+                                                                   :stats (:stats drift-report)
+                                                                   :results enriched-items}
+                                                                  :path target-path
+                                                                  :baseline_file_sha256 baseline-file-sha
+                                                                  :witness (when (some? witness) (privacy/witness-summary witness)))]
+                                     (result/ok
+                                      (privacy/redact-provenance built {:show-private show-private}))))))))]
+           (schema/validate :citena/SnapshotCheckReport report)))))))

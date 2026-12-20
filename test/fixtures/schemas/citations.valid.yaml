@@ -38,3 +38,8 @@ citations:
     hashes:
       file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  - source_id: src-catalog
+    mode: absence
+    verification_status: unsupported
+    path: docs/flags.md
+    notes: Exhaustive upstream flag catalog omits this option.

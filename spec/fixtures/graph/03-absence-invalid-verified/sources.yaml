@@ -1,0 +1,7 @@
+schema_version: 1
+sources:
+  flags-catalog:
+    witness:
+      witness_id: w-flags
+      kind: web_doc
+      url: https://example.org/flags

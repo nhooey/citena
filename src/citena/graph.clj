@@ -24,6 +24,9 @@
 (def ^:private strict-citation-required-statuses
   #{:verified :partial})
 
+(def ^:private absence-forbidden-statuses
+  #{:verified :unverified})
+
 (def ^:private node-schema-fields
   [[:origin :citena/Origin]
    [:disposition :citena/Disposition]
@@ -187,12 +190,20 @@
 (defn- resolve-citation-with-index
   [{:keys [works sources]} citation]
   (let [source-id (:source_id citation)
-        entry (get sources source-id)]
+        entry (get sources source-id)
+        cit-status (:verification_status citation)]
     (cond
       (nil? entry)
       (result/err :graph/dangling-source-id
                   (str "Unknown source_id: " source-id)
                   [:source_id])
+
+      (and (= :absence (:mode citation))
+           (contains? absence-forbidden-statuses cit-status))
+      (result/err :graph/invalid-absence-mode
+                  (str "Citation with mode absence is invalid for verification_status "
+                       (name cit-status))
+                  [:mode])
 
       :else
       (let [witness (:witness entry)
@@ -348,22 +359,39 @@
 (defn- validate-verification-status
   [node-id node citations strict?]
   (let [status (:verification_status node)
-        has-citations? (boolean (seq citations))]
-    (cond
-      (and strict?
-           (contains? strict-citation-required-statuses status)
-           (not has-citations?))
-      [(result/error :graph/missing-citations
-                     (str "Node " node-id " with verification_status " (name status)
-                          " requires at least one structured citation")
-                     [:nodes node-id :citations])]
+        has-citations? (boolean (seq citations))
+        status-errs
+        (cond
+          (and strict?
+               (contains? strict-citation-required-statuses status)
+               (not has-citations?))
+          [(result/error :graph/missing-citations
+                         (str "Node " node-id " with verification_status " (name status)
+                              " requires at least one structured citation")
+                         [:nodes node-id :citations])]
 
-      (and (= :unverified status) has-citations?)
-      [(result/error :graph/unexpected-citations
-                     (str "Node " node-id " with verification_status unverified must not include fabricated citations")
-                     [:nodes node-id :citations])]
+          (and (= :unverified status) has-citations?)
+          [(result/error :graph/unexpected-citations
+                         (str "Node " node-id " with verification_status unverified must not include fabricated citations")
+                         [:nodes node-id :citations])]
 
-      :else [])))
+          :else [])
+        absence-errs
+        (if (and has-citations? (contains? absence-forbidden-statuses status))
+          (into []
+                (keep-indexed
+                 (fn [ci citation]
+                   (when (and (map? citation)
+                              (= :absence (:mode citation))
+                              (not (contains? absence-forbidden-statuses
+                                              (:verification_status citation))))
+                     (result/error :graph/invalid-absence-mode
+                                   (str "Node " node-id " with verification_status " (name status)
+                                        " cannot use mode absence citations")
+                                   [:nodes node-id :citations ci :mode]))))
+                citations)
+          [])]
+    (into status-errs absence-errs)))
 
 (defn- validate-node
   [idx-map strict? node-id]

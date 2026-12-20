@@ -6,6 +6,7 @@ summary:
   ambient-update: 0
   context-drift: 0
   quote-drift: 1
+  unanchored: 0
   failed: 1
   rejected_alerts: 0
   watch_gaps: 0

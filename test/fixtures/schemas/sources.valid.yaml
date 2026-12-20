@@ -21,7 +21,19 @@ sources:
       kind: local_file
       path: notes/internal.md
       private: true
+  src-web:
+    path: snapshots/spec-page.md
+    witness:
+      witness_id: w-web
+      kind: web_doc
+      url: https://example.org/spec/guide
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      retrieved_at: '2026-04-01T12:00:00Z'
+      archive_url: https://archive.example.org/spec/guide
+      etag: '"v1-abc123"'
+      last_modified: Tue, 01 Apr 2026 12:00:00 GMT
   src-cli:
+    path: snapshots/git-version.txt
     witness:
       witness_id: w-cli
       kind: local_cli
@@ -29,3 +41,5 @@ sources:
         - git
         - --version
       observed_at: '2026-04-01T12:00:00Z'
+      snapshot_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      stderr_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

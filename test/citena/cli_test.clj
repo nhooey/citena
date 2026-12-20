@@ -2,6 +2,7 @@
   (:require
    [cheshire.core :as json]
    [citena.anchor :as anchor]
+   [citena.api :as api]
    [citena.cli :as cli]
    [citena.hash :as hash]
    [citena.result :as result]
@@ -748,6 +749,293 @@
               (is (= 2 (count (:errors (json/parse-string (:out pub-bad-json) true))))))
             (finally
               (delete-tree! reg-dir)))))
+
+      (testing "mixed anchored + unanchored witnesses pass --strict by default and fail only when opted into drift.fail_on"
+        (let [mix-proj (temp-dir "citena-mixed-proj-")
+              mix-srcs (temp-dir "citena-mixed-srcs-")]
+          (try
+            (let [guide "# Guide\n\nAnchored claim quote here.\n"
+                  span {:exact "Anchored claim quote" :match_mode :raw_markdown}
+                  container {:kind :paragraph :heading_path ["guide"] :index 0}
+                  hashes (:hashes (:value (anchor/resolve-anchor guide {:container container :span span})))]
+              (write-file! mix-srcs "docs/guide.md" guide)
+              (write-file! mix-proj "sources.yaml"
+                           (str "schema_version: 1\n"
+                                "sources:\n"
+                                "  git-guide:\n"
+                                "    witness:\n"
+                                "      witness_id: w-git\n"
+                                "      kind: git_span\n"
+                                "      repo: https://example.org/r.git\n"
+                                "      rev: 0123456789abcdef\n"
+                                "      path: docs/guide.md\n"
+                                "  remote-web:\n"
+                                "    witness:\n"
+                                "      witness_id: w-web\n"
+                                "      kind: web_doc\n"
+                                "      url: https://example.org/remote\n"
+                                "  ref-book:\n"
+                                "    witness:\n"
+                                "      witness_id: w-bib\n"
+                                "      kind: bibliographic\n"
+                                "      title: Reference Manual\n"))
+              (write-file! mix-proj "citations.yaml"
+                           (str "schema_version: 1\n"
+                                "citations:\n"
+                                "  - source_id: git-guide\n"
+                                "    mode: cite\n"
+                                "    container:\n"
+                                "      kind: paragraph\n"
+                                "      heading_path:\n"
+                                "        - guide\n"
+                                "      index: 0\n"
+                                "    span:\n"
+                                "      exact: Anchored claim quote\n"
+                                "      match_mode: raw_markdown\n"
+                                "    hashes:\n"
+                                "      file_sha256: " (:file_sha256 hashes) "\n"
+                                "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                                "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                                "      quote_sha256: " (:quote_sha256 hashes) "\n"
+                                "  - source_id: remote-web\n"
+                                "    mode: cite\n"
+                                "  - source_id: ref-book\n"
+                                "    mode: cite\n"))
+              (let [verify-strict (cli/run-cli ["verify" "--project" mix-proj "--strict"
+                                                "--source" (str "git-guide=" mix-srcs)])
+                    verify-json (cli/run-cli ["verify" "--project" mix-proj "--strict"
+                                              "--source" (str "git-guide=" mix-srcs)
+                                              "--format" "json"])
+                    drift-strict (cli/run-cli ["drift" "--project" mix-proj "--strict"
+                                               "--source" (str "git-guide=" mix-srcs)])
+                    parsed (json/parse-string (:out verify-json) true)]
+                (is (= 0 (:exit verify-strict)) (:err verify-strict))
+                (is (string/includes? (:out verify-strict) "unanchored=2"))
+                (is (= 0 (:exit verify-json)))
+                (is (= 1 (get-in parsed [:drift :summary :fresh])))
+                (is (= 2 (get-in parsed [:drift :summary :unanchored])))
+                (is (= 0 (:exit drift-strict)))
+                (is (string/includes? (:out drift-strict) "unanchored=2")))
+
+              ;; Opting unanchored into drift.fail_on causes exit 1 and populates :failures.
+              (write-file! mix-proj "citena.yaml"
+                           "drift:\n  fail_on:\n    - quote-drift\n    - unanchored\n")
+              (let [fail-res (cli/run-cli ["verify" "--project" mix-proj
+                                           "--source" (str "git-guide=" mix-srcs)
+                                           "--format" "json"])
+                    parsed (json/parse-string (:out fail-res) true)]
+                (is (= 1 (:exit fail-res)))
+                (is (some #{"unanchored"} (:failures parsed)))))
+            (finally
+              (delete-tree! mix-proj)
+              (delete-tree! mix-srcs)))))
+
+      (testing "vendored web_doc and local_cli snapshots enforce containment, limits, ambient-update, and snapshot-mismatch"
+        (let [snap-proj (temp-dir "citena-snap-proj-")
+              snap-srcs (temp-dir "citena-snap-srcs-")
+              outside (temp-dir "citena-snap-outside-")]
+          (try
+            (let [base "# Upstream\n\nStable cited line.\n"
+                  churned (str "<!-- nonce=123 -->\n\n" base "\nFooter.\n")
+                  container {:kind :paragraph :heading_path ["upstream"] :index 0}
+                  span {:exact "Stable cited line." :match_mode :raw_markdown}
+                  hashes (:hashes (:value (anchor/resolve-anchor base {:container container :span span})))
+                  base-sha (hash/sha256-string base)
+                  cli-raw "flag_a enabled\n"
+                  cli-sha (hash/sha256-string cli-raw)]
+              (write-file! snap-srcs "web/page.md" churned)
+              (write-file! snap-srcs "cli/out.txt" "flag_a disabled\n")
+              (write-file! outside "secret.md" "outside secret\n")
+              (Files/createSymbolicLink (.resolve (Path/of snap-srcs (into-array String [])) "escape.md")
+                                        (.resolve (Path/of outside (into-array String [])) "secret.md")
+                                        (into-array FileAttribute []))
+              (write-file! snap-proj "sources.yaml"
+                           (str "schema_version: 1\n"
+                                "sources:\n"
+                                "  web-doc:\n"
+                                "    path: web/page.md\n"
+                                "    witness:\n"
+                                "      witness_id: w-web\n"
+                                "      kind: web_doc\n"
+                                "      url: https://example.org/page\n"
+                                "      snapshot_sha256: " base-sha "\n"
+                                "      etag: '\"v1\"'\n"
+                                "      last_modified: Tue, 01 Apr 2026 12:00:00 GMT\n"
+                                "  cli-out:\n"
+                                "    path: cli/out.txt\n"
+                                "    witness:\n"
+                                "      witness_id: w-cli\n"
+                                "      kind: local_cli\n"
+                                "      command:\n"
+                                "        - tool\n"
+                                "        - list\n"
+                                "      snapshot_sha256: " cli-sha "\n"))
+              (write-file! snap-proj "citations.yaml"
+                           (str "schema_version: 1\n"
+                                "citations:\n"
+                                "  - source_id: web-doc\n"
+                                "    mode: cite\n"
+                                "    container:\n"
+                                "      kind: paragraph\n"
+                                "      heading_path:\n"
+                                "        - upstream\n"
+                                "      index: 0\n"
+                                "    span:\n"
+                                "      exact: Stable cited line.\n"
+                                "      match_mode: raw_markdown\n"
+                                "    hashes:\n"
+                                "      file_sha256: " (:file_sha256 hashes) "\n"
+                                "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                                "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                                "      quote_sha256: " (:quote_sha256 hashes) "\n"))
+              ;; Anchored web snapshot with outer chrome churn -> ambient-update, exit 0 even under --strict.
+              (let [web-ok (cli/run-cli ["verify" "--project" snap-proj "--strict"
+                                         "--source" (str "web-doc=" snap-srcs)
+                                         "--source" (str "cli-out=" snap-srcs)
+                                         "--format" "json"])
+                    ;; Unused cli-out would fail --strict; test drift --strict directly for ambient-update.
+                    drift-ok (cli/run-cli ["drift" "--project" snap-proj "--strict"
+                                           "--source" (str "web-doc=" snap-srcs)
+                                           "--format" "json"])
+                    drift-parsed (json/parse-string (:out drift-ok) true)]
+                (is (= 1 (:exit web-ok))) ;; unused-witnesses under --strict
+                (is (= 0 (:exit drift-ok)))
+                (is (= "ambient-update" (get-in drift-parsed [:results 0 :status])))
+                (is (= "ambient-edit" (get-in drift-parsed [:results 0 :reason]))))
+
+              ;; Adding snapshot-only cli-out whose bytes diverged -> quote-drift / snapshot-mismatch, exit 1.
+              (write-file! snap-proj "citations.yaml"
+                           (str "schema_version: 1\n"
+                                "citations:\n"
+                                "  - source_id: web-doc\n"
+                                "    mode: cite\n"
+                                "    container:\n"
+                                "      kind: paragraph\n"
+                                "      heading_path:\n"
+                                "        - upstream\n"
+                                "      index: 0\n"
+                                "    span:\n"
+                                "      exact: Stable cited line.\n"
+                                "      match_mode: raw_markdown\n"
+                                "    hashes:\n"
+                                "      file_sha256: " (:file_sha256 hashes) "\n"
+                                "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                                "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                                "      quote_sha256: " (:quote_sha256 hashes) "\n"
+                                "  - source_id: cli-out\n"
+                                "    mode: cite\n"))
+              (let [mismatch (cli/run-cli ["verify" "--project" snap-proj
+                                           "--source" (str "web-doc=" snap-srcs)
+                                           "--source" (str "cli-out=" snap-srcs)
+                                           "--format" "json"])
+                    parsed (json/parse-string (:out mismatch) true)]
+                (is (= 1 (:exit mismatch)))
+                (is (= "snapshot-mismatch" (get-in parsed [:drift :results 1 :reason]))))
+
+              ;; citena recover succeeds (exit 0) on a mixed project with anchored quote-drift + snapshot-mismatch,
+              ;; and api/recover :all? true preserves unanchored reasons without :recovery/missing-pattern.
+              (write-file! snap-srcs "web/page.md" "# Upstream\n\nStable revised line.\n")
+              (let [rec-res (cli/run-cli ["recover" "--project" snap-proj
+                                          "--source" (str "web-doc=" snap-srcs)
+                                          "--source" (str "cli-out=" snap-srcs)
+                                          "--format" "json"])
+                    rec-parsed (json/parse-string (:out rec-res) true)
+                    by-src (into {} (map (juxt :source_id identity)) (:proposals rec-parsed))]
+                (is (= 0 (:exit rec-res)) (:err rec-res))
+                (is (seq (get-in by-src ["web-doc" :candidates])))
+                (is (= "quote-drift" (get-in by-src ["cli-out" :status])))
+                (is (= "snapshot-mismatch" (get-in by-src ["cli-out" :reason])))
+                (is (= [] (get-in by-src ["cli-out" :candidates]))))
+
+              (let [all-proj {:sources {:schema_version 1
+                                        :sources {"unmounted-web" {:witness {:witness_id "w-um"
+                                                                             :kind :web_doc
+                                                                             :url "https://example.org/um"
+                                                                             :private true}}
+                                                  "unmounted-local" {:witness {:witness_id "w-ul"
+                                                                               :kind :local_file
+                                                                               :path "/secret/missing.md"}}
+                                                  "mounted-unanchored" {:path "web/page.md"
+                                                                        :witness {:witness_id "w-ma"
+                                                                                  :kind :web_doc
+                                                                                  :url "https://example.org/ma"}}}}
+                              :citations {:schema_version 1
+                                          :citations [{:source_id "unmounted-web" :mode :cite}
+                                                      {:source_id "unmounted-local" :mode :cite}
+                                                      {:source_id "mounted-unanchored" :mode :cite}]}}
+                    all-res (api/recover all-proj {:all? true
+                                                   :source-store {"mounted-unanchored" {"web/page.md" base}}})
+                    by-src (into {} (map (juxt :source_id identity)) (get-in all-res [:value :proposals]))]
+                (is (result/ok? all-res) (pr-str all-res))
+                (is (= :unanchored (get-in by-src ["unmounted-web" :status])))
+                (is (= :no-local-snapshot (get-in by-src ["unmounted-web" :reason])))
+                (is (= [] (get-in by-src ["unmounted-web" :candidates])))
+                (is (= :quote-drift (get-in by-src ["unmounted-local" :status])))
+                (is (= :missing-file (get-in by-src ["unmounted-local" :reason])))
+                (is (= "[redacted-local-file]" (get-in by-src ["unmounted-local" :witness :path])))
+                (is (true? (get-in by-src ["unmounted-local" :witness :redacted])))
+                (is (not (string/includes? (pr-str all-res) "/secret/missing.md")))
+                (is (= :unanchored (get-in by-src ["mounted-unanchored" :status])))
+                (is (= :unanchored-witness (get-in by-src ["mounted-unanchored" :reason])))
+                (is (= [] (get-in by-src ["mounted-unanchored" :candidates]))))
+
+              ;; Mounting --source for an unpathed web_doc witness cleanly stays :unanchored (exit 0)
+              ;; rather than triggering a containment error on nil rel-path.
+              (write-file! snap-proj "sources.yaml"
+                           (str "schema_version: 1\n"
+                                "sources:\n"
+                                "  unpathed-web:\n"
+                                "    witness:\n"
+                                "      witness_id: w-unpathed\n"
+                                "      kind: web_doc\n"
+                                "      url: https://example.org/unpathed\n"
+                                "  web-doc:\n"
+                                "    path: web/page.md\n"
+                                "    witness:\n"
+                                "      witness_id: w-web\n"
+                                "      kind: web_doc\n"
+                                "      url: https://example.org/page\n"
+                                "      snapshot_sha256: " base-sha "\n"))
+              (write-file! snap-proj "citations.yaml"
+                           "schema_version: 1\ncitations:\n  - source_id: unpathed-web\n    mode: cite\n")
+              (let [unpathed-res (cli/run-cli ["drift" "--project" snap-proj "--strict"
+                                               "--source" (str "unpathed-web=" snap-srcs)
+                                               "--format" "json"])
+                    unpathed-parsed (json/parse-string (:out unpathed-res) true)
+                    nil-read (sources/read-source-bytes
+                              {"unpathed-web" (.toRealPath (Path/of snap-srcs (into-array String []))
+                                                           (into-array java.nio.file.LinkOption []))}
+                              []
+                              "unpathed-web"
+                              nil)]
+                (is (= 0 (:exit unpathed-res)) (:err unpathed-res))
+                (is (= "unanchored" (get-in unpathed-parsed [:results 0 :status])))
+                (is (= "no-local-snapshot" (get-in unpathed-parsed [:results 0 :reason])))
+                (is (result/ok? nil-read))
+                (is (nil? (:value nil-read))))
+
+              ;; Traversal (..), escaping symlink, and oversized file all fail with exit code 2.
+              (write-file! snap-proj "citations.yaml"
+                           "schema_version: 1\ncitations:\n  - source_id: web-doc\n    mode: cite\n    path: ../escape.md\n")
+              (is (= 2 (:exit (cli/run-cli ["drift" "--project" snap-proj
+                                            "--source" (str "web-doc=" snap-srcs)]))))
+              (write-file! snap-proj "citations.yaml"
+                           "schema_version: 1\ncitations:\n  - source_id: web-doc\n    mode: cite\n    path: escape.md\n")
+              (is (= 2 (:exit (cli/run-cli ["drift" "--project" snap-proj
+                                            "--source" (str "web-doc=" snap-srcs)]))))
+              (let [over-limit (sources/read-source-bytes
+                                {"web-doc" (.toRealPath (Path/of snap-srcs (into-array String []))
+                                                        (into-array java.nio.file.LinkOption []))}
+                                []
+                                "web-doc"
+                                "web/page.md"
+                                {:max-file-bytes 8})]
+                (is (result/err? over-limit))
+                (is (= :sources/file-too-large (-> over-limit :errors first :code)))))
+            (finally
+              (delete-tree! snap-proj)
+              (delete-tree! snap-srcs)
+              (delete-tree! outside)))))
       (finally
         (delete-tree! proj)
         (delete-tree! srcs)))))

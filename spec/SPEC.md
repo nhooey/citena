@@ -135,6 +135,32 @@ Whole-file anchors evaluate `container_exact` and `container_norm` as `true`.
 When a citation carries `disposition: rejected` and drifts to `context-drift` or `quote-drift`, `rejected_alert` is set to `true`.
 Watch rules report unpinned (`added`) or hash-changed (`modified`) files matching declared glob patterns against the source inventory.
 
+### Anchored vs. unanchored witness classification
+
+Anchored citations (`git_span`, `local_file`, witnessless structural citations, or any citation declaring local `span` + `hashes`) always evaluate strictly through the 4-state hash truth table and fail as `quote-drift` with reason `missing-file` when their source document is absent.
+Unanchored non-local witnesses (`web_doc`, `local_cli`, `experiment`, `bibliographic` declaring none of `container`, `span`, or `hashes`) partition before the missing-file fallback:
+
+| Witness kind | Mounted local file | `snapshot_sha256` | Status | Reason | Default `failed` |
+| --- | --- | --- | --- | --- | --- |
+| `web_doc`, `local_cli` (or any non-local witness declaring `path` or `snapshot_sha256`) | Absent | Any | `unanchored` | `no-local-snapshot` | `false` |
+| `experiment`, `bibliographic` (no `path`) | Absent | Absent | `unanchored` | `unanchored-witness` | `false` |
+| `web_doc`, `local_cli` | Present | Present (matches raw bytes) | `fresh` | `unchanged` | `false` |
+| `web_doc`, `local_cli` | Present | Present (diverges from raw bytes) | `quote-drift` | `snapshot-mismatch` | `true` |
+| Non-local witness | Present | Absent | `unanchored` | `unanchored-witness` | `false` |
+
+Malformed partial anchors on non-local witnesses (declaring `container` or `span` without required `span` + `hashes`) fail deterministically as `quote-drift` with reason `invalid-anchor`.
+`unanchored` items report `failed: false` by default (including under `--strict`) and escalate to failure only when `unanchored` is explicitly listed in `drift.fail_on`.
+`DriftSummary` always reports the `unanchored` counter alongside `fresh`, `ambient-update`, `context-drift`, and `quote-drift`.
+
+### Offline vendored snapshots for `web_doc` and `local_cli`
+
+- `WebDocWitness` accepts optional `etag` and `last_modified` HTTP freshness metadata alongside `url`, `snapshot_sha256`, `retrieved_at`, and `archive_url`.
+- `LocalCliWitness` accepts optional `snapshot_sha256` (captured stdout digest) and `stderr_sha256` digests.
+- Vendored snapshots bind strictly through read-only `--source <id>=<dir>` mounts and relative `path` containment (rejecting `..` traversal, escaping symlinks, and files exceeding `limits.max_file_bytes` with exit code `2`) with zero network I/O and zero subprocess execution.
+- Tier 1 webpage snapshots stored as clean Markdown anchor directly with standard Markdown AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) and border `span` selectors.
+- For anchored mounted snapshots (`span` + `hashes`, with optional `container`), Level 1 `file_match` requires raw snapshot bytes to match both `hashes.file_sha256` and (when declared) `witness.snapshot_sha256`; whole-snapshot churn outside an unchanged container and quote classifies as `ambient-update` (`ambient-edit`, exit `0`) unless callers opt into `drift.fail_on: [quote-drift, ambient-update]`.
+- `quote-drift` with reason `snapshot-mismatch` (exit `1`) is reserved strictly for unanchored snapshot-only witnesses (mounted `web_doc` or `local_cli` carrying `snapshot_sha256` with `container`, `span`, and `hashes` all omitted) whose raw mounted bytes diverge from `snapshot_sha256`.
+
 ## Ancestry graphs, dispositions, and observation ledgers
 
 ### Unified provenance graph
@@ -143,6 +169,7 @@ Watch rules report unpinned (`added`) or hash-changed (`modified`) files matchin
 - Claim-level `citations` may reference `sources.yaml` entries by `source_id` and override `path`, `container`, `span`, or `hashes`; overriding a higher envelope drops inherited lower-tier hashes automatically.
 - `traces_to` edges must form an acyclic DAG; cycles report canonical lexicographically rotated paths.
 - `verification_status` has four values: `verified` and `partial` require citations in strict mode, `unverified` forbids citations, and `unsupported` permits zero or more citations.
+- Citation `mode` supports `transclude`, `cite`, `diverge`, and negative-evidence `absence`: `mode: absence` is valid on `unsupported` and `partial` claims (or omitted status), rejected with `graph/invalid-absence-mode` on `verified` and `unverified` nodes or citations, never transcluded by `citena.compose` (`{{ref:id}}` markers strip cleanly), preserved in `provenance.json` and `pairs`, and drift-checked normally against anchored exhaustive upstream catalogs.
 - Provenance queries expose `author-clusters`, `first-party-frontier`, `blast-radius`, and `claim-source-pairs`.
 
 ### Composition, dispositions, and extension seams
@@ -161,7 +188,7 @@ Watch rules report unpinned (`added`) or hash-changed (`modified`) files matchin
 ## Privacy redaction policy
 
 Witnesses of kind `local_file`, or marked `private: true`, `copyrighted: true`, or `visibility: private|copyrighted`, are redacted across `provenance.json`, `rationale.md`, `pairs`, `drift` diffs, `verify` JSON, `recover` proposals, `blast-radius`, and `synth.lock.json` unless `--show-private` / `:show-private true` is explicitly passed.
-Structured path and excerpt fields are replaced with `[redacted-local-file]` and `[redacted-excerpt]` (configurable via `resources/citena/defaults.yaml`), and free-text fields (`notes`, `text`, `option`, `title`, `description`, `message`, `claim`) are scrubbed of collected private paths.
+Structured path fields are replaced with `[redacted-local-file]` on `local_file` witnesses and on private/copyrighted `web_doc` and `local_cli` snapshot entries (including unanchored and `snapshot-mismatch` drift items), excerpt fields are replaced with `[redacted-excerpt]` (both configurable via `resources/citena/defaults.yaml`), and free-text fields (`notes`, `text`, `option`, `title`, `description`, `message`, `claim`) are scrubbed of collected private paths.
 
 ## CLI subcommands and exit-code contract
 
@@ -178,8 +205,8 @@ Supported subcommands:
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Fresh, `ambient-update`, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `1` | `quote-drift`, stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
 | `2` | CLI usage error, YAML/JSON schema validation failure, I/O error, path/symlink containment violation, or external synthesizer execution failure |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.

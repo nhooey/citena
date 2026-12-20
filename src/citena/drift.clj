@@ -39,6 +39,12 @@
    [true  true  false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
    [false true  false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}})
 
+(def ^:private non-local-witness-kinds
+  #{:web_doc :local_cli :experiment :bibliographic})
+
+(def ^:private snapshot-witness-kinds
+  #{:web_doc :local_cli})
+
 (def ^:private anchor-error->reason
   {:anchor/missing-container :missing-container
    :anchor/ambiguous-container :ambiguous-container
@@ -202,14 +208,103 @@
   (and (not (:show-private opts))
        (privacy/private-witness? (:witness overlay))))
 
+(defn- evaluate-unanchored-non-local
+  [overlay common raw-source snapshot-capable? snapshot-sha redact? opts]
+  (let [{:keys [source_id path witness]} overlay
+        witness-kind (:kind witness)]
+    (cond
+      (nil? raw-source)
+      (let [reason (if (or snapshot-capable? (some? path) (some? snapshot-sha))
+                     :no-local-snapshot
+                     :unanchored-witness)]
+        (build-drift-item
+         (merge common
+                {:status :unanchored
+                 :reason reason
+                 :message (if (= reason :no-local-snapshot)
+                            (str "No local snapshot mounted for " (name witness-kind) " witness " source_id)
+                            (str "Unanchored " (name witness-kind) " witness " source_id))})
+         opts))
+
+      (some? snapshot-sha)
+      (let [bytes-res (markdown/->utf8-bytes raw-source)]
+        (if (result/err? bytes-res)
+          (build-drift-item
+           (merge common
+                  {:whole-file? true
+                   :status :quote-drift
+                   :reason :missing-file
+                   :message (if redact?
+                              "Source document encoding is invalid"
+                              (-> bytes-res :errors first :message))})
+           opts)
+          (let [^bytes raw-bytes (:value bytes-res)
+                observed-file-sha (hash/sha256-bytes raw-bytes)]
+            (if (= snapshot-sha observed-file-sha)
+              (build-drift-item
+               (merge common
+                      {:whole-file? true
+                       :status :fresh
+                       :reason :unchanged
+                       :rewrap-only? false
+                       :observed-hashes {:file_sha256 observed-file-sha}})
+               opts)
+              (build-drift-item
+               (merge common
+                      {:whole-file? true
+                       :status :quote-drift
+                       :reason :snapshot-mismatch
+                       :rewrap-only? false
+                       :message (if redact?
+                                  (str "Snapshot digest mismatch for " source_id)
+                                  (str "Snapshot digest mismatch for " source_id (when path (str ":" path))))
+                       :observed-hashes {:file_sha256 observed-file-sha}})
+               opts)))))
+
+      :else
+      (build-drift-item
+       (merge common
+              {:status :unanchored
+               :reason :unanchored-witness
+               :message (str "Mounted " (name witness-kind) " witness " source_id
+                             " has neither snapshot_sha256 nor local anchor hashes")})
+       opts))))
+
 (defn- evaluate-resolved-overlay
   [overlay source-store opts]
-  (let [{:keys [source_id path container span hashes]} overlay
+  (let [{:keys [source_id path container span hashes witness]} overlay
+        witness-kind (:kind witness)
+        non-local? (contains? non-local-witness-kinds witness-kind)
+        snapshot-capable? (contains? snapshot-witness-kinds witness-kind)
+        snapshot-sha (when snapshot-capable? (:snapshot_sha256 witness))
+        has-container? (some? container)
+        has-span? (some? span)
+        has-hashes? (some? hashes)
+        has-anchor? (and has-span? has-hashes?)
+        partial-anchor? (or (and has-container? (not has-anchor?))
+                            (and has-span? (not has-hashes?))
+                            (and has-hashes? (not has-span?)))
         whole-file? (nil? container)
         common (select-keys overlay [:citation_id :source_id :path :disposition :witness])
         redact? (private-redacted? overlay opts)
         raw-source (when source-store (source-store source_id path overlay))]
     (cond
+      (and non-local? (not has-anchor?) (not partial-anchor?))
+      (evaluate-unanchored-non-local overlay common raw-source snapshot-capable? snapshot-sha redact? opts)
+
+      (and non-local? partial-anchor?)
+      (build-drift-item
+       (merge common
+              {:whole-file? whole-file?
+               :status :quote-drift
+               :reason :invalid-anchor
+               :message (cond
+                          (nil? span) "Citation anchor is missing required :span selector"
+                          (nil? hashes) "Citation anchor is missing required :hashes"
+                          :else "Citation anchor specification is incomplete")
+               :pinned-hashes hashes})
+       opts)
+
       (nil? raw-source)
       (build-drift-item
        (merge common
@@ -284,8 +379,10 @@
               (let [{:keys [hashes container quote] :as resolved} (:value anchor-res)
                     observed-hashes hashes
                     pinned-hashes (:hashes overlay)
-                    file-match? (= (:file_sha256 pinned-hashes)
-                                   (:file_sha256 observed-hashes))
+                    file-match? (and (= (:file_sha256 pinned-hashes)
+                                        (:file_sha256 observed-hashes))
+                                     (or (nil? snapshot-sha)
+                                         (= snapshot-sha (:file_sha256 observed-hashes))))
                     quote-match? (= (:quote_sha256 pinned-hashes)
                                     (:quote_sha256 observed-hashes))
                     container-exact-match? (if whole-file?
@@ -548,6 +645,7 @@
      :ambient-update (get counts :ambient-update 0)
      :context-drift (get counts :context-drift 0)
      :quote-drift (get counts :quote-drift 0)
+     :unanchored (get counts :unanchored 0)
      :failed (count (filter :failed items))
      :rejected_alerts (count (filter :rejected_alert items))
      :watch_gaps (count watch-gaps)}))

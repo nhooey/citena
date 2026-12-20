@@ -216,7 +216,7 @@
   "Replaces `{{ref:id}}` slots in `body` AST-safely (skipping fenced code
   blocks, indented code blocks, and inline code spans):
   - `:transclude` citations (included) interpolate verbatim excerpt text.
-  - `:cite`, `:diverge`, and non-included citations strip the slot marker while
+  - `:cite`, `:diverge`, `:absence`, and non-included citations strip the slot marker while
     preserving surrounding local prose cleanly (merging adjacent stripped slots
     so edits never overlap)."
   [body scoped-citations excerpts {:keys [parser node-path]

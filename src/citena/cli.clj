@@ -290,6 +290,7 @@
                 " ambient-update=" (:ambient-update d-sum 0)
                 " context-drift=" (:context-drift d-sum 0)
                 " quote-drift=" (:quote-drift d-sum 0)
+                " unanchored=" (:unanchored d-sum 0)
                 " watch-gaps=" (:watch_gaps d-sum 0) "\n"))
          "synth: total=" (:total s-sum 0)
          " fresh=" (:fresh s-sum 0) "\n"
@@ -309,6 +310,7 @@
          " ambient-update=" (:ambient-update s 0)
          " context-drift=" (:context-drift s 0)
          " quote-drift=" (:quote-drift s 0)
+         " unanchored=" (:unanchored s 0)
          " failed=" (:failed s 0)
          " watch-gaps=" (:watch_gaps s 0) "\n"
          (string/join

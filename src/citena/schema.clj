@@ -75,7 +75,7 @@
    :citena/GitRev git-rev
    :citena/Iso8601 iso8601-string
    :citena/Audience [:enum :maintainer :agent]
-   :citena/Mode [:enum :transclude :cite :diverge]
+   :citena/Mode [:enum :transclude :cite :diverge :absence]
    :citena/Disposition [:enum :included :omitted :rejected :superseded]
    :citena/VerificationStatus [:enum :verified :partial :unverified :unsupported]
    :citena/Origin [:enum :original :derived :untraced]
@@ -127,7 +127,9 @@
                    [[:url non-empty-string]
                     [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
-                    [:archive_url {:optional true} non-empty-string]])
+                    [:archive_url {:optional true} non-empty-string]
+                    [:etag {:optional true} non-empty-string]
+                    [:last_modified {:optional true} non-empty-string]])
 
    :citena/LocalFileWitness
    (closed-witness :local_file
@@ -139,7 +141,9 @@
                     [:tool {:optional true} non-empty-string]
                     [:version {:optional true} non-empty-string]
                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
-                    [:exit_code {:optional true} :int]])
+                    [:exit_code {:optional true} :int]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]])
 
    :citena/ExperimentWitness
    (closed-witness :experiment
@@ -325,11 +329,12 @@
     [:reasons {:optional true} [:ref :citena/Reasons]]
     [:details {:optional true} [:map]]]
 
-   :citena/DriftStatus [:enum :fresh :ambient-update :context-drift :quote-drift]
+   :citena/DriftStatus [:enum :fresh :ambient-update :context-drift :quote-drift :unanchored]
    :citena/DriftReason [:enum :unchanged :ambient-edit :rewrap-only :semantic-edit
                         :quote-changed :missing-file :missing-container
                         :ambiguous-container :missing-span :ambiguous-span
-                        :border-mismatch :source-missing :invalid-anchor]
+                        :border-mismatch :source-missing :invalid-anchor
+                        :no-local-snapshot :unanchored-witness :snapshot-mismatch]
 
    :citena/DriftDiff
    [:map {:closed true}
@@ -403,6 +408,7 @@
     [:ambient-update [:int {:min 0}]]
     [:context-drift [:int {:min 0}]]
     [:quote-drift [:int {:min 0}]]
+    [:unanchored [:int {:min 0}]]
     [:failed [:int {:min 0}]]
     [:rejected_alerts [:int {:min 0}]]
     [:watch_gaps [:int {:min 0}]]]

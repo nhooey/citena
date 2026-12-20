@@ -238,3 +238,32 @@
       (is (string/includes? md "# Combined Rules\n\n## Subheading\n\nIntro.\n\n## Inner Section"))
       (is (string/includes? md "# Synthesis\n\n## Summary Body\n\nDone."))
       (is (string/starts-with? synth-input "## Input Group\n\nInput line.")))))
+
+(deftest absence-mode-never-transcludes-and-strips-slots-cleanly-test
+  (let [cits [{:id "abs-1" :source_id "src-catalog" :mode :absence :verification_status :unsupported}
+              {:id "c-1" :source_id "src-doc" :mode :cite}]
+        interp (compose/interpolate-slots "Not supported {{ref:abs-1}} in current release {{ref:c-1}}."
+                                          cits
+                                          {"abs-1" "SHOULD NOT TRANSCLUDE"
+                                           "src-catalog" "SHOULD NOT TRANSCLUDE"}
+                                          {})
+        ir-doc {:schema_version 1
+                :nodes [{:id "sec-1"
+                         :kind :section
+                         :title "Support Matrix"
+                         :children [{:id "claim-abs"
+                                     :kind :prose
+                                     :verification_status :unsupported
+                                     :body "Custom hooks are unsupported {{ref:abs-1}}."
+                                     :citations [{:id "abs-1"
+                                                  :source_id "src-catalog"
+                                                  :mode :absence
+                                                  :verification_status :unsupported}]}]}]}
+        assembled (compose/assemble ir-doc {:excerpts {"abs-1" "EXHAUSTIVE CATALOG TEXT"}})]
+    (is (result/ok? interp) (pr-str interp))
+    (is (= "Not supported in current release." (:value interp)))
+    (is (result/ok? assembled) (pr-str assembled))
+    (let [md (emit-md/render (:value assembled))]
+      (is (string/includes? md "Custom hooks are unsupported."))
+      (is (not (string/includes? md "EXHAUSTIVE CATALOG TEXT")))
+      (is (not (string/includes? md "{{ref:abs-1}}"))))))

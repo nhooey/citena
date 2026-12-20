@@ -1,0 +1,17 @@
+kind: verify
+mode: both
+source_id: git-guide
+sources_dir: sources
+strict: true
+expected_exit: 0
+expected_unanchored_count: 2
+expected_results:
+  - status: fresh
+    reason: unchanged
+    failed: false
+  - status: unanchored
+    reason: no-local-snapshot
+    failed: false
+  - status: unanchored
+    reason: unanchored-witness
+    failed: false

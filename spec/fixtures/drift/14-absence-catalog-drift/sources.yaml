@@ -1,0 +1,22 @@
+schema_version: 1
+sources:
+  cli-catalog:
+    witness:
+      witness_id: w-flags
+      kind: git_span
+      repo: https://example.org/org/cli.git
+      rev: 0123456789abcdef
+      path: docs/flags.md
+    container:
+      kind: paragraph
+      heading_path:
+        - flags
+      index: 0
+    span:
+      exact: 'Supported flags:'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:a7b0f025c5f45da9b6705303cc7682be08ff2765900f5d8fe64b92336e1a4b50
+      container_exact_sha256: sha256:c569bffbb041a7adbdb6cba403d000d63b9a1bc93e869a63687ed3ed589ad024
+      container_norm_sha256: sha256:c569bffbb041a7adbdb6cba403d000d63b9a1bc93e869a63687ed3ed589ad024
+      quote_sha256: sha256:be6832387082efbbed12f37f76dde7db6e126fc1e7a9f058edd40e2cd294fa5c

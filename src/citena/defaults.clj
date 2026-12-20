@@ -16,8 +16,8 @@
   #{"raw_markdown" "rendered_text" :raw_markdown :rendered_text})
 
 (def ^:private valid-drift-statuses
-  #{"fresh" "ambient-update" "context-drift" "quote-drift"
-    :fresh :ambient-update :context-drift :quote-drift})
+  #{"fresh" "ambient-update" "context-drift" "quote-drift" "unanchored"
+    :fresh :ambient-update :context-drift :quote-drift :unanchored})
 
 (def ^:private config-spec
   "Closed data-driven validation spec mirroring `resources/citena/defaults.yaml`."
@@ -31,7 +31,7 @@
                           :desc "must be a non-negative integer"}}
    :drift {:fail_on {:pred #(and (vector? %)
                                  (every? (fn [x] (contains? valid-drift-statuses x)) %))
-                     :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift)"}
+                     :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift, unanchored)"}
            :strict {:pred boolean?
                     :desc "must be a boolean"}
            :watch_gaps {:pred boolean?

@@ -229,7 +229,7 @@
   ([roots allowed-store-roots source-id rel-path opts]
    (let [max-bytes (long (or (:max-file-bytes opts)
                              (:max_file_bytes (defaults/section :limits))))]
-     (if-let [^Path root (get roots source-id)]
+     (if-let [^Path root (when (some? rel-path) (get roots source-id))]
        (let [effective-allowed (cond-> (vec allowed-store-roots)
                                  (enclosing-nix-store-root root)
                                  (conj (enclosing-nix-store-root root)))]

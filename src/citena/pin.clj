@@ -20,16 +20,20 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.utf8 :as utf8]
-   [clojure.string :as string]
-   [medley.core :as medley])
-  (:import
-   (java.nio.charset StandardCharsets)))
+   [medley.core :as medley]))
 
 (def ^:private default-preview-chars 160)
 (def ^:private default-max-auto-border-steps 128)
 (def ^:private valid-modes #{:cite :transclude :diverge :absence})
 (def ^:private valid-match-modes #{:raw_markdown :rendered_text})
 (def ^:private absence-forbidden-statuses #{:verified :unverified})
+
+(def ^:private default-policy-context
+  {:sources-map nil
+   :catalog-profiles nil
+   :base-profiles nil
+   :source-entry nil
+   :effective-policy nil})
 
 (defn- decode-container
   [container]
@@ -87,37 +91,31 @@
 
 (defn- format-html-occurrence
   [occ ignore-spans scrub-opts]
-  (if-not (:valid? occ)
-    {:occurrence (:occurrence occ)
-     :valid false
-     :address (:address occ)
-     :byte_start (:byte-start occ)
-     :byte_end (:byte-end occ)
-     :error (:error occ)}
-    (let [scrub-res (if (seq ignore-spans)
-                      (policy/scrub-volatile-spans (:rendered-text occ) ignore-spans scrub-opts)
-                      (result/ok {:text (:rendered-text occ) :rule-counts []}))]
-      (if (result/err? scrub-res)
-        {:occurrence (:occurrence occ)
-         :valid false
-         :address (:address occ)
-         :byte_start (:byte-start occ)
-         :byte_end (:byte-end occ)
-         :error (first (:errors scrub-res))}
-        (let [{:keys [text rule-counts]} (:value scrub-res)
-              raw-b (if (seq ignore-spans)
-                      (.getBytes ^String text StandardCharsets/UTF_8)
-                      (:raw-bytes occ))]
-          (cond-> {:occurrence (:occurrence occ)
-                   :valid true
-                   :address (:address occ)
-                   :byte_start (:byte-start occ)
-                   :byte_end (:byte-end occ)
-                   :exclude_counts (:exclude-counts occ)
-                   :rendered_text text
-                   :container_exact_sha256 (hash/sha256-bytes raw-b)
-                   :container_norm_sha256 (hash/container-norm-sha256 :html_element text)}
-            (seq rule-counts) (assoc :ignore_span_counts rule-counts)))))))
+  (let [invalid-entry (fn [err]
+                        {:occurrence (:occurrence occ)
+                         :valid false
+                         :address (:address occ)
+                         :byte_start (:byte-start occ)
+                         :byte_end (:byte-end occ)
+                         :error err})]
+    (if-not (:valid? occ)
+      (invalid-entry (:error occ))
+      (let [scrub-res (anchor/scrub-container-node occ ignore-spans scrub-opts)]
+        (if (result/err? scrub-res)
+          (invalid-entry (first (:errors scrub-res)))
+          (let [sc (:value scrub-res)
+                text (:rendered-text sc)
+                rule-counts (:ignore-span-counts sc)]
+            (cond-> {:occurrence (:occurrence sc)
+                     :valid true
+                     :address (:address sc)
+                     :byte_start (:byte-start sc)
+                     :byte_end (:byte-end sc)
+                     :exclude_counts (:exclude-counts sc)
+                     :rendered_text text
+                     :container_exact_sha256 (hash/sha256-bytes (:raw-bytes sc))
+                     :container_norm_sha256 (hash/container-norm-sha256 :html_element text)}
+              (seq rule-counts) (assoc :ignore_span_counts rule-counts))))))))
 
 (defn- resolve-pin-policy-context
   [source-id check-policy opts]
@@ -128,69 +126,53 @@
         max-span-chars (:max-ignore-span-chars opts)
         pol-opts (when (some? max-span-chars)
                    {:max-ignore-span-chars max-span-chars})
-        has-catalog? (some? sources-map)]
+        empty-ctx (assoc default-policy-context :base-profiles base-profiles)]
     (cond
-      has-catalog?
+      (some? sources-map)
       (if-not (and (string? source-id) (pos? (count source-id)))
         (result/err :pin/missing-source-id
                     "Policy resolution with --sources requires a non-empty :source_id"
                     [:source_id])
-        (result/bind
-         (policy/validate-profiles catalog-profiles base-profiles pol-opts)
-         (fn [all-profiles]
-           (if-let [entry (get sources-map source-id)]
-             (result/map-ok
-              (policy/resolve-effective-policy
-               (medley/assoc-some {:all-profiles all-profiles
-                                   :source-entry entry
-                                   :citation (when (some? check-policy) {:check_policy check-policy})}
-                                  :max-ignore-span-chars max-span-chars))
-              (fn [effective-policy]
-                {:sources-map sources-map
-                 :catalog-profiles catalog-profiles
-                 :base-profiles base-profiles
-                 :all-profiles all-profiles
-                 :source-entry entry
-                 :effective-policy effective-policy}))
-             (result/err :graph/dangling-source-id
-                         (str "Unknown source_id in sources catalog: " source-id)
-                         [:source_id])))))
+        (result/let-ok [all-profiles (policy/validate-profiles catalog-profiles base-profiles pol-opts)
+                        :let [entry (get sources-map source-id)]
+                        _ (if (some? entry)
+                            (result/ok entry)
+                            (result/err :graph/dangling-source-id
+                                        (str "Unknown source_id in sources catalog: " source-id)
+                                        [:source_id]))
+                        effective-policy
+                        (policy/resolve-effective-policy
+                         (medley/assoc-some {:all-profiles all-profiles
+                                             :source-entry entry
+                                             :citation (when (some? check-policy) {:check_policy check-policy})}
+                                            :max-ignore-span-chars max-span-chars))]
+          (result/ok (assoc empty-ctx
+                            :sources-map sources-map
+                            :catalog-profiles catalog-profiles
+                            :all-profiles all-profiles
+                            :source-entry entry
+                            :effective-policy effective-policy))))
 
       (some? check-policy)
-      (result/bind
-       (if (some? base-profiles)
-         (policy/validate-profiles nil base-profiles pol-opts)
-         (result/ok nil))
-       (fn [_]
-         (result/map-ok
-          (policy/resolve-effective-policy
-           (medley/assoc-some {:profiles catalog-profiles
-                               :base-profiles base-profiles
-                               :citation {:check_policy check-policy}}
-                              :max-ignore-span-chars max-span-chars))
-          (fn [effective-policy]
-            {:sources-map nil
-             :catalog-profiles catalog-profiles
-             :base-profiles base-profiles
-             :source-entry nil
-             :effective-policy effective-policy}))))
+      (result/let-ok [_ (if (some? base-profiles)
+                          (policy/validate-profiles nil base-profiles pol-opts)
+                          (result/ok nil))
+                      effective-policy
+                      (policy/resolve-effective-policy
+                       (medley/assoc-some {:profiles catalog-profiles
+                                           :base-profiles base-profiles
+                                           :citation {:check_policy check-policy}}
+                                          :max-ignore-span-chars max-span-chars))]
+        (result/ok (assoc empty-ctx
+                          :catalog-profiles catalog-profiles
+                          :effective-policy effective-policy)))
 
       (some? base-profiles)
-      (result/map-ok
-       (policy/validate-profiles nil base-profiles pol-opts)
-       (fn [_]
-         {:sources-map nil
-          :catalog-profiles nil
-          :base-profiles base-profiles
-          :source-entry nil
-          :effective-policy nil}))
+      (result/map-ok (policy/validate-profiles nil base-profiles pol-opts)
+                     (constantly empty-ctx))
 
       :else
-      (result/ok {:sources-map nil
-                  :catalog-profiles nil
-                  :base-profiles base-profiles
-                  :source-entry nil
-                  :effective-policy nil}))))
+      (result/ok empty-ctx))))
 
 (defn inspect-source
   "Inspects offline UTF-8 `doc-input` (bytes or string) without mutating any
@@ -203,183 +185,149 @@
   ([doc-input]
    (inspect-source doc-input {}))
   ([doc-input opts]
-   (result/bind
-    (resolve-pin-policy-context (or (:source-id opts) (:source_id opts))
-                                (:check_policy opts)
-                                opts)
-    (fn [{:keys [source-entry effective-policy]}]
-      (let [parser (or (:parser opts) (commonmark/parser))
-            preview-chars (or (:preview-chars opts) default-preview-chars)
-            list-containers? (boolean (:list-containers? opts))
-            declared-container (or (decode-container (:container opts))
-                                   (decode-container (:container source-entry)))
-            eval-container (if (some? effective-policy)
-                             (policy/effective-container declared-container effective-policy)
-                             declared-container)
-            output-scope (or (decode-output-scope (:output_scope opts))
-                             (decode-output-scope (:output_scope source-entry))
-                             (decode-output-scope (get-in source-entry [:witness :output_scope])))
-            html-container? (and (map? eval-container) (= :html_element (:kind eval-container)))
-            ignore-spans (:ignore_spans effective-policy)
-            scrub-opts (when (some? (:max-ignore-span-chars opts))
-                         {:max-ignore-span-chars (:max-ignore-span-chars opts)})
-            raw-mm (:match_mode opts)
-            match-mode (when (some? raw-mm) (schema/decode :citena/MatchMode raw-mm))
-            html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])]
-        (cond
-          (and (some? match-mode) (not (contains? valid-match-modes match-mode)))
-          (result/err :anchor/invalid-match-mode
-                      (str "Invalid match_mode (expected :raw_markdown or :rendered_text): " (pr-str raw-mm))
-                      [:match_mode])
+   (result/let-ok [{:keys [source-entry effective-policy]}
+                   (resolve-pin-policy-context (or (:source-id opts) (:source_id opts))
+                                               (:check_policy opts)
+                                               opts)
+                   :let [parser (or (:parser opts) (commonmark/parser))
+                         preview-chars (or (:preview-chars opts) default-preview-chars)
+                         list-containers? (boolean (:list-containers? opts))
+                         declared-container (or (decode-container (:container opts))
+                                                (decode-container (:container source-entry)))
+                         eval-container (if (some? effective-policy)
+                                          (policy/effective-container declared-container effective-policy)
+                                          declared-container)
+                         output-scope (or (decode-output-scope (:output_scope opts))
+                                          (decode-output-scope (:output_scope source-entry))
+                                          (decode-output-scope (get-in source-entry [:witness :output_scope])))
+                         is-html? (anchor/html-container? eval-container)
+                         ignore-spans (:ignore_spans effective-policy)
+                         max-ignore-span-chars (:max-ignore-span-chars opts)
+                         scrub-opts (when (some? max-ignore-span-chars)
+                                      {:max-ignore-span-chars max-ignore-span-chars})
+                         raw-mm (:match_mode opts)
+                         match-mode (when (some? raw-mm) (schema/decode :citena/MatchMode raw-mm))
+                         html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
+                         l2-opts (medley/assoc-some (merge {:parser parser} html-opts)
+                                                    :ignore-spans (when (seq ignore-spans) ignore-spans)
+                                                    :max-ignore-span-chars max-ignore-span-chars)]
+                   _ (cond
+                       (and (some? match-mode) (not (contains? valid-match-modes match-mode)))
+                       (result/err :anchor/invalid-match-mode
+                                   (str "Invalid match_mode (expected :raw_markdown or :rendered_text): " (pr-str raw-mm))
+                                   [:match_mode])
 
-          (and html-container? (= :raw_markdown match-mode))
-          (result/err :anchor/invalid-match-mode
-                      "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
-                      [:match_mode])
+                       (and is-html? (= :raw_markdown match-mode))
+                       (result/err :anchor/invalid-match-mode
+                                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                                   [:match_mode])
 
-          :else
-          (result/bind
-           (markdown/->utf8-bytes doc-input)
-           (fn [^bytes raw-bytes]
-             (let [file-sha (hash/sha256-bytes raw-bytes)
-                   scope-res (if (some? output-scope)
-                               (cli-scope/project-bytes raw-bytes output-scope)
-                               (result/ok nil))]
-               (result/bind
-                scope-res
-                (fn [scoped]
-                  (let [^String scoped-text (:text scoped)
-                        ^bytes effective-bytes (if (some? scoped-text)
-                                                 (.getBytes scoped-text StandardCharsets/UTF_8)
-                                                 raw-bytes)
-                        base (cond-> {:file_sha256 file-sha
-                                      :snapshot_sha256 file-sha
-                                      :byte_length (alength raw-bytes)}
-                               (some? output-scope) (assoc :output_scope output-scope
-                                                           :projected_text scoped-text)
-                               (some? effective-policy) (assoc :effective_policy effective-policy))]
-                    (cond
-                      html-container?
-                      (if list-containers?
-                        (result/map-ok
-                         (html/inspect-containers effective-bytes eval-container html-opts)
-                         (fn [{:keys [selector exclude match-count occurrences]}]
-                           (merge base
-                                  {:mode :html_element
-                                   :selector selector
-                                   :exclude exclude
-                                   :effective_exclude exclude
-                                   :match_count match-count
-                                   :occurrences (mapv #(format-html-occurrence % ignore-spans scrub-opts) occurrences)})))
-                        (result/bind
-                         (html/resolve-container effective-bytes eval-container html-opts)
-                         (fn [c]
-                           (let [scrub-res (if (seq ignore-spans)
-                                             (policy/scrub-volatile-spans (:rendered-text c) ignore-spans scrub-opts)
-                                             (result/ok {:text (:rendered-text c) :rule-counts []}))]
-                             (result/map-ok
-                              scrub-res
-                              (fn [{:keys [text rule-counts]}]
-                                (let [raw-b (if (seq ignore-spans)
-                                              (.getBytes ^String text StandardCharsets/UTF_8)
-                                              (:raw-bytes c))]
-                                  (cond-> (merge base
-                                                 {:mode :html_element
-                                                  :container (:address c)
-                                                  :effective_exclude (vec (:exclude c))
-                                                  :occurrence (:occurrence c)
-                                                  :match_count (:match-count c)
-                                                  :exclude_counts (:exclude-counts c)
-                                                  :byte_start (:byte-start c)
-                                                  :byte_end (:byte-end c)
-                                                  :rendered_text text
-                                                  :kernel_text text
-                                                  :container_exact_sha256 (hash/sha256-bytes raw-b)
-                                                  :container_norm_sha256 (hash/container-norm-sha256 :html_element text)})
-                                    (seq rule-counts) (assoc :ignore_span_counts rule-counts)))))))))
+                       :else (result/ok nil))
+                   ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                   :let [file-sha (hash/sha256-bytes raw-bytes)]
+                   scoped (if (some? output-scope)
+                            (cli-scope/project-bytes raw-bytes output-scope)
+                            (result/ok nil))]
+     (let [scoped-text (:text scoped)
+           ^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes scoped-text)
+           base (cond-> {:file_sha256 file-sha
+                         :snapshot_sha256 file-sha
+                         :byte_length (alength raw-bytes)}
+                  (some? output-scope) (assoc :output_scope output-scope
+                                              :projected_text scoped-text)
+                  (some? effective-policy) (assoc :effective_policy effective-policy))]
+       (cond
+         (and is-html? list-containers?)
+         (result/map-ok
+          (html/inspect-containers effective-bytes eval-container html-opts)
+          (fn [{:keys [selector exclude match-count occurrences]}]
+            (merge base
+                   {:mode :html_element
+                    :selector selector
+                    :exclude exclude
+                    :effective_exclude exclude
+                    :match_count match-count
+                    :occurrences (mapv #(format-html-occurrence % ignore-spans scrub-opts) occurrences)})))
 
-                      (some? eval-container)
-                      (result/bind
-                       (markdown/parse-containers parser effective-bytes)
-                       (fn [containers]
-                         (if list-containers?
-                           (let [filtered (filter-markdown-containers containers eval-container)]
-                             (result/ok
-                              (merge base
-                                     {:mode :markdown_document
-                                      :containers (mapv #(summarize-markdown-container % preview-chars) filtered)})))
-                           (result/bind
-                            (anchor/locate-container containers eval-container)
-                            (fn [c]
-                              (let [eff-mm (or match-mode :raw_markdown)
-                                    raw-scrub-res (if (seq ignore-spans)
-                                                    (policy/scrub-volatile-spans (:text c) ignore-spans scrub-opts)
-                                                    (result/ok {:text (:text c) :rule-counts []}))]
-                                (result/bind
-                                 raw-scrub-res
-                                 (fn [{scrubbed-raw :text raw-counts :rule-counts}]
-                                   (let [rend-scrub-res (if (and (seq ignore-spans) (not (string/blank? (:rendered-text c))))
-                                                          (policy/scrub-volatile-spans (:rendered-text c) ignore-spans scrub-opts)
-                                                          (result/ok {:text (:rendered-text c) :rule-counts raw-counts}))]
-                                     (result/map-ok
-                                      rend-scrub-res
-                                      (fn [{scrubbed-rend :text rend-counts :rule-counts}]
-                                        (let [kernel (if (= :rendered_text eff-mm) scrubbed-rend scrubbed-raw)
-                                              counts (if (= :rendered_text eff-mm) rend-counts raw-counts)
-                                              raw-b (if (seq ignore-spans)
-                                                      (.getBytes ^String scrubbed-raw StandardCharsets/UTF_8)
-                                                      (:raw-bytes c))]
-                                          (cond-> (merge base
-                                                         {:mode :markdown_container
-                                                          :container (:address c)
-                                                          :match_mode eff-mm
-                                                          :byte_start (:byte-start c)
-                                                          :byte_end (:byte-end c)
-                                                          :text scrubbed-raw
-                                                          :rendered_text scrubbed-rend
-                                                          :kernel_text kernel
-                                                          :container_exact_sha256 (hash/sha256-bytes raw-b)
-                                                          :container_norm_sha256 (hash/container-norm-sha256 (:kind c) scrubbed-raw)})
-                                            (seq counts) (assoc :ignore_span_counts counts))))))))))))))
+         (and list-containers? (not is-html?) (or (some? eval-container) (nil? output-scope)))
+         (result/map-ok
+          (markdown/parse-containers parser effective-bytes)
+          (fn [containers]
+            (let [filtered (if (some? eval-container)
+                             (filter-markdown-containers containers eval-container)
+                             containers)]
+              (merge base
+                     {:mode :markdown_document
+                      :containers (mapv #(summarize-markdown-container % preview-chars) filtered)}))))
 
-                      (some? output-scope)
-                      (let [scrub-res (if (seq ignore-spans)
-                                        (policy/scrub-volatile-spans scoped-text ignore-spans scrub-opts)
-                                        (result/ok {:text scoped-text :rule-counts []}))]
-                        (result/map-ok
-                         scrub-res
-                         (fn [{:keys [text rule-counts]}]
-                           (cond-> (merge base
-                                          {:mode :output_scope
-                                           :projected_text text
-                                           :kernel_text text
-                                           :quote_sha256 (hash/sha256-string text)})
-                             (seq rule-counts) (assoc :ignore_span_counts rule-counts)))))
+         (or (some? eval-container) (some? output-scope))
+         (result/map-ok
+          (anchor/resolve-container-level
+           raw-bytes
+           {:output_scope output-scope :container eval-container}
+           (cond-> l2-opts (some? scoped) (assoc :scoped scoped)))
+          (fn [{:keys [container-node container-exact-sha256 container-norm-sha256
+                       scoped-exact-sha256 ignore-span-counts]
+                l2-scoped-text :scoped-text}]
+            (cond
+              is-html?
+              (cond-> (merge base
+                             {:mode :html_element
+                              :container (:address container-node)
+                              :effective_exclude (vec (:exclude container-node))
+                              :occurrence (:occurrence container-node)
+                              :match_count (:match-count container-node)
+                              :exclude_counts (:exclude-counts container-node)
+                              :byte_start (:byte-start container-node)
+                              :byte_end (:byte-end container-node)
+                              :rendered_text (:rendered-text container-node)
+                              :kernel_text (:rendered-text container-node)
+                              :container_exact_sha256 container-exact-sha256
+                              :container_norm_sha256 container-norm-sha256})
+                (seq ignore-span-counts) (assoc :ignore_span_counts ignore-span-counts))
 
-                      list-containers?
-                      (result/map-ok
-                       (markdown/parse-containers parser effective-bytes)
-                       (fn [containers]
-                         (merge base
-                                {:mode :markdown_document
-                                 :containers (mapv #(summarize-markdown-container % preview-chars) containers)})))
+              (some? container-node)
+              (let [eff-mm (or match-mode :raw_markdown)
+                    kernel (if (= :rendered_text eff-mm)
+                             (:rendered-text container-node)
+                             (:text container-node))
+                    counts (if (= :rendered_text eff-mm)
+                             (:rendered-ignore-span-counts container-node)
+                             (:ignore-span-counts container-node))]
+                (cond-> (merge base
+                               {:mode :markdown_container
+                                :container (:address container-node)
+                                :match_mode eff-mm
+                                :byte_start (:byte-start container-node)
+                                :byte_end (:byte-end container-node)
+                                :text (:text container-node)
+                                :rendered_text (:rendered-text container-node)
+                                :kernel_text kernel
+                                :container_exact_sha256 container-exact-sha256
+                                :container_norm_sha256 container-norm-sha256})
+                  (seq counts) (assoc :ignore_span_counts counts)))
 
-                      :else
-                      (let [eff-mm (or match-mode :raw_markdown)]
-                        (result/bind
-                         (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))
-                         (fn [decoded]
-                           (result/map-ok
-                            (if (= :rendered_text eff-mm)
-                              (markdown/render-plain-text parser effective-bytes)
-                              (result/ok decoded))
-                            (fn [kernel]
-                              (merge base
-                                     {:mode :whole_file
-                                      :match_mode eff-mm
-                                      :text decoded
-                                      :kernel_text kernel
-                                      :quote_sha256 (hash/sha256-string kernel)})))))))))))))))))))
+              :else
+              (cond-> (merge base
+                             {:mode :output_scope
+                              :projected_text l2-scoped-text
+                              :kernel_text l2-scoped-text
+                              :quote_sha256 scoped-exact-sha256})
+                (seq ignore-span-counts) (assoc :ignore_span_counts ignore-span-counts)))))
+
+         :else
+         (let [eff-mm (or match-mode :raw_markdown)]
+           (result/let-ok [decoded (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))
+                           kernel (if (= :rendered_text eff-mm)
+                                    (markdown/render-plain-text parser effective-bytes)
+                                    (result/ok decoded))]
+             (result/ok
+              (merge base
+                     {:mode :whole_file
+                      :match_mode eff-mm
+                      :text decoded
+                      :kernel_text kernel
+                      :quote_sha256 (hash/sha256-string kernel)})))))))))
 
 (defn- step-left-code-point
   [^String s idx]
@@ -412,108 +360,61 @@
        (result/err :pin/invalid-auto-borders
                    "auto-borders requires an explicit 1-based positive :occurrence"
                    [:span :occurrence])
-       (result/bind
-        (anchor/find-span-matches target-text span-spec)
-        (fn [{:keys [kind-label unbordered-count matches]}]
-          (cond
-            (empty? matches)
-            (if (pos? unbordered-count)
-              (result/err :anchor/border-mismatch
-                          (str "Span " kind-label " existed but did not satisfy prefix/suffix borders")
-                          [:span])
-              (result/err :anchor/missing-span
-                          (str "Span " kind-label " not found inside target text")
-                          [:span]))
+       (result/let-ok [{:keys [kind-label unbordered-count matches]}
+                       (anchor/find-span-matches target-text span-spec)
+                       {m-start :start m-end :end}
+                       (anchor/select-occurrence matches occ unbordered-count kind-label)]
+         (if (== 1 (count matches))
+           (let [clean (dissoc span-spec :occurrence)]
+             (result/ok (cond-> clean
+                          (empty? (:prefix clean)) (dissoc :prefix)
+                          (empty? (:suffix clean)) (dissoc :suffix))))
+           (let [init-prefix (or (:prefix span-spec) "")
+                 init-suffix (or (:suffix span-spec) "")
+                 base-span (dissoc span-spec :occurrence :prefix :suffix)
+                 build-cand (fn [p s]
+                              (cond-> base-span
+                                (pos? (count p)) (assoc :prefix p)
+                                (pos? (count s)) (assoc :suffix s)))
+                 unique-at? (fn [p s]
+                              (let [res (anchor/find-span-matches target-text (build-cand p s))]
+                                (and (result/ok? res)
+                                     (let [ms (get-in res [:value :matches])]
+                                       (and (== 1 (count ms))
+                                            (== m-start (:start (first ms)))
+                                            (== m-end (:end (first ms))))))))]
+             (loop [step 1
+                    p-start (max 0 (- (int m-start) (.length ^String init-prefix)))
+                    s-end (min (.length target-text) (+ (int m-end) (.length ^String init-suffix)))]
+               (if (> step (long max-auto-border-steps))
+                 (result/err :pin/auto-borders-ambiguous
+                             (str "Could not derive unique prefix/suffix borders for occurrence " occ
+                                  " within " max-auto-border-steps " code points")
+                             [:span])
+                 (let [next-p (step-left-code-point target-text p-start)
+                       next-s (step-right-code-point target-text s-end)
+                       can-left? (< next-p p-start)
+                       can-right? (> next-s s-end)]
+                   (if (and (not can-left?) (not can-right?))
+                     (result/err :pin/auto-borders-ambiguous
+                                 (str "Occurrence " occ " cannot be distinguished uniquely by prefix/suffix borders")
+                                 [:span])
+                     (let [cur-p (subs target-text p-start m-start)
+                           cur-s (subs target-text m-end s-end)
+                           cand-p (subs target-text next-p m-start)
+                           cand-s (subs target-text m-end next-s)]
+                       (cond
+                         (and can-left? (unique-at? cand-p cur-s))
+                         (result/ok (build-cand cand-p cur-s))
 
-            (> occ (count matches))
-            (result/err :anchor/missing-span
-                        (str "Span occurrence " occ " out of range (found " (count matches) ")")
-                        [:span :occurrence])
+                         (and can-right? (unique-at? cur-p cand-s))
+                         (result/ok (build-cand cur-p cand-s))
 
-            (== 1 (count matches))
-            (let [clean (dissoc span-spec :occurrence)]
-              (result/ok (cond-> clean
-                           (empty? (:prefix clean)) (dissoc :prefix)
-                           (empty? (:suffix clean)) (dissoc :suffix))))
+                         (and can-left? can-right? (unique-at? cand-p cand-s))
+                         (result/ok (build-cand cand-p cand-s))
 
-            :else
-            (let [{m-start :start m-end :end} (nth matches (dec occ))
-                  init-prefix (or (:prefix span-spec) "")
-                  init-suffix (or (:suffix span-spec) "")
-                  base-span (dissoc span-spec :occurrence :prefix :suffix)
-                  build-cand (fn [p s]
-                               (cond-> base-span
-                                 (pos? (count p)) (assoc :prefix p)
-                                 (pos? (count s)) (assoc :suffix s)))
-                  unique-at? (fn [p s]
-                               (let [res (anchor/find-span-matches target-text (build-cand p s))]
-                                 (and (result/ok? res)
-                                      (let [ms (get-in res [:value :matches])]
-                                        (and (== 1 (count ms))
-                                             (== m-start (:start (first ms)))
-                                             (== m-end (:end (first ms))))))))]
-              (loop [step 1
-                     p-start (max 0 (- (int m-start) (.length ^String init-prefix)))
-                     s-end (min (.length target-text) (+ (int m-end) (.length ^String init-suffix)))]
-                (if (> step (long max-auto-border-steps))
-                  (result/err :pin/auto-borders-ambiguous
-                              (str "Could not derive unique prefix/suffix borders for occurrence " occ
-                                   " within " max-auto-border-steps " code points")
-                              [:span])
-                  (let [next-p (step-left-code-point target-text p-start)
-                        next-s (step-right-code-point target-text s-end)
-                        can-left? (< next-p p-start)
-                        can-right? (> next-s s-end)]
-                    (if (and (not can-left?) (not can-right?))
-                      (result/err :pin/auto-borders-ambiguous
-                                  (str "Occurrence " occ " cannot be distinguished uniquely by prefix/suffix borders")
-                                  [:span])
-                      (let [cur-p (subs target-text p-start m-start)
-                            cur-s (subs target-text m-end s-end)
-                            cand-p (subs target-text next-p m-start)
-                            cand-s (subs target-text m-end next-s)]
-                        (cond
-                          (and can-left? (unique-at? cand-p cur-s))
-                          (result/ok (build-cand cand-p cur-s))
-
-                          (and can-right? (unique-at? cur-p cand-s))
-                          (result/ok (build-cand cur-p cand-s))
-
-                          (and can-left? can-right? (unique-at? cand-p cand-s))
-                          (result/ok (build-cand cand-p cand-s))
-
-                          :else
-                          (recur (inc step) next-p next-s)))))))))))))))
-
-(defn- resolve-target-text-for-pin
-  [parser ^bytes raw-bytes output-scope container match-mode html-opts ignore-spans max-ignore-span-chars]
-  (result/bind
-   (anchor/resolve-container-level
-    raw-bytes
-    {:output_scope output-scope :container container}
-    (medley/assoc-some (merge {:parser parser} html-opts)
-                       :ignore-spans (when (seq ignore-spans) ignore-spans)
-                       :max-ignore-span-chars max-ignore-span-chars))
-   (fn [{:keys [effective-bytes container-node scoped-text]}]
-     (result/map-ok
-      (cond
-        (some? container-node)
-        (if (= :rendered_text match-mode)
-          (result/ok (:rendered-text container-node))
-          (result/ok (:text container-node)))
-
-        (and (some? scoped-text) (= :raw_markdown match-mode))
-        (result/ok scoped-text)
-
-        (= :rendered_text match-mode)
-        (markdown/render-plain-text parser effective-bytes)
-
-        :else
-        (markdown/decode-utf8 effective-bytes (select-keys html-opts [:max-file-bytes])))
-      (fn [target-text]
-        {:target-text target-text
-         :container-node container-node
-         :scoped-text scoped-text})))))
+                         :else
+                         (recur (inc step) next-p next-s))))))))))))))
 
 (defn- emitted-container-address
   [explicit-container? declared-container container-node effective-policy]
@@ -547,220 +448,198 @@
   ([doc-input spec]
    (pin doc-input spec {}))
   ([doc-input spec opts]
-   (if-not (map? spec)
+   (cond
+     (not (map? spec))
      (result/err :pin/invalid-spec "Pin specification must be a map")
+
+     (not (and (string? (:source_id spec)) (pos? (count (:source_id spec)))))
+     (result/err :pin/missing-source-id
+                 "Citation pinning requires a non-empty :source_id"
+                 [:source_id])
+
+     :else
      (let [source-id (:source_id spec)]
-       (if-not (and (string? source-id) (pos? (count source-id)))
-         (result/err :pin/missing-source-id
-                     "Citation pinning requires a non-empty :source_id"
-                     [:source_id])
-         (result/bind
-          (resolve-pin-policy-context source-id (:check_policy spec) opts)
-          (fn [{:keys [sources-map catalog-profiles base-profiles source-entry effective-policy]}]
-            (let [parser (or (:parser opts) (commonmark/parser))
-                  path (:path spec)
-                  mode (if (contains? spec :mode) (schema/decode :citena/Mode (:mode spec)) :cite)
-                  v-status (when (contains? spec :verification_status)
-                             (schema/decode :citena/VerificationStatus (:verification_status spec)))
-                  explicit-scope? (some? (:output_scope spec))
-                  output-scope (or (decode-output-scope (:output_scope spec))
-                                   (decode-output-scope (:output_scope source-entry))
-                                   (decode-output-scope (get-in source-entry [:witness :output_scope])))
-                  explicit-container? (some? (:container spec))
-                  declared-container (or (decode-container (:container spec))
-                                         (decode-container (:container source-entry)))
-                  eval-container (if (some? effective-policy)
-                                   (policy/effective-container declared-container effective-policy)
-                                   declared-container)
-                  html-container? (and (map? eval-container) (= :html_element (:kind eval-container)))
-                  raw-span (:span spec)
-                  span (decode-span raw-span html-container?)
-                  span-match-mode-only? (and (map? span) (empty? (dissoc span :match_mode)))
-                  absence-whole-target? (and (= :absence mode)
-                                             (nil? output-scope)
-                                             (or (nil? span) span-match-mode-only?))
-                  top-mm (when (some? (:match_mode spec)) (schema/decode :citena/MatchMode (:match_mode spec)))
-                  effective-mm (or (:match_mode span)
-                                   top-mm
-                                   (if html-container? :rendered_text :raw_markdown))
-                  auto-borders? (boolean (or (:auto-borders spec) (:auto_borders spec) (:auto-borders opts)))
-                  html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
-                  ignore-spans (:ignore_spans effective-policy)
-                  max-ignore-span-chars (:max-ignore-span-chars opts)]
-              (cond
-                (not (contains? valid-modes mode))
-                (result/err :pin/invalid-mode
-                            (str "Citation mode must be one of :cite, :transclude, :diverge, :absence; got "
-                                 (pr-str (:mode spec)))
-                            [:mode])
+       (result/let-ok [{:keys [sources-map catalog-profiles base-profiles source-entry effective-policy]}
+                       (resolve-pin-policy-context source-id (:check_policy spec) opts)
+                       :let [parser (or (:parser opts) (commonmark/parser))
+                             path (:path spec)
+                             mode (if (contains? spec :mode) (schema/decode :citena/Mode (:mode spec)) :cite)
+                             v-status (when (contains? spec :verification_status)
+                                        (schema/decode :citena/VerificationStatus (:verification_status spec)))
+                             explicit-scope? (some? (:output_scope spec))
+                             output-scope (or (decode-output-scope (:output_scope spec))
+                                              (decode-output-scope (:output_scope source-entry))
+                                              (decode-output-scope (get-in source-entry [:witness :output_scope])))
+                             explicit-container? (some? (:container spec))
+                             declared-container (or (decode-container (:container spec))
+                                                    (decode-container (:container source-entry)))
+                             eval-container (if (some? effective-policy)
+                                              (policy/effective-container declared-container effective-policy)
+                                              declared-container)
+                             is-html? (anchor/html-container? eval-container)
+                             span (decode-span (:span spec) is-html?)
+                             span-match-mode-only? (and (map? span) (empty? (dissoc span :match_mode)))
+                             absence-whole-target? (and (= :absence mode)
+                                                        (nil? output-scope)
+                                                        (or (nil? span) span-match-mode-only?))
+                             top-mm (when (some? (:match_mode spec)) (schema/decode :citena/MatchMode (:match_mode spec)))
+                             effective-mm (or (:match_mode span)
+                                              top-mm
+                                              (if is-html? :rendered_text :raw_markdown))
+                             auto-borders? (boolean (or (:auto-borders spec) (:auto_borders spec) (:auto-borders opts)))
+                             html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
+                             ignore-spans (:ignore_spans effective-policy)
+                             max-ignore-span-chars (:max-ignore-span-chars opts)
+                             resolve-opts (medley/assoc-some (merge {:parser parser} html-opts)
+                                                             :ignore-spans (when (seq ignore-spans) ignore-spans)
+                                                             :max-ignore-span-chars max-ignore-span-chars)]
+                       _ (cond
+                           (not (contains? valid-modes mode))
+                           (result/err :pin/invalid-mode
+                                       (str "Citation mode must be one of :cite, :transclude, :diverge, :absence; got "
+                                            (pr-str (:mode spec)))
+                                       [:mode])
 
-                (and (= :absence mode) (contains? absence-forbidden-statuses v-status))
-                (result/err :graph/invalid-absence-mode
-                            (str "Citation with mode absence is invalid for verification_status " (name v-status))
-                            [:mode])
+                           (and (= :absence mode) (contains? absence-forbidden-statuses v-status))
+                           (result/err :graph/invalid-absence-mode
+                                       (str "Citation with mode absence is invalid for verification_status " (name v-status))
+                                       [:mode])
 
-                (and (or (some? span) (some? top-mm)) (not (contains? valid-match-modes effective-mm)))
-                (result/err :anchor/invalid-match-mode
-                            (str "Anchor :match_mode must be :raw_markdown or :rendered_text, got "
-                                 (pr-str effective-mm))
-                            [:span :match_mode])
+                           (or (some? span) (some? top-mm))
+                           (anchor/validate-match-mode effective-mm is-html?)
 
-                (and html-container? (or (some? span) (some? top-mm)) (not= :rendered_text effective-mm))
-                (result/err :anchor/invalid-match-mode
-                            "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
-                            [:span :match_mode])
+                           :else (result/ok nil))
+                       _ (cond
+                           (and auto-borders? (or (nil? span) span-match-mode-only?))
+                           (result/err :pin/invalid-auto-borders
+                                       "auto-borders requires a :span selector with an explicit :occurrence"
+                                       [:span])
 
-                (and auto-borders? (or (nil? span) span-match-mode-only?))
-                (result/err :pin/invalid-auto-borders
-                            "auto-borders requires a :span selector with an explicit :occurrence"
-                            [:span])
+                           (and auto-borders? (not (and (integer? (:occurrence span)) (pos? (:occurrence span)))))
+                           (result/err :pin/invalid-auto-borders
+                                       "auto-borders requires an explicit 1-based positive :occurrence"
+                                       [:span :occurrence])
 
-                (and auto-borders? (not (and (integer? (:occurrence span)) (pos? (:occurrence span)))))
-                (result/err :pin/invalid-auto-borders
-                            "auto-borders requires an explicit 1-based positive :occurrence"
-                            [:span :occurrence])
+                           (and (nil? span) (nil? output-scope) (not= :absence mode))
+                           (result/err :anchor/invalid-span
+                                       "Citation pinning requires :span (exact or start/end) or :output_scope"
+                                       [:span])
 
-                (and (nil? span) (nil? output-scope) (not= :absence mode))
-                (result/err :anchor/invalid-span
-                            "Citation pinning requires :span (exact or start/end) or :output_scope"
-                            [:span])
-
-                :else
-                (result/bind
-                 (markdown/->utf8-bytes doc-input)
-                 (fn [^bytes raw-bytes]
-                   (let [file-sha (hash/sha256-bytes raw-bytes)
-                         prepared-span-res
-                         (cond
-                           absence-whole-target?
-                           (result/bind
-                            (resolve-target-text-for-pin parser raw-bytes nil eval-container effective-mm html-opts
-                                                         ignore-spans max-ignore-span-chars)
-                            (fn [{:keys [target-text]}]
-                              (if (empty? target-text)
-                                (result/err :anchor/invalid-span
-                                            "Cannot pin mode: absence against empty target text"
-                                            [:span])
-                                (result/ok {:exact target-text
-                                            :match_mode effective-mm}))))
-
-                           auto-borders?
-                           (result/bind
-                            (resolve-target-text-for-pin parser raw-bytes output-scope eval-container effective-mm html-opts
-                                                         ignore-spans max-ignore-span-chars)
-                            (fn [{:keys [target-text]}]
-                              (derive-auto-borders target-text span
-                                                   (select-keys opts [:max-auto-border-steps]))))
-
-                           :else
-                           (result/ok span))]
-                     (result/bind
-                      prepared-span-res
-                      (fn [final-span]
-                        (let [policy-check-res
-                              (if (some? effective-policy)
-                                (policy/validate-citation-policy
-                                 {:container declared-container
-                                  :output_scope output-scope
-                                  :span final-span
-                                  :hashes {:file_sha256 file-sha}}
-                                 effective-policy
-                                 (when (some? max-ignore-span-chars)
-                                   {:max-ignore-span-chars max-ignore-span-chars}))
-                                (result/ok true))]
-                          (result/bind
-                           policy-check-res
-                           (fn [_]
-                             (let [anchor-res (anchor/resolve-anchor
-                                               raw-bytes
-                                               (medley/assoc-some {}
-                                                                  :output_scope output-scope
-                                                                  :container eval-container
-                                                                  :span final-span)
-                                               (medley/assoc-some (merge {:parser parser} html-opts)
-                                                                  :ignore-spans (when (seq ignore-spans) ignore-spans)
-                                                                  :max-ignore-span-chars max-ignore-span-chars))]
-                               (result/bind
-                                anchor-res
-                                (fn [{:keys [quote match_mode target_text span_offsets occurrence hashes] :as resolved}]
-                                  (let [container-node (:container resolved)
-                                        emitted-container (emitted-container-address
-                                                           explicit-container?
-                                                           declared-container
-                                                           container-node
-                                                           effective-policy)
-                                        normalized-check-policy (when (some? (:check_policy spec))
-                                                                  (policy/normalize-policy-layer (:check_policy spec)))
-                                        citation (medley/assoc-some {:source_id source-id
-                                                                     :mode mode
-                                                                     :hashes hashes}
-                                                                    :verification_status v-status
-                                                                    :path path
-                                                                    :output_scope (when explicit-scope? output-scope)
-                                                                    :container emitted-container
-                                                                    :span final-span
-                                                                    :check_policy normalized-check-policy
-                                                                    :origin (some-> (:origin spec) (->> (schema/decode :citena/Origin)))
-                                                                    :disposition (some-> (:disposition spec) (->> (schema/decode :citena/Disposition)))
-                                                                    :reasons (when (seq (:reasons spec)) (:reasons spec))
-                                                                    :traces_to (when (seq (:traces_to spec)) (vec (:traces_to spec)))
-                                                                    :release_range (:release_range spec)
-                                                                    :notes (:notes spec))]
-                                    (result/bind
-                                     (schema/validate :citena/Citation citation)
-                                     (fn [valid-citation]
-                                       (let [verify-sources (if (and (some? sources-map)
-                                                                     (some? (get-in sources-map [source-id :witness :snapshot_sha256])))
-                                                              (assoc-in sources-map [source-id :witness :snapshot_sha256] file-sha)
-                                                              sources-map)
-                                             drift-item (drift/evaluate-citation
-                                                         valid-citation
-                                                         verify-sources
-                                                         (fn [_ _ _] raw-bytes)
-                                                         (medley/assoc-some {:parser parser
-                                                                             :strict? true
-                                                                             :check-mode :full}
-                                                                            :profiles catalog-profiles
-                                                                            :base-profiles base-profiles
-                                                                            :max-ignore-span-chars max-ignore-span-chars))]
-                                         (if (and (= :fresh (:status drift-item))
-                                                  (= :unchanged (:reason drift-item)))
-                                           (let [inspect-summary
-                                                 (cond-> {:file_sha256 file-sha
-                                                          :snapshot_sha256 file-sha
-                                                          :kernel_text target_text}
-                                                   (some? effective-policy)
-                                                   (assoc :effective_policy effective-policy)
-                                                   (some? output-scope)
-                                                   (assoc :output_scope output-scope
-                                                          :projected_text (:scoped_text resolved))
-                                                   (some? container-node)
-                                                   (assoc :container (:address container-node)
-                                                          :byte_start (:byte-start container-node)
-                                                          :byte_end (:byte-end container-node)
-                                                          :container_exact_sha256 (:container_exact_sha256 hashes)
-                                                          :container_norm_sha256 (:container_norm_sha256 hashes))
-                                                   (= :html_element (:kind container-node))
-                                                   (assoc :effective_exclude (vec (:exclude container-node))
-                                                          :exclude_counts (:exclude-counts container-node)
-                                                          :match_count (:match-count container-node)
-                                                          :occurrence (:occurrence container-node))
-                                                   (seq (:ignore_span_counts resolved))
-                                                   (assoc :ignore_span_counts (:ignore_span_counts resolved)))
-                                                 resolved-summary
-                                                 (cond-> {:quote quote
-                                                          :match_mode match_mode
-                                                          :span_offsets span_offsets
-                                                          :occurrence occurrence
-                                                          :verified_status (:status drift-item)
-                                                          :verified_reason (:reason drift-item)}
-                                                   (some? container-node)
-                                                   (assoc :container (or emitted-container (:address container-node))))]
-                                             (result/ok {:citation valid-citation
-                                                         :resolved resolved-summary
-                                                         :inspect inspect-summary
-                                                         :snapshot_sha256 file-sha}))
-                                           (result/err :pin/verification-failed
-                                                       (str "Round-trip drift self-check did not evaluate to fresh/unchanged: "
-                                                            (pr-str (select-keys drift-item [:status :reason :message])))
-                                                       []))))))))))))))))))))))))))
+                           :else (result/ok nil))
+                       ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                       :let [file-sha (hash/sha256-bytes raw-bytes)
+                             l2-spec {:output_scope output-scope :container eval-container}]
+                       {:keys [final-span pre-container-level]}
+                       (if (or absence-whole-target? auto-borders?)
+                         (result/let-ok [container-level (anchor/resolve-container-level raw-bytes l2-spec resolve-opts)
+                                         target-text (anchor/resolve-level2-target-text container-level effective-mm resolve-opts)
+                                         derived (if absence-whole-target?
+                                                   (if (empty? target-text)
+                                                     (result/err :anchor/invalid-span
+                                                                 "Cannot pin mode: absence against empty target text"
+                                                                 [:span])
+                                                     (result/ok {:exact target-text :match_mode effective-mm}))
+                                                   (derive-auto-borders target-text span
+                                                                        (select-keys opts [:max-auto-border-steps])))]
+                           (result/ok {:final-span derived
+                                       :pre-container-level container-level}))
+                         (result/ok {:final-span span
+                                     :pre-container-level nil}))
+                       _ (if (some? effective-policy)
+                           (policy/validate-citation-policy
+                            {:container declared-container
+                             :output_scope output-scope
+                             :span final-span
+                             :hashes {:file_sha256 file-sha}}
+                            effective-policy
+                            (when (some? max-ignore-span-chars)
+                              {:max-ignore-span-chars max-ignore-span-chars}))
+                           (result/ok true))
+                       :let [anchor-spec (medley/assoc-some {}
+                                                            :output_scope output-scope
+                                                            :container eval-container
+                                                            :span final-span)]
+                       {:keys [quote match_mode target_text span_offsets occurrence hashes] :as resolved}
+                       (if (some? pre-container-level)
+                         (result/let-ok [_ (anchor/validate-anchor-spec anchor-spec)]
+                           (anchor/resolve-span-level file-sha pre-container-level anchor-spec resolve-opts))
+                         (anchor/resolve-anchor raw-bytes anchor-spec resolve-opts))
+                       :let [container-node (:container resolved)
+                             emitted-container (emitted-container-address
+                                                explicit-container?
+                                                declared-container
+                                                container-node
+                                                effective-policy)
+                             normalized-check-policy (when (some? (:check_policy spec))
+                                                       (policy/normalize-policy-layer (:check_policy spec)))
+                             citation (medley/assoc-some {:source_id source-id
+                                                          :mode mode
+                                                          :hashes hashes}
+                                                         :verification_status v-status
+                                                         :path path
+                                                         :output_scope (when explicit-scope? output-scope)
+                                                         :container emitted-container
+                                                         :span final-span
+                                                         :check_policy normalized-check-policy
+                                                         :origin (some-> (:origin spec) (->> (schema/decode :citena/Origin)))
+                                                         :disposition (some-> (:disposition spec) (->> (schema/decode :citena/Disposition)))
+                                                         :reasons (when (seq (:reasons spec)) (:reasons spec))
+                                                         :traces_to (when (seq (:traces_to spec)) (vec (:traces_to spec)))
+                                                         :release_range (:release_range spec)
+                                                         :notes (:notes spec))]
+                       valid-citation (schema/validate :citena/Citation citation)]
+         (let [verify-sources (if (and (some? sources-map)
+                                       (some? (get-in sources-map [source-id :witness :snapshot_sha256])))
+                                (assoc-in sources-map [source-id :witness :snapshot_sha256] file-sha)
+                                sources-map)
+               drift-item (drift/evaluate-citation
+                           valid-citation
+                           verify-sources
+                           (fn [_ _ _] raw-bytes)
+                           (medley/assoc-some {:parser parser
+                                               :strict? true
+                                               :check-mode :full}
+                                              :profiles catalog-profiles
+                                              :base-profiles base-profiles
+                                              :max-ignore-span-chars max-ignore-span-chars))]
+           (if (and (= :fresh (:status drift-item))
+                    (= :unchanged (:reason drift-item)))
+             (let [inspect-summary
+                   (cond-> {:file_sha256 file-sha
+                            :snapshot_sha256 file-sha
+                            :kernel_text target_text}
+                     (some? effective-policy)
+                     (assoc :effective_policy effective-policy)
+                     (some? output-scope)
+                     (assoc :output_scope output-scope
+                            :projected_text (:scoped_text resolved))
+                     (some? container-node)
+                     (assoc :container (:address container-node)
+                            :byte_start (:byte-start container-node)
+                            :byte_end (:byte-end container-node)
+                            :container_exact_sha256 (:container_exact_sha256 hashes)
+                            :container_norm_sha256 (:container_norm_sha256 hashes))
+                     (= :html_element (:kind container-node))
+                     (assoc :effective_exclude (vec (:exclude container-node))
+                            :exclude_counts (:exclude-counts container-node)
+                            :match_count (:match-count container-node)
+                            :occurrence (:occurrence container-node))
+                     (seq (:ignore_span_counts resolved))
+                     (assoc :ignore_span_counts (:ignore_span_counts resolved)))
+                   resolved-summary
+                   (cond-> {:quote quote
+                            :match_mode match_mode
+                            :span_offsets span_offsets
+                            :occurrence occurrence
+                            :verified_status (:status drift-item)
+                            :verified_reason (:reason drift-item)}
+                     (some? container-node)
+                     (assoc :container (or emitted-container (:address container-node))))]
+               (result/ok {:citation valid-citation
+                           :resolved resolved-summary
+                           :inspect inspect-summary
+                           :snapshot_sha256 file-sha}))
+             (result/err :pin/verification-failed
+                         (str "Round-trip drift self-check did not evaluate to fresh/unchanged: "
+                              (pr-str (select-keys drift-item [:status :reason :message])))
+                         []))))))))

@@ -59,6 +59,26 @@
     (f (:value result))
     result))
 
+(defmacro let-ok
+  "Monadic short-circuiting `let` over `citena.result` envelopes.
+
+  Each binding pair binds `lhs` to the `:value` of a `citena.result` expression
+  via `citena.result/bind`, short-circuiting left-to-right on the first error
+  while preserving type-hint metadata on binding symbols. Interleaved
+  `:let [...]` clauses introduce pure local bindings."
+  [bindings & body]
+  (when-not (and (vector? bindings) (even? (count bindings)))
+    (throw (IllegalArgumentException. "let-ok requires an even-length binding vector")))
+  (if (empty? bindings)
+    `(do ~@body)
+    (let [[lhs rhs & more] bindings]
+      (if (= :let lhs)
+        `(let ~rhs
+           (let-ok ~(vec more) ~@body))
+        `(bind ~rhs
+               (fn [~lhs]
+                 (let-ok ~(vec more) ~@body)))))))
+
 (defn collect
   "Combines a sequence of results into one result holding a vector of values,
   or accumulates every error from failing results."
@@ -76,6 +96,14 @@
     (let [prefix-vec (vec prefix)]
       (errors (mapv #(update % :path (fn [p] (into prefix-vec p))) (:errors result))))
     result))
+
+(defn errors-at
+  "Returns the vector of structured errors from `result` with `path` prepended
+  to each error `:path`, or `[]` when `result` succeeded."
+  [result path]
+  (if (err? result)
+    (:errors (map-error-path result path))
+    []))
 
 (defn unwrap-or
   "Returns `:value` on success or `fallback` on failure."

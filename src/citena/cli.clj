@@ -109,6 +109,44 @@
   (merge {:exit (exit-code-for-errors errors)}
          (format-error-output fmt errors)))
 
+(defn- result->cli-response
+  ([fmt res ok-fn]
+   (result->cli-response fmt res ok-fn error-response))
+  ([fmt res ok-fn err-resp-fn]
+   (if (result/err? res)
+     (err-resp-fn fmt (:errors res))
+     (ok-fn (:value res)))))
+
+(defn- read-yaml-or-json-file
+  [path]
+  (let [lower (string/lower-case path)]
+    (if (or (string/ends-with? lower ".yaml")
+            (string/ends-with? lower ".yml"))
+      (fs/read-yaml-file path)
+      (fs/read-json-file path))))
+
+(defn- check-or-write-outputs
+  [opts fmt out-dir files {:keys [check-ok check-fail write-human-fn]}]
+  (if (:check opts)
+    (result->cli-response
+     fmt
+     (fs/check-outputs out-dir files)
+     (fn [chk]
+       {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
+        :out (if (= "json" fmt)
+               (format-json chk)
+               (if (:up-to-date? chk) check-ok check-fail))
+        :err ""}))
+    (result->cli-response
+     fmt
+     (fs/write-outputs-atomically! out-dir files)
+     (fn [wr]
+       {:exit exit-ok
+        :out (if (= "json" fmt)
+               (format-json wr)
+               (write-human-fn wr))
+        :err ""}))))
+
 (defn- split-cmd-argv
   "Splits trailing `--cmd ARGV...` or `--cmd=PROG ARGV...` out of raw CLI args
   before `babashka.cli` option parsing so downstream flags are never swallowed
@@ -232,25 +270,25 @@
    :preview {:coerce :boolean :desc "Preview extracted minimal kernel and digests"}
    :format (format-option-spec #{"human" "json" "yaml"} "yaml" "<yaml|json|human>")})
 
+(defn- resolve-cli-drift-flag
+  [opts raw-project cli-key config-key default-val]
+  (let [cfg-str (name config-key)]
+    (cond
+      (contains? opts cli-key) (boolean (get opts cli-key))
+      (some? (get-in raw-project [:defaults :drift config-key]))
+      (boolean (get-in raw-project [:defaults :drift config-key]))
+      (some? (get-in raw-project [:defaults "drift" cfg-str]))
+      (boolean (get-in raw-project [:defaults "drift" cfg-str]))
+      :else (boolean default-val))))
+
 (defn- resolve-cli-strict
   [opts raw-project]
-  (cond
-    (contains? opts :strict) (boolean (:strict opts))
-    (some? (get-in raw-project [:defaults :drift :strict]))
-    (boolean (get-in raw-project [:defaults :drift :strict]))
-    (some? (get-in raw-project [:defaults "drift" "strict"]))
-    (boolean (get-in raw-project [:defaults "drift" "strict"]))
-    :else false))
+  (resolve-cli-drift-flag opts raw-project :strict :strict false))
 
 (defn- resolve-cli-show-suppressed
   [opts raw-project]
-  (cond
-    (contains? opts :show-suppressed) (boolean (:show-suppressed opts))
-    (some? (get-in raw-project [:defaults :drift :show_suppressed]))
-    (boolean (get-in raw-project [:defaults :drift :show_suppressed]))
-    (some? (get-in raw-project [:defaults "drift" "show_suppressed"]))
-    (boolean (get-in raw-project [:defaults "drift" "show_suppressed"]))
-    :else (boolean (:show_suppressed (defaults/section :drift)))))
+  (resolve-cli-drift-flag opts raw-project :show-suppressed :show_suppressed
+                          (:show_suppressed (defaults/section :drift))))
 
 (defn- assoc-cli-show-private
   [api-opts cli-opts]
@@ -266,30 +304,48 @@
                    :document (:document opts)
                    :ledgers (:ledger opts)
                    :lock (:lock opts)
-                   :watch (:watch opts)}
-        proj-res (fs/read-project-dir (or (:project opts) ".") file-opts)]
-    (if (result/err? proj-res)
-      proj-res
-      (let [raw-project (:value proj-res)
-            include-inventory? (and need-inventory?
-                                    (or (some? (:watch-yaml raw-project))
-                                        (boolean (seq (:watch raw-project)))))
-            src-res (if (seq (:source opts))
+                   :watch (:watch opts)}]
+    (result/let-ok [raw-project (fs/read-project-dir (or (:project opts) ".") file-opts)
+                    :let [include-inventory? (and need-inventory?
+                                                  (or (some? (:watch-yaml raw-project))
+                                                      (boolean (seq (:watch raw-project)))))]
+                    {:keys [source-store inventory]}
+                    (if (seq (:source opts))
                       (sources/open-source-store (:source opts)
                                                  {:allowed-store-roots (:allow-store-root opts)
                                                   :include-inventory? include-inventory?})
                       (result/ok {:source-store nil :inventory {}}))]
-        (if (result/err? src-res)
-          src-res
-          (result/ok {:raw-project raw-project
-                      :source-store (:source-store (:value src-res))
-                      :source-inventory (:inventory (:value src-res))}))))))
+      (result/ok {:raw-project raw-project
+                  :source-store source-store
+                  :source-inventory inventory}))))
+
+(defn- format-drift-summary-line
+  [s include-failed?]
+  (let [sup-n (:suppressed_outer_churn s 0)]
+    (str "drift: total=" (:total s 0)
+         " fresh=" (:fresh s 0)
+         " ambient-update=" (:ambient-update s 0)
+         " context-drift=" (:context-drift s 0)
+         " quote-drift=" (:quote-drift s 0)
+         " unanchored=" (:unanchored s 0)
+         (when include-failed? (str " failed=" (:failed s 0)))
+         " watch-gaps=" (:watch_gaps s 0)
+         (when (pos? sup-n) (str " (suppressed-outer=" sup-n ")"))
+         "\n")))
+
+(defn- format-drift-item-line
+  [item include-rejected-alert?]
+  (str "  - " (:source_id item)
+       (when-let [cid (:citation_id item)] (str " (" cid ")"))
+       ": " (name (:status item))
+       " [" (name (:reason item)) "]"
+       (when (and include-rejected-alert? (:rejected_alert item)) " [REJECTED-ALERT]")
+       "\n"))
 
 (defn- human-verify
   [v show-suppressed?]
   (let [d-sum (get-in v [:drift :summary])
         s-sum (get-in v [:synth :summary])
-        sup-n (:suppressed_outer_churn d-sum 0)
         suppressed-items (when (and show-suppressed? (not (:drift_skipped? v)))
                            (filterv :outer_churn_suppressed (get-in v [:drift :results])))
         unused (:unused_witnesses v)]
@@ -297,22 +353,8 @@
          " (strict=" (boolean (:strict? v)) ")\n"
          (if (:drift_skipped? v)
            (str "drift: skipped watch-gaps=" (:watch_gaps d-sum 0) "\n")
-           (str "drift: total=" (:total d-sum 0)
-                " fresh=" (:fresh d-sum 0)
-                " ambient-update=" (:ambient-update d-sum 0)
-                " context-drift=" (:context-drift d-sum 0)
-                " quote-drift=" (:quote-drift d-sum 0)
-                " unanchored=" (:unanchored d-sum 0)
-                " watch-gaps=" (:watch_gaps d-sum 0)
-                (when (pos? sup-n) (str " (suppressed-outer=" sup-n ")"))
-                "\n"
-                (string/join
-                 ""
-                 (for [item suppressed-items]
-                   (str "  - " (:source_id item)
-                        (when-let [cid (:citation_id item)] (str " (" cid ")"))
-                        ": " (name (:status item))
-                        " [" (name (:reason item)) "]\n")))))
+           (str (format-drift-summary-line d-sum false)
+                (string/join "" (map #(format-drift-item-line % false) suppressed-items))))
          "synth: total=" (:total s-sum 0)
          " fresh=" (:fresh s-sum 0) "\n"
          "ledgers: " (count (:ledgers v))
@@ -325,30 +367,11 @@
 
 (defn- human-drift
   [report show-suppressed?]
-  (let [s (:summary report)
-        sup-n (:suppressed_outer_churn s 0)
-        visible-items (if show-suppressed?
+  (let [visible-items (if show-suppressed?
                         (:results report)
                         (remove :outer_churn_suppressed (:results report)))]
-    (str "drift: total=" (:total s 0)
-         " fresh=" (:fresh s 0)
-         " ambient-update=" (:ambient-update s 0)
-         " context-drift=" (:context-drift s 0)
-         " quote-drift=" (:quote-drift s 0)
-         " unanchored=" (:unanchored s 0)
-         " failed=" (:failed s 0)
-         " watch-gaps=" (:watch_gaps s 0)
-         (when (pos? sup-n) (str " (suppressed-outer=" sup-n ")"))
-         "\n"
-         (string/join
-          ""
-          (for [item visible-items]
-            (str "  - " (:source_id item)
-                 (when-let [cid (:citation_id item)] (str " (" cid ")"))
-                 ": " (name (:status item))
-                 " [" (name (:reason item)) "]"
-                 (when (:rejected_alert item) " [REJECTED-ALERT]")
-                 "\n"))))))
+    (str (format-drift-summary-line (:summary report) true)
+         (string/join "" (map #(format-drift-item-line % true) visible-items)))))
 
 (defn- human-recover
   [val]
@@ -373,205 +396,171 @@
 
 (defn- handle-verify
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts true)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
-            show-suppressed? (resolve-cli-show-suppressed opts raw-project)
-            res (api/verify raw-project
-                            (-> {:strict? (resolve-cli-strict opts raw-project)
-                                 :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
-                                 :public-only? (boolean (:public-only opts))
-                                 :show-suppressed? show-suppressed?
-                                 :no-suppress? (boolean (:no-suppress opts))
-                                 :source-store source-store
-                                 :source-inventory source-inventory}
-                                (assoc-cli-show-private opts)
-                                (medley/assoc-some
-                                 :full-audit (when (:full-audit opts) true)
-                                 :as-of (:as-of opts)
-                                 :target-release (:target-release opts))))]
-        (if (result/err? res)
-          (error-response fmt (:errors res))
-          (let [v (:value res)]
-            {:exit (:exit_code v)
-             :out (if (= "json" fmt) (format-json v) (human-verify v show-suppressed?))
-             :err ""}))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project source-store source-inventory]}
+                   (load-project-and-sources opts true)
+                   :let [show-suppressed? (resolve-cli-show-suppressed opts raw-project)]
+                   v (api/verify raw-project
+                                 (-> {:strict? (resolve-cli-strict opts raw-project)
+                                      :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
+                                      :public-only? (boolean (:public-only opts))
+                                      :show-suppressed? show-suppressed?
+                                      :no-suppress? (boolean (:no-suppress opts))
+                                      :source-store source-store
+                                      :source-inventory source-inventory}
+                                     (assoc-cli-show-private opts)
+                                     (medley/assoc-some
+                                      :full-audit (when (:full-audit opts) true)
+                                      :as-of (:as-of opts)
+                                      :target-release (:target-release opts))))]
+     (result/ok {:v v :show-suppressed? show-suppressed?}))
+   (fn [{:keys [v show-suppressed?]}]
+     {:exit (:exit_code v)
+      :out (if (= "json" fmt) (format-json v) (human-verify v show-suppressed?))
+      :err ""})))
+
+(defn- build-error-response
+  [fmt errs]
+  (if (some #(= :compose/missing-synth-output (:code %)) errs)
+    (merge {:exit exit-check-failed} (format-error-output fmt errs))
+    (error-response fmt errs)))
 
 (defn- handle-build
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts false)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [{:keys [raw-project source-store]} (:value loaded-res)
-            build-res (api/build raw-project
-                                 (-> {:source-store source-store
-                                      :require-synth? true}
-                                     (assoc-cli-show-private opts)
-                                     (medley/assoc-some
-                                      :strict? (when (contains? opts :strict) (boolean (:strict opts)))
-                                      :as-of (:as-of opts)
-                                      :target-release (:target-release opts))))]
-        (if (result/err? build-res)
-          (let [errs (:errors build-res)
-                missing-synth? (some #(= :compose/missing-synth-output (:code %)) errs)]
-            (if missing-synth?
-              (merge {:exit exit-check-failed} (format-error-output fmt errs))
-              (error-response fmt errs)))
-          (let [files (:files (:value build-res))
-                out-dir (:out opts)]
-            (if (:check opts)
-              (let [chk-res (fs/check-outputs out-dir files)]
-                (if (result/err? chk-res)
-                  (error-response fmt (:errors chk-res))
-                  (let [chk (:value chk-res)]
-                    {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
-                     :out (if (= "json" fmt)
-                            (format-json chk)
-                            (if (:up-to-date? chk) "build --check: OK\n" "build --check: OUT OF DATE\n"))
-                     :err ""})))
-              (let [write-res (fs/write-outputs-atomically! out-dir files)]
-                (if (result/err? write-res)
-                  (error-response fmt (:errors write-res))
-                  (let [wr (:value write-res)]
-                    {:exit exit-ok
-                     :out (if (= "json" fmt)
-                            (format-json wr)
-                            (str "build: wrote " (count (:written wr))
-                                 ", unchanged " (count (:unchanged wr))
-                                 " under " (:out-dir wr) "\n"))
-                     :err ""}))))))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project source-store]} (load-project-and-sources opts false)
+                   build-val (api/build raw-project
+                                        (-> {:source-store source-store
+                                             :require-synth? true}
+                                            (assoc-cli-show-private opts)
+                                            (medley/assoc-some
+                                             :strict? (when (contains? opts :strict) (boolean (:strict opts)))
+                                             :as-of (:as-of opts)
+                                             :target-release (:target-release opts))))]
+     (result/ok (:files build-val)))
+   (fn [files]
+     (check-or-write-outputs opts fmt (:out opts) files
+                             {:check-ok "build --check: OK\n"
+                              :check-fail "build --check: OUT OF DATE\n"
+                              :write-human-fn (fn [wr]
+                                                (str "build: wrote " (count (:written wr))
+                                                     ", unchanged " (count (:unchanged wr))
+                                                     " under " (:out-dir wr) "\n"))}))
+   build-error-response))
 
 (defn- handle-drift
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts true)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
-            strict? (resolve-cli-strict opts raw-project)
-            show-suppressed? (resolve-cli-show-suppressed opts raw-project)
-            res (api/drift raw-project
-                           (-> {:strict? strict?
-                                :show-suppressed? show-suppressed?
-                                :no-suppress? (boolean (:no-suppress opts))
-                                :source-store source-store
-                                :source-inventory source-inventory}
-                               (assoc-cli-show-private opts)
-                               (medley/assoc-some :full-audit (when (:full-audit opts) true))))]
-        (if (result/err? res)
-          (error-response fmt (:errors res))
-          (let [report (:value res)
-                failed? (or (pos? (get-in report [:summary :failed] 0))
-                            (and (:strict report)
-                                 (pos? (get-in report [:summary :watch_gaps] 0))))]
-            {:exit (if failed? exit-check-failed exit-ok)
-             :out (if (= "json" fmt) (format-json report) (human-drift report show-suppressed?))
-             :err ""}))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project source-store source-inventory]}
+                   (load-project-and-sources opts true)
+                   :let [strict? (resolve-cli-strict opts raw-project)
+                         show-suppressed? (resolve-cli-show-suppressed opts raw-project)]
+                   report (api/drift raw-project
+                                     (-> {:strict? strict?
+                                          :show-suppressed? show-suppressed?
+                                          :no-suppress? (boolean (:no-suppress opts))
+                                          :source-store source-store
+                                          :source-inventory source-inventory}
+                                         (assoc-cli-show-private opts)
+                                         (medley/assoc-some :full-audit (when (:full-audit opts) true))))]
+     (result/ok {:report report :show-suppressed? show-suppressed?}))
+   (fn [{:keys [report show-suppressed?]}]
+     (let [failed? (or (pos? (get-in report [:summary :failed] 0))
+                       (and (:strict report)
+                            (pos? (get-in report [:summary :watch_gaps] 0))))]
+       {:exit (if failed? exit-check-failed exit-ok)
+        :out (if (= "json" fmt) (format-json report) (human-drift report show-suppressed?))
+        :err ""}))))
 
 (defn- handle-recover
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts false)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [{:keys [raw-project source-store]} (:value loaded-res)
-            res (api/recover raw-project
-                             (assoc-cli-show-private {:source-store source-store} opts))]
-        (if (result/err? res)
-          (error-response fmt (:errors res))
-          (let [v (:value res)]
-            {:exit exit-ok
-             :out (if (= "json" fmt) (format-json v) (human-recover v))
-             :err ""}))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project source-store]} (load-project-and-sources opts false)]
+     (api/recover raw-project
+                  (assoc-cli-show-private {:source-store source-store} opts)))
+   (fn [v]
+     {:exit exit-ok
+      :out (if (= "json" fmt) (format-json v) (human-recover v))
+      :err ""})))
 
 (defn- handle-synth
   [cmd-argv opts fmt]
   (if (and (:check opts) (:write opts))
     (error-response fmt [(result/error :cli/conflicting-flags
                                        "Specify either --check or --write, not both")])
-    (let [loaded-res (load-project-and-sources opts false)]
-      (if (result/err? loaded-res)
-        (error-response fmt (:errors loaded-res))
-        (let [{:keys [raw-project source-store]} (:value loaded-res)
-              common-opts (assoc-cli-show-private {:source-store source-store
-                                                   :node-ids (:node opts)}
-                                                  opts)]
-          (if (:write opts)
-            (let [argv (or cmd-argv (synth-cmd/load-user-synth-cmd))
-                  argv-res (synth-cmd/validate-argv argv)]
-              (if (result/err? argv-res)
-                (error-response fmt (:errors argv-res))
-                (let [cfg-res (defaults/resolve-config (:defaults raw-project))
-                      synth-cfg (when (result/ok? cfg-res) (:synthesis (:value cfg-res)))
-                      runner (synth-cmd/make-runner
-                              (:value argv-res)
-                              (medley/assoc-some {}
-                                                 :timeout-seconds (:timeout_seconds synth-cfg)
-                                                 :max-stdout-bytes (:max_stdout_bytes synth-cfg)))
-                      lock-res (api/synth-lock raw-project
-                                               (assoc common-opts
-                                                      :synthesizer runner
-                                                      :force? (boolean (:force opts))))]
-                  (if (result/err? lock-res)
-                    (error-response fmt (:errors lock-res))
-                    (let [lock-p (bfs/path (:lock-path raw-project))
-                          parent-dir (or (some-> (bfs/parent lock-p) str) ".")
-                          filename (bfs/file-name lock-p)
-                          write-res (fs/write-outputs-atomically!
-                                     parent-dir
-                                     {filename (:lock-json (:value lock-res))})]
-                      (if (result/err? write-res)
-                        (error-response fmt (:errors write-res))
-                        {:exit exit-ok
-                         :out (if (= "json" fmt)
-                                (format-json (select-keys (:value lock-res)
-                                                          [:updated_ids :reused_ids :lock]))
-                                (str "synth: updated " (count (:updated_ids (:value lock-res)))
-                                     ", reused " (count (:reused_ids (:value lock-res))) "\n"))
-                         :err ""}))))))
-            (let [plan-res (api/synth-plan raw-project common-opts)]
-              (if (result/err? plan-res)
-                (error-response fmt (:errors plan-res))
-                (let [plan (:value plan-res)]
-                  {:exit (if (:up_to_date? plan) exit-ok exit-check-failed)
-                   :out (if (= "json" fmt) (format-json plan) (human-synth-plan plan))
-                   :err ""})))))))))
+    (result->cli-response
+     fmt
+     (result/let-ok [{:keys [raw-project source-store]} (load-project-and-sources opts false)
+                     :let [common-opts (assoc-cli-show-private {:source-store source-store
+                                                                :node-ids (:node opts)}
+                                                               opts)]]
+       (if (:write opts)
+         (result/let-ok [valid-argv (synth-cmd/validate-argv (or cmd-argv (synth-cmd/load-user-synth-cmd)))
+                         :let [cfg-res (defaults/resolve-config (:defaults raw-project))
+                               synth-cfg (when (result/ok? cfg-res) (:synthesis (:value cfg-res)))
+                               runner (synth-cmd/make-runner
+                                       valid-argv
+                                       (medley/assoc-some {}
+                                                          :timeout-seconds (:timeout_seconds synth-cfg)
+                                                          :max-stdout-bytes (:max_stdout_bytes synth-cfg)))]
+                         lock-val (api/synth-lock raw-project
+                                                  (assoc common-opts
+                                                         :synthesizer runner
+                                                         :force? (boolean (:force opts))))
+                         :let [lock-p (bfs/path (:lock-path raw-project))
+                               parent-dir (or (some-> (bfs/parent lock-p) str) ".")
+                               filename (bfs/file-name lock-p)]
+                         _ (fs/write-outputs-atomically! parent-dir {filename (:lock-json lock-val)})]
+           (result/ok {:mode :write :val lock-val}))
+         (result/map-ok (api/synth-plan raw-project common-opts)
+                        #(hash-map :mode :plan :val %))))
+     (fn [{:keys [mode val]}]
+       (if (= :write mode)
+         {:exit exit-ok
+          :out (if (= "json" fmt)
+                 (format-json (select-keys val [:updated_ids :reused_ids :lock]))
+                 (str "synth: updated " (count (:updated_ids val))
+                      ", reused " (count (:reused_ids val)) "\n"))
+          :err ""}
+         {:exit (if (:up_to_date? val) exit-ok exit-check-failed)
+          :out (if (= "json" fmt) (format-json val) (human-synth-plan val))
+          :err ""})))))
 
 (defn- handle-pairs
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts false)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [res (api/pairs (:raw-project (:value loaded-res))
-                           (assoc-cli-show-private {} opts))]
-        (if (result/err? res)
-          (error-response fmt (:errors res))
-          (let [v (:value res)]
-            {:exit exit-ok
-             :out (if (= "json" fmt)
-                    (format-json v)
-                    (str "pairs: " (count (:pairs v)) " claim-source pair(s)\n"))
-             :err ""}))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project]} (load-project-and-sources opts false)]
+     (api/pairs raw-project (assoc-cli-show-private {} opts)))
+   (fn [v]
+     {:exit exit-ok
+      :out (if (= "json" fmt)
+             (format-json v)
+             (str "pairs: " (count (:pairs v)) " claim-source pair(s)\n"))
+      :err ""})))
 
 (defn- handle-provenance
   [opts fmt]
-  (let [loaded-res (load-project-and-sources opts false)]
-    (if (result/err? loaded-res)
-      (error-response fmt (:errors loaded-res))
-      (let [query-kw (keyword (:query opts))
-            res (api/provenance (:raw-project (:value loaded-res))
-                                (-> {:query query-kw}
-                                    (assoc-cli-show-private opts)
-                                    (medley/assoc-some :target (:target opts))))]
-        (if (result/err? res)
-          (error-response fmt (:errors res))
-          (let [v (:value res)]
-            {:exit exit-ok
-             :out (if (= :report query-kw)
-                    (:json v)
-                    (if (= "json" fmt)
-                      (format-json v)
-                      (str (json/generate-string v {:pretty true}) "\n")))
-             :err ""}))))))
+  (let [query-kw (keyword (:query opts))]
+    (result->cli-response
+     fmt
+     (result/let-ok [{:keys [raw-project]} (load-project-and-sources opts false)]
+       (api/provenance raw-project
+                       (-> {:query query-kw}
+                           (assoc-cli-show-private opts)
+                           (medley/assoc-some :target (:target opts)))))
+     (fn [v]
+       {:exit exit-ok
+        :out (if (= :report query-kw)
+               (:json v)
+               (if (= "json" fmt)
+                 (format-json v)
+                 (str (json/generate-string v {:pretty true}) "\n")))
+        :err ""}))))
 
 (defn- split-output-file-target
   [out-path]
@@ -597,12 +586,13 @@
   [opts _fmt]
   (let [schemas (:value (api/export-schemas))]
     (if-let [out-dir (:out opts)]
-      (let [write-res (fs/write-outputs-atomically! out-dir schemas)]
-        (if (result/err? write-res)
-          (error-response "human" (:errors write-res))
-          {:exit exit-ok
-           :out (str "Exported " (count schemas) " schemas to " (:out-dir (:value write-res)) "\n")
-           :err ""}))
+      (result->cli-response
+       "human"
+       (fs/write-outputs-atomically! out-dir schemas)
+       (fn [wr]
+         {:exit exit-ok
+          :out (str "Exported " (count schemas) " schemas to " (:out-dir wr) "\n")
+          :err ""}))
       {:exit exit-ok
        :out (format-json schemas)
        :err ""})))
@@ -612,51 +602,26 @@
   (if (and (:check opts) (string/blank? (:out opts)))
     (error-response fmt [(result/error :cli/missing-out
                                        "schema bundle --check requires --out <bundled.json>")])
-    (let [input-path (:input opts)
-          lower-in (string/lower-case input-path)
-          read-res (if (or (string/ends-with? lower-in ".yaml")
-                           (string/ends-with? lower-in ".yml"))
-                     (fs/read-yaml-file input-path)
-                     (fs/read-json-file input-path))]
-      (if (result/err? read-res)
-        (error-response fmt (:errors read-res))
-        (let [closure-mode (if (:open-allof opts)
-                             :unevaluated-properties
-                             :additional-properties)
-              bundle-res (api/bundle-schema (:value read-res)
-                                            {:closure-mode closure-mode})]
-          (if (result/err? bundle-res)
-            (error-response fmt (:errors bundle-res))
-            (let [bundled-json (:json (:value bundle-res))]
-              (if-let [out-path (:out opts)]
-                (let [target-res (split-output-file-target out-path)]
-                  (if (result/err? target-res)
-                    (error-response fmt (:errors target-res))
-                    (let [{:keys [parent-dir filename]} (:value target-res)]
-                      (if (:check opts)
-                        (let [chk-res (fs/check-outputs parent-dir {filename bundled-json})]
-                          (if (result/err? chk-res)
-                            (error-response fmt (:errors chk-res))
-                            (let [chk (:value chk-res)]
-                              {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
-                               :out (if (= "json" fmt)
-                                      (format-json chk)
-                                      (if (:up-to-date? chk)
-                                        "schema bundle --check: OK\n"
-                                        "schema bundle --check: OUT OF DATE\n"))
-                               :err ""})))
-                        (let [write-res (fs/write-outputs-atomically! parent-dir {filename bundled-json})]
-                          (if (result/err? write-res)
-                            (error-response fmt (:errors write-res))
-                            (let [wr (:value write-res)]
-                              {:exit exit-ok
-                               :out (if (= "json" fmt)
-                                      (format-json wr)
-                                      (str "Bundled schema to " out-path "\n"))
-                               :err ""})))))))
-                {:exit exit-ok
-                 :out bundled-json
-                 :err ""}))))))))
+    (let [closure-mode (if (:open-allof opts)
+                         :unevaluated-properties
+                         :additional-properties)]
+      (result->cli-response
+       fmt
+       (result/let-ok [raw-schema (read-yaml-or-json-file (:input opts))
+                       {:keys [json]} (api/bundle-schema raw-schema {:closure-mode closure-mode})
+                       target (if-let [out-path (:out opts)]
+                                (split-output-file-target out-path)
+                                (result/ok nil))]
+         (result/ok {:bundled-json json :target target}))
+       (fn [{:keys [bundled-json target]}]
+         (if target
+           (check-or-write-outputs opts fmt (:parent-dir target) {(:filename target) bundled-json}
+                                   {:check-ok "schema bundle --check: OK\n"
+                                    :check-fail "schema bundle --check: OUT OF DATE\n"
+                                    :write-human-fn (fn [_] (str "Bundled schema to " (:out opts) "\n"))})
+           {:exit exit-ok
+            :out bundled-json
+            :err ""}))))))
 
 (def ^:private pin-match-failure-codes
   #{:anchor/missing-container
@@ -729,16 +694,8 @@
                   "Specify at most one output_scope mode (--output-scope-file, --scope-pointer, --scope-columns, or --scope-start/--scope-end)")
 
       has-file?
-      (let [fp (:output-scope-file opts)
-            lower (string/lower-case fp)
-            read-res (if (or (string/ends-with? lower ".yaml")
-                             (string/ends-with? lower ".yml"))
-                       (fs/read-yaml-file fp)
-                       (fs/read-json-file fp))]
-        (result/bind read-res
-                     (fn [raw]
-                       (let [decoded (schema/decode :citena/OutputScope raw)]
-                         (schema/validate :citena/OutputScope decoded)))))
+      (result/let-ok [raw (read-yaml-or-json-file (:output-scope-file opts))]
+        (schema/validate :citena/OutputScope (schema/decode :citena/OutputScope raw)))
 
       has-ptr?
       (schema/validate :citena/OutputScope {:kind :json_pointer
@@ -853,29 +810,23 @@
 
 (defn- load-pin-policy-inputs
   [opts]
-  (let [cfg-res (if-let [cfg-path (:config opts)]
-                  (result/bind (fs/read-yaml-file cfg-path)
-                               #(defaults/resolve-config %))
-                  (result/ok nil))
-        sources-res (if-let [sources-path (:sources opts)]
-                      (if (string/blank? (:source-id opts))
-                        (result/err :cli/missing-source-id
-                                    "citena pin with --sources requires --source-id <ID>")
-                        (result/bind
-                         (fs/read-yaml-file sources-path)
-                         (fn [raw]
-                           (let [decoded (schema/decode :citena/SourcesCatalog raw)]
-                             (result/map-error-path
-                              (schema/validate :citena/SourcesCatalog decoded)
-                              [:sources])))))
-                      (result/ok nil))]
-    (cond
-      (result/err? cfg-res) cfg-res
-      (result/err? sources-res) sources-res
-      :else
-      (result/ok {:sources-catalog (:value sources-res)
-                  :base-profiles (get-in (:value cfg-res) [:drift :profiles])
-                  :max-ignore-span-chars (get-in (:value cfg-res) [:limits :max_ignore_span_chars])}))))
+  (result/let-ok [cfg (if-let [cfg-path (:config opts)]
+                        (result/bind (fs/read-yaml-file cfg-path)
+                                     #(defaults/resolve-config %))
+                        (result/ok nil))
+                  sources-catalog (if-let [sources-path (:sources opts)]
+                                    (if (string/blank? (:source-id opts))
+                                      (result/err :cli/missing-source-id
+                                                  "citena pin with --sources requires --source-id <ID>")
+                                      (result/let-ok [raw (fs/read-yaml-file sources-path)]
+                                        (result/map-error-path
+                                         (schema/validate :citena/SourcesCatalog
+                                                          (schema/decode :citena/SourcesCatalog raw))
+                                         [:sources])))
+                                    (result/ok nil))]
+    (result/ok {:sources-catalog sources-catalog
+                :base-profiles (get-in cfg [:drift :profiles])
+                :max-ignore-span-chars (get-in cfg [:limits :max_ignore_span_chars])})))
 
 (defn- load-pin-source-bytes
   [opts inspect-only? sources-catalog]
@@ -942,6 +893,13 @@
                             "(max=" (:max_chars %) "):" (:matches %))
                       counts))))
 
+(defn- format-exclude-counts
+  [counts]
+  (when (seq counts)
+    (string/join ", "
+                 (map #(str (:selector %) ":" (:matches %))
+                      counts))))
+
 (defn- human-pin-inspect
   [insp]
   (let [mode (:mode insp)
@@ -984,11 +942,8 @@
                 (str "  - occurrence " (:occurrence occ)
                      " valid=" (:valid occ)
                      " bytes=" (:byte_start occ) ".." (:byte_end occ)
-                     (when (seq (:exclude_counts occ))
-                       (str " excludes="
-                            (string/join ", "
-                                         (map #(str (:selector %) ":" (:matches %))
-                                              (:exclude_counts occ)))))
+                     (when-let [ec (format-exclude-counts (:exclude_counts occ))]
+                       (str " excludes=" ec))
                      (when-let [isc (format-ignore-span-counts (:ignore_span_counts occ))]
                        (str " ignore_spans=" isc))
                      "\n"
@@ -998,12 +953,8 @@
         (str header
              "selector: " (get-in insp [:container :selector])
              " (occurrence=" (:occurrence insp) "/" (:match_count insp) ")\n"
-             (when (seq (:exclude_counts insp))
-               (str "excludes: "
-                    (string/join ", "
-                                 (map #(str (:selector %) ":" (:matches %))
-                                      (:exclude_counts insp)))
-                    "\n"))
+             (when-let [ec (format-exclude-counts (:exclude_counts insp))]
+               (str "excludes: " ec "\n"))
              "--- kernel ---\n"
              (:kernel_text insp)
              "\n"))
@@ -1025,12 +976,8 @@
            (str "container_exact_sha256: " (:container_exact_sha256 insp) "\n"))
          (when (:container_norm_sha256 insp)
            (str "container_norm_sha256: " (:container_norm_sha256 insp) "\n"))
-         (when (seq (:exclude_counts insp))
-           (str "excludes: "
-                (string/join ", "
-                             (map #(str (:selector %) ":" (:matches %))
-                                  (:exclude_counts insp)))
-                "\n"))
+         (when-let [ec (format-exclude-counts (:exclude_counts insp))]
+           (str "excludes: " ec "\n"))
          (when-let [isc (format-ignore-span-counts (:ignore_span_counts insp))]
            (str "ignore_spans: " isc "\n"))
          "--- kernel ---\n"
@@ -1043,69 +990,52 @@
   (if (and (:list-containers opts) (:preview opts))
     (error-response fmt [(result/error :cli/conflicting-flags
                                        "Specify either --list-containers or --preview, not both")])
-    (let [inspect-only? (boolean (or (:list-containers opts) (:preview opts)))
-          pol-res (load-pin-policy-inputs opts)]
-      (if (result/err? pol-res)
-        (pin-error-response fmt (:errors pol-res))
-        (let [{:keys [sources-catalog base-profiles max-ignore-span-chars]} (:value pol-res)
-              src-res (load-pin-source-bytes opts inspect-only? sources-catalog)]
-          (if (result/err? src-res)
-            (pin-error-response fmt (:errors src-res))
-            (let [{:keys [bytes source-id path]} (:value src-res)
-                  scope-res (build-pin-output-scope opts)
-                  cont-res (build-pin-container opts)
-                  prep-errs (vec (concat (when (result/err? scope-res) (:errors scope-res))
-                                         (when (result/err? cont-res) (:errors cont-res))))]
-              (if (seq prep-errs)
-                (pin-error-response fmt prep-errs)
-                (let [output-scope (:value scope-res)
-                      container (:value cont-res)
-                      policy-opts (medley/assoc-some {}
-                                                     :sources-catalog sources-catalog
-                                                     :source-id source-id
-                                                     :base-profiles base-profiles
-                                                     :max-ignore-span-chars max-ignore-span-chars)]
-                  (if inspect-only?
-                    (let [insp-opts (merge policy-opts
-                                           (medley/assoc-some
-                                            {:list-containers? (boolean (:list-containers opts))
-                                             :preview? (boolean (:preview opts))}
-                                            :output_scope output-scope
-                                            :container container
-                                            :match_mode (some-> (:match-mode opts) keyword)))
-                          insp-res (api/inspect-source bytes insp-opts)]
-                      (if (result/err? insp-res)
-                        (pin-error-response fmt (:errors insp-res))
-                        (let [insp-val (:value insp-res)]
-                          (case fmt
-                            "json" {:exit exit-ok :out (format-json insp-val) :err ""}
-                            "human" {:exit exit-ok :out (human-pin-inspect insp-val) :err ""}
-                            (let [emitted (yaml/emit-string insp-val)]
-                              (if (result/err? emitted)
-                                (pin-error-response fmt (:errors emitted))
-                                {:exit exit-ok :out (:value emitted) :err ""}))))))
-                    (let [span (build-pin-span opts)
-                          pin-spec (medley/assoc-some {:source_id source-id
-                                                       :mode (keyword (:mode opts))
-                                                       :auto-borders (boolean (:auto-borders opts))}
-                                                      :path path
-                                                      :output_scope output-scope
-                                                      :container container
-                                                      :span span)
-                          pin-res (api/pin bytes pin-spec policy-opts)]
-                      (if (result/err? pin-res)
-                        (pin-error-response fmt (:errors pin-res))
-                        (let [pin-val (:value pin-res)]
-                          (case fmt
-                            "json" {:exit exit-ok :out (format-json pin-val) :err ""}
-                            (let [emitted (yaml/emit-string (:citation pin-val))]
-                              (if (result/err? emitted)
-                                (pin-error-response fmt (:errors emitted))
-                                {:exit exit-ok
-                                 :out (if (= "human" fmt)
-                                        (human-pin-result pin-val (:value emitted))
-                                        (:value emitted))
-                                 :err ""}))))))))))))))))
+    (let [inspect-only? (boolean (or (:list-containers opts) (:preview opts)))]
+      (result->cli-response
+       fmt
+       (result/let-ok [{:keys [sources-catalog base-profiles max-ignore-span-chars]}
+                       (load-pin-policy-inputs opts)
+                       {:keys [bytes source-id path]}
+                       (load-pin-source-bytes opts inspect-only? sources-catalog)
+                       [output-scope container]
+                       (result/collect [(build-pin-output-scope opts)
+                                        (build-pin-container opts)])
+                       :let [policy-opts (medley/assoc-some {}
+                                                            :sources-catalog sources-catalog
+                                                            :source-id source-id
+                                                            :base-profiles base-profiles
+                                                            :max-ignore-span-chars max-ignore-span-chars)]]
+         (if inspect-only?
+           (result/let-ok [insp-val (api/inspect-source
+                                     bytes
+                                     (merge policy-opts
+                                            (medley/assoc-some
+                                             {:list-containers? (boolean (:list-containers opts))
+                                              :preview? (boolean (:preview opts))}
+                                             :output_scope output-scope
+                                             :container container
+                                             :match_mode (some-> (:match-mode opts) keyword))))]
+             (case fmt
+               "json" (result/ok (format-json insp-val))
+               "human" (result/ok (human-pin-inspect insp-val))
+               (yaml/emit-string insp-val)))
+           (result/let-ok [pin-val (api/pin
+                                    bytes
+                                    (medley/assoc-some {:source_id source-id
+                                                        :mode (keyword (:mode opts))
+                                                        :auto-borders (boolean (:auto-borders opts))}
+                                                       :path path
+                                                       :output_scope output-scope
+                                                       :container container
+                                                       :span (build-pin-span opts))
+                                    policy-opts)]
+             (if (= "json" fmt)
+               (result/ok (format-json pin-val))
+               (result/map-ok (yaml/emit-string (:citation pin-val))
+                              #(if (= "human" fmt) (human-pin-result pin-val %) %))))))
+       (fn [out-str]
+         {:exit exit-ok :out out-str :err ""})
+       pin-error-response))))
 
 (defn- snapshot-error-response
   [fmt errors]
@@ -1140,41 +1070,32 @@
 
 (defn- handle-snapshot-check
   [opts fmt]
-  (let [path-res (if (some? (:path opts))
-                   (sources/validate-relative-path (:path opts))
-                   (result/ok nil))]
-    (if (result/err? path-res)
-      (snapshot-error-response fmt (:errors path-res))
-      (let [loaded-res (load-project-and-sources opts false)]
-        (if (result/err? loaded-res)
-          (snapshot-error-response fmt (:errors loaded-res))
-          (let [{:keys [raw-project source-store]} (:value loaded-res)
-                cfg-res (defaults/resolve-config (:defaults raw-project))]
-            (if (result/err? cfg-res)
-              (snapshot-error-response fmt (:errors cfg-res))
-              (let [max-bytes (get-in (:value cfg-res) [:limits :max_file_bytes])
-                    cand-res (sources/read-candidate-bytes
-                              (:candidate opts)
-                              {:allowed-store-roots (:allow-store-root opts)
-                               :max-file-bytes max-bytes})]
-                (if (result/err? cand-res)
-                  (snapshot-error-response fmt (:errors cand-res))
-                  (let [check-res (api/check-snapshot
-                                   raw-project
-                                   (:value cand-res)
-                                   (-> {:source-id (:source-id opts)
-                                        :kernel-only? (boolean (:kernel-only opts))
-                                        :source-store source-store}
-                                       (assoc-cli-show-private opts)
-                                       (medley/assoc-some :path (:value path-res))))]
-                    (if (result/err? check-res)
-                      (snapshot-error-response fmt (:errors check-res))
-                      (let [report (:value check-res)]
-                        {:exit (if (:should_update report) exit-check-failed exit-ok)
-                         :out (if (= "json" fmt)
-                                (format-json report)
-                                (human-snapshot-check report))
-                         :err ""}))))))))))))
+  (result->cli-response
+   fmt
+   (result/let-ok [rel-path (if (some? (:path opts))
+                              (sources/validate-relative-path (:path opts))
+                              (result/ok nil))
+                   {:keys [raw-project source-store]} (load-project-and-sources opts false)
+                   cfg (defaults/resolve-config (:defaults raw-project))
+                   cand-bytes (sources/read-candidate-bytes
+                               (:candidate opts)
+                               {:allowed-store-roots (:allow-store-root opts)
+                                :max-file-bytes (get-in cfg [:limits :max_file_bytes])})]
+     (api/check-snapshot
+      raw-project
+      cand-bytes
+      (-> {:source-id (:source-id opts)
+           :kernel-only? (boolean (:kernel-only opts))
+           :source-store source-store}
+          (assoc-cli-show-private opts)
+          (medley/assoc-some :path rel-path))))
+   (fn [report]
+     {:exit (if (:should_update report) exit-check-failed exit-ok)
+      :out (if (= "json" fmt)
+             (format-json report)
+             (human-snapshot-check report))
+      :err ""})
+   snapshot-error-response))
 
 (defn- wrap-command
   ([handler-fn]

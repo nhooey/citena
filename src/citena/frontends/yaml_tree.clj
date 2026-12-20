@@ -72,28 +72,22 @@
           next-inherited {:origin (:origin with-default-children)
                           :verification_status (:verification_status with-default-children)
                           :tags (when (vector? (:tags with-default-children))
-                                  (:tags with-default-children))}
-          slots-res (if (string? (:body with-default-children))
-                      (ir/extract-slot-ids (:body with-default-children) {:parser parser})
-                      (result/ok []))
-          children-res (if (vector? (:children with-default-children))
-                         (result/collect
-                          (map #(lower-node % next-inherited parser)
-                               (:children with-default-children)))
-                         (result/ok nil))]
-      (if (result/err? slots-res)
-        slots-res
-        (if (result/err? children-res)
-          children-res
-          (let [slots (:value slots-res)
-                children (:value children-res)]
-            (result/ok
-             (cond-> with-default-children
-               (and (seq slots) (not (contains? with-default-children :slots)))
-               (assoc :slots slots)
+                                  (:tags with-default-children))}]
+      (result/let-ok [slots (if (string? (:body with-default-children))
+                              (ir/extract-slot-ids (:body with-default-children) {:parser parser})
+                              (result/ok []))
+                      children (if (vector? (:children with-default-children))
+                                 (result/collect
+                                  (map #(lower-node % next-inherited parser)
+                                       (:children with-default-children)))
+                                 (result/ok nil))]
+        (result/ok
+         (cond-> with-default-children
+           (and (seq slots) (not (contains? with-default-children :slots)))
+           (assoc :slots slots)
 
-               (some? children)
-               (assoc :children children)))))))))
+           (some? children)
+           (assoc :children children)))))))
 
 (defn lower
   "Lowers a parsed Hybrid B map into a validated canonical `citena.ir` document.
@@ -110,47 +104,44 @@
    (if-not (map? raw-doc)
      (result/err :yaml-tree/invalid-document
                  "Hybrid B YAML root must be a mapping")
-     (result/bind
-      (ir/validate-leaf-handlers leaf-handlers)
-      (fn [_]
-        (let [doc (keywordize-shallow raw-doc)
-              doc-inherited (medley/assoc-some {}
-                                               :origin (when (contains? doc :origin)
-                                                         (coerce-keyword (:origin doc)))
-                                               :verification_status (when (contains? doc :verification_status)
-                                                                      (coerce-keyword (:verification_status doc)))
-                                               :tags (when (vector? (:tags doc))
-                                                       (:tags doc)))
-              stripped-doc (dissoc doc :origin :verification_status)
-              normalized-doc (cond-> stripped-doc
-                               (not (contains? stripped-doc :schema_version))
-                               (assoc :schema_version 1)
+     (result/let-ok [_ (ir/validate-leaf-handlers leaf-handlers)
+                     :let [doc (keywordize-shallow raw-doc)
+                           doc-inherited (medley/assoc-some {}
+                                                            :origin (when (contains? doc :origin)
+                                                                      (coerce-keyword (:origin doc)))
+                                                            :verification_status (when (contains? doc :verification_status)
+                                                                                   (coerce-keyword (:verification_status doc)))
+                                                            :tags (when (vector? (:tags doc))
+                                                                    (:tags doc)))
+                           stripped-doc (dissoc doc :origin :verification_status)
+                           normalized-doc (cond-> stripped-doc
+                                            (not (contains? stripped-doc :schema_version))
+                                            (assoc :schema_version 1)
 
-                               (not (contains? stripped-doc :nodes))
-                               (assoc :nodes []))]
-          (if-not (vector? (:nodes normalized-doc))
-            (result/err :yaml-tree/invalid-nodes
-                        "Hybrid B YAML :nodes must be a sequence"
-                        [:nodes])
-            (result/bind
-             (result/collect
-              (map-indexed (fn [idx node]
-                             (result/map-error-path
-                              (lower-node node doc-inherited parser)
-                              [:nodes idx]))
-                           (:nodes normalized-doc)))
-             (fn [lowered-nodes]
-               (let [reg (ir/extend-registry {:leaf-handlers leaf-handlers
-                                              :extension-keys (set (or extension-keys #{}))})
-                     ir-doc (schema/decode :citena/IrDocument
-                                           (assoc normalized-doc :nodes lowered-nodes)
-                                           {:registry reg})]
-                 (ir/validate ir-doc {:leaf-handlers leaf-handlers
-                                      :extension-keys extension-keys
-                                      :known-refs known-refs
-                                      :validate-slots? true
-                                      :check-leakage? true
-                                      :parser parser})))))))))))
+                                            (not (contains? stripped-doc :nodes))
+                                            (assoc :nodes []))]
+                     _ (if (vector? (:nodes normalized-doc))
+                         (result/ok nil)
+                         (result/err :yaml-tree/invalid-nodes
+                                     "Hybrid B YAML :nodes must be a sequence"
+                                     [:nodes]))
+                     lowered-nodes (result/collect
+                                    (map-indexed (fn [idx node]
+                                                   (result/map-error-path
+                                                    (lower-node node doc-inherited parser)
+                                                    [:nodes idx]))
+                                                 (:nodes normalized-doc)))]
+       (let [reg (ir/extend-registry {:leaf-handlers leaf-handlers
+                                      :extension-keys (set (or extension-keys #{}))})
+             ir-doc (schema/decode :citena/IrDocument
+                                   (assoc normalized-doc :nodes lowered-nodes)
+                                   {:registry reg})]
+         (ir/validate ir-doc {:leaf-handlers leaf-handlers
+                              :extension-keys extension-keys
+                              :known-refs known-refs
+                              :validate-slots? true
+                              :check-leakage? true
+                              :parser parser}))))))
 
 (defn parse-string
   "Parses a Hybrid B YAML 1.2 document string strictly via `citena.yaml` and

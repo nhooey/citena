@@ -7,8 +7,7 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.set :as set]
-   [clojure.string :as string]
-   [malli.core :as m])
+   [clojure.string :as string])
   (:import
    (java.nio.charset StandardCharsets)))
 
@@ -29,19 +28,10 @@
   #{:id :kind :title :slots :disposition :reasons :citations :traces_to :origin
     :verification_status :rejected_alternatives :witness_ids :tags :extensions})
 
-(def ^:private ir-common-node-schema-entries
-  [[:id [:string {:min 1}]]
-   [:title {:optional true} [:string {:min 1}]]
-   [:disposition {:optional true} [:ref :citena/Disposition]]
-   [:reasons {:optional true} [:ref :citena/Reasons]]
-   [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
-   [:traces_to {:optional true} [:vector [:string {:min 1}]]]
-   [:origin {:optional true} [:ref :citena/Origin]]
-   [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
-   [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
-   [:witness_ids {:optional true} [:vector [:string {:min 1}]]]
-   [:tags {:optional true} [:vector [:string {:min 1}]]]
-   [:extensions {:optional true} [:map]]])
+(def ^:private ir-extensible-schema-keys
+  [:citena/IrDocument :citena/IrSectionNode :citena/IrProseNode
+   :citena/IrExcerptNode :citena/IrObservationNode :citena/IrBibliographicNode
+   :citena/IrCombineNode :citena/IrSynthesizeNode])
 
 (def ^:private quote-slot-re
   #"\{\{ref:([^{}\s]+)\}\}")
@@ -131,7 +121,7 @@
      []
      (let [spans-res (commonmark/non-code-text-spans parser body {:include-html? true})]
        (if (result/err? spans-res)
-         (:errors (result/map-error-path spans-res path))
+         (result/errors-at spans-res path)
          (let [spans (:value spans-res)
                check-patterns (fn [code patterns]
                                 (for [{:keys [text]} spans
@@ -170,23 +160,9 @@
 
 (defn- overlay-hash-errors
   [citation path]
-  (if-not (map? (:hashes citation))
-    []
-    (let [hashes (:hashes citation)
-          has-exact? (contains? hashes :container_exact_sha256)
-          has-norm? (contains? hashes :container_norm_sha256)]
-      (cond
-        (not= has-exact? has-norm?)
-        [(result/error :schema/incomplete-container-hashes
-                       "container_exact_sha256 and container_norm_sha256 must either both be present or both be omitted"
-                       (conj path :hashes))]
-
-        (and (some? (:container citation)) (not has-exact?))
-        [(result/error :schema/missing-container-hashes
-                       "Citations with a container must include both container_exact_sha256 and container_norm_sha256"
-                       (conj path :hashes))]
-
-        :else []))))
+  (if (map? (:hashes citation))
+    (schema/check-overlay-hash-pair path (:container citation) (:hashes citation))
+    []))
 
 (defn- map-schema-declares-node-identity?
   [s]
@@ -223,15 +199,9 @@
    (let [base (schema/base-registry)
          ext-key-set (set (or extension-keys #{}))
          with-doc-ext (if (seq ext-key-set)
-                        (-> base
-                            (update :citena/IrDocument add-extension-keys ext-key-set)
-                            (update :citena/IrSectionNode add-extension-keys ext-key-set)
-                            (update :citena/IrProseNode add-extension-keys ext-key-set)
-                            (update :citena/IrExcerptNode add-extension-keys ext-key-set)
-                            (update :citena/IrObservationNode add-extension-keys ext-key-set)
-                            (update :citena/IrBibliographicNode add-extension-keys ext-key-set)
-                            (update :citena/IrCombineNode add-extension-keys ext-key-set)
-                            (update :citena/IrSynthesizeNode add-extension-keys ext-key-set))
+                        (reduce #(update %1 %2 add-extension-keys ext-key-set)
+                                base
+                                ir-extensible-schema-keys)
                         base)
          handler-keys (sort-by name (keys leaf-handlers))]
      (if (empty? handler-keys)
@@ -244,7 +214,7 @@
                                          (add-extension-keys
                                           (into [:map {:closed false}
                                                  [:kind [:= leaf-kind]]]
-                                                ir-common-node-schema-entries)
+                                                schema/ir-common-node-entries)
                                           ext-key-set)]
                                      [def-key base-node-schema])))
                             handler-keys)
@@ -266,14 +236,9 @@
       (let [whole? (map-schema-declares-node-identity? leaf-schema)
             target (if whole?
                      node
-                     (apply dissoc node (set/union common-node-keys ext-key-set)))
-            res (if (keyword? leaf-schema)
-                  (schema/validate leaf-schema target {:registry registry})
-                  (let [tmp-reg (assoc registry :citena.ir/ext-leaf-schema leaf-schema)]
-                    (schema/validate :citena.ir/ext-leaf-schema target {:registry tmp-reg})))]
-        (if (result/err? res)
-          (:errors (result/map-error-path res path))
-          [])))))
+                     (apply dissoc node (set/union common-node-keys ext-key-set)))]
+        (result/errors-at (schema/validate leaf-schema target {:registry registry})
+                          path)))))
 
 (defn- validate-leaf-handlers-config
   [leaf-handlers]
@@ -311,69 +276,77 @@
                     :else nil)))
           (sort-by (comp str key) leaf-handlers))))
 
-(defn- walk-validate-nodes
-  [nodes ancestor-citations path {:keys [leaf-handlers registry ext-key-set known-refs
-                                         validate-slots? check-leakage? parser]
-                                  :as ctx} seen-ids]
-  (reduce
-   (fn [state [idx node]]
-     (let [n-path (conj path idx)
-           nid (:id node)
-           kind (:kind node)
-           dup-errs (cond
-                      (nil? nid) []
-                      (contains? (:seen state) nid)
-                      [(result/error :ir/duplicate-node-id
-                                     (str "Duplicate node id: " nid)
-                                     (conj n-path :id))]
-                      :else [])
-           next-seen (if (some? nid)
-                       (conj (:seen state) nid)
-                       (:seen state))
-           cit-errs (into []
-                          (mapcat (fn [[ci c]]
-                                    (overlay-hash-errors c (conj n-path :citations ci))))
-                          (map-indexed vector (:citations node)))
-           ext-errs (if (and (some? kind)
-                             (not (contains? core-node-kinds kind))
-                             (contains? leaf-handlers kind))
-                      (validate-extension-leaf node kind (get leaf-handlers kind) registry ext-key-set n-path)
-                      [])
-           local-citations (concat (:citations node) ancestor-citations)
-           ref-ids (scope-ref-ids local-citations known-refs)
-           body (:body node)
-           slot-errs (if (and validate-slots? (string? body))
-                       (let [slots-res (scan-quote-slots body {:parser parser})]
-                         (if (result/err? slots-res)
-                           (:errors (result/map-error-path slots-res (conj n-path :body)))
-                           (into []
-                                 (keep (fn [{:keys [slot-id]}]
-                                         (when-not (contains? ref-ids slot-id)
-                                           (result/error :ir/dangling-slot
-                                                         (str "Dangling quote slot {{ref:" slot-id "}}")
-                                                         (conj n-path :body)))))
-                                 (:value slots-res))))
+(defn flatten-nodes
+  "Returns a vector of `{:node node :path path :ancestors [...] :citations [...]}`
+  entries in deterministic preorder traversal across `ir-doc`."
+  [ir-doc]
+  (let [walk-nodes (fn walk-nodes [nodes ancestors inherited-cits path]
+                     (into []
+                           (mapcat (fn [[idx node]]
+                                     (let [n-path (conj path idx)
+                                           scoped-cits (vec (concat (:citations node) inherited-cits))
+                                           entry {:node node
+                                                  :path n-path
+                                                  :ancestors ancestors
+                                                  :citations scoped-cits}
+                                           child-entries (when (vector? (:children node))
+                                                           (walk-nodes (:children node)
+                                                                       (conj ancestors node)
+                                                                       scoped-cits
+                                                                       (conj n-path :children)))]
+                                       (cons entry child-entries))))
+                           (map-indexed vector nodes)))]
+    (walk-nodes (:nodes ir-doc) [] (vec (:citations ir-doc)) [:nodes])))
+
+(defn- validate-flattened-nodes
+  [entries {:keys [leaf-handlers registry ext-key-set known-refs
+                   validate-slots? check-leakage? parser]}]
+  (:errors
+   (reduce
+    (fn [{:keys [seen errors]} {:keys [node path citations]}]
+      (let [nid (:id node)
+            kind (:kind node)
+            dup-errs (if (and (some? nid) (contains? seen nid))
+                       [(result/error :ir/duplicate-node-id
+                                      (str "Duplicate node id: " nid)
+                                      (conj path :id))]
                        [])
-           leak-errs (if (and check-leakage? (string? body))
-                       (scan-inline-leakage body (conj n-path :body) {:parser parser})
+            next-seen (if (some? nid) (conj seen nid) seen)
+            cit-errs (into []
+                           (mapcat (fn [[ci c]]
+                                     (overlay-hash-errors c (conj path :citations ci))))
+                           (map-indexed vector (:citations node)))
+            ext-errs (if (and (some? kind)
+                              (not (contains? core-node-kinds kind))
+                              (contains? leaf-handlers kind))
+                       (validate-extension-leaf node kind (get leaf-handlers kind) registry ext-key-set path)
                        [])
-           child-state (if (vector? (:children node))
-                         (walk-validate-nodes (:children node)
-                                              local-citations
-                                              (conj n-path :children)
-                                              ctx
-                                              next-seen)
-                         {:seen next-seen :errors []})]
-       {:seen (:seen child-state)
-        :errors (-> (:errors state)
-                    (into dup-errs)
-                    (into cit-errs)
-                    (into ext-errs)
-                    (into slot-errs)
-                    (into leak-errs)
-                    (into (:errors child-state)))}))
-   {:seen seen-ids :errors []}
-   (map-indexed vector nodes)))
+            ref-ids (scope-ref-ids citations known-refs)
+            body (:body node)
+            slot-errs (if (and validate-slots? (string? body))
+                        (let [slots-res (scan-quote-slots body {:parser parser})]
+                          (if (result/err? slots-res)
+                            (result/errors-at slots-res (conj path :body))
+                            (into []
+                                  (keep (fn [{:keys [slot-id]}]
+                                          (when-not (contains? ref-ids slot-id)
+                                            (result/error :ir/dangling-slot
+                                                          (str "Dangling quote slot {{ref:" slot-id "}}")
+                                                          (conj path :body)))))
+                                  (:value slots-res))))
+                        [])
+            leak-errs (if (and check-leakage? (string? body))
+                        (scan-inline-leakage body (conj path :body) {:parser parser})
+                        [])]
+        {:seen next-seen
+         :errors (-> errors
+                     (into dup-errs)
+                     (into cit-errs)
+                     (into ext-errs)
+                     (into slot-errs)
+                     (into leak-errs))}))
+    {:seen #{} :errors []}
+    entries)))
 
 (defn validate
   "Validates a canonical IR document against `:citena/IrDocument` plus any
@@ -401,51 +374,24 @@
                                     (mapcat (fn [[ci c]]
                                               (overlay-hash-errors c [:citations ci])))
                                     (map-indexed vector (:citations ir-doc)))
-                 walk-res (walk-validate-nodes (:nodes ir-doc)
-                                               (:citations ir-doc)
-                                               [:nodes]
-                                               {:leaf-handlers leaf-handlers
-                                                :registry reg
-                                                :ext-key-set ext-key-set
-                                                :known-refs known-refs
-                                                :validate-slots? validate-slots?
-                                                :check-leakage? check-leakage?
-                                                :parser parser}
-                                               #{})
-                 all-errs (into doc-cit-errs (:errors walk-res))]
+                 node-errs (validate-flattened-nodes (flatten-nodes ir-doc)
+                                                     {:leaf-handlers leaf-handlers
+                                                      :registry reg
+                                                      :ext-key-set ext-key-set
+                                                      :known-refs known-refs
+                                                      :validate-slots? validate-slots?
+                                                      :check-leakage? check-leakage?
+                                                      :parser parser})
+                 all-errs (into doc-cit-errs node-errs)]
              (if (seq all-errs)
                (result/errors all-errs)
                (result/ok ir-doc)))))))))
-
-(defn flatten-nodes
-  "Returns a vector of `{:node node :path path :ancestors [...] :citations [...]}`
-  entries in deterministic preorder traversal across `ir-doc`."
-  [ir-doc]
-  (let [walk-nodes (fn walk-nodes [nodes ancestors inherited-cits path]
-                     (into []
-                           (mapcat (fn [[idx node]]
-                                     (let [n-path (conj path idx)
-                                           scoped-cits (vec (concat (:citations node) inherited-cits))
-                                           entry {:node node
-                                                  :path n-path
-                                                  :ancestors ancestors
-                                                  :citations scoped-cits}
-                                           child-entries (when (vector? (:children node))
-                                                           (walk-nodes (:children node)
-                                                                       (conj ancestors node)
-                                                                       scoped-cits
-                                                                       (conj n-path :children)))]
-                                       (cons entry child-entries))))
-                           (map-indexed vector nodes)))]
-    (walk-nodes (:nodes ir-doc) [] (vec (:citations ir-doc)) [:nodes])))
 
 (defn- check-malli-registry
   [leaf-handlers]
   (try
     (when (seq leaf-handlers)
-      (m/schema [:ref ir-schema-key]
-                {:registry (merge (m/default-schemas)
-                                  (extend-registry {:leaf-handlers leaf-handlers}))}))
+      (schema/schema-for ir-schema-key (extend-registry {:leaf-handlers leaf-handlers})))
     (result/ok true)
     (catch Exception ex
       (result/err :ir/invalid-leaf-schema (.getMessage ex) [:leaf-handlers]))))

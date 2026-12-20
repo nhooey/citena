@@ -15,7 +15,6 @@
    [citena.emit.provenance :as emit-prov]
    [citena.frontends.yaml-tree :as yaml-tree]
    [citena.graph :as graph]
-   [citena.hash :as hash]
    [citena.ir :as ir]
    [citena.ledger :as ledger]
    [citena.markdown.commonmark :as commonmark]
@@ -135,49 +134,38 @@
                (:source-store opts))
     :else {}))
 
+(defn- load-schema-artifact
+  [raw-project {:keys [text-key text-present-fn parser-fn map-keys schema-key path nil-value reject-nil-from-text?]
+                :or {text-present-fn contains?
+                     nil-value nil
+                     reject-nil-from-text? false}}]
+  (let [has-text? (text-present-fn raw-project text-key)
+        raw-res (if has-text?
+                  (parser-fn (get raw-project text-key) path)
+                  (result/ok (first (remove nil? (map #(get raw-project %) map-keys)))))]
+    (result/let-ok [raw raw-res]
+      (if (and (nil? raw) (not (and reject-nil-from-text? has-text?)))
+        (result/ok nil-value)
+        (let [decoded (schema/decode schema-key raw)]
+          (result/map-error-path (schema/validate schema-key decoded) path))))))
+
 (defn- load-sources
   [raw-project]
-  (let [raw-res (cond
-                  (contains? raw-project :sources-yaml)
-                  (parse-yaml-string (:sources-yaml raw-project) [:sources])
-
-                  (contains? raw-project :sources)
-                  (if (nil? (:sources raw-project))
-                    (result/ok nil)
-                    (result/ok (:sources raw-project)))
-
-                  :else
-                  (result/ok nil))]
-    (result/bind raw-res
-                 (fn [raw]
-                   (if (nil? raw)
-                     (result/ok nil)
-                     (let [decoded (schema/decode :citena/SourcesCatalog raw)]
-                       (result/map-error-path
-                        (schema/validate :citena/SourcesCatalog decoded)
-                        [:sources])))))))
+  (load-schema-artifact raw-project
+                        {:text-key :sources-yaml
+                         :parser-fn parse-yaml-string
+                         :map-keys [:sources]
+                         :schema-key :citena/SourcesCatalog
+                         :path [:sources]}))
 
 (defn- load-citations-manifest
   [raw-project]
-  (let [raw-res (cond
-                  (contains? raw-project :citations-yaml)
-                  (parse-yaml-string (:citations-yaml raw-project) [:citations])
-
-                  (contains? raw-project :citations)
-                  (if (nil? (:citations raw-project))
-                    (result/ok nil)
-                    (result/ok (:citations raw-project)))
-
-                  :else
-                  (result/ok nil))]
-    (result/bind raw-res
-                 (fn [raw]
-                   (if (nil? raw)
-                     (result/ok nil)
-                     (let [decoded (schema/decode :citena/CitationsManifest raw)]
-                       (result/map-error-path
-                        (schema/validate :citena/CitationsManifest decoded)
-                        [:citations])))))))
+  (load-schema-artifact raw-project
+                        {:text-key :citations-yaml
+                         :parser-fn parse-yaml-string
+                         :map-keys [:citations]
+                         :schema-key :citena/CitationsManifest
+                         :path [:citations]}))
 
 (defn- load-ir-document
   [raw-project {:keys [leaf-handlers extension-keys known-refs] :as opts}]
@@ -248,24 +236,13 @@
 
 (defn- load-synth-lock
   [raw-project]
-  (let [raw (or (:synth-lock raw-project) (:synth_lock raw-project))
-        raw-res (cond
-                  (some? (:synth-lock-json raw-project))
-                  (parse-json-string (:synth-lock-json raw-project) [:synth-lock])
-
-                  (some? raw)
-                  (result/ok raw)
-
-                  :else
-                  (result/ok nil))]
-    (result/bind raw-res
-                 (fn [parsed]
-                   (if (nil? parsed)
-                     (result/ok nil)
-                     (let [decoded (schema/decode :citena/SynthLock parsed)]
-                       (result/map-error-path
-                        (schema/validate :citena/SynthLock decoded)
-                        [:synth-lock])))))))
+  (load-schema-artifact raw-project
+                        {:text-key :synth-lock-json
+                         :text-present-fn #(some? (get %1 %2))
+                         :parser-fn parse-json-string
+                         :map-keys [:synth-lock :synth_lock]
+                         :schema-key :citena/SynthLock
+                         :path [:synth-lock]}))
 
 (defn- validate-watch-globs
   [entries]
@@ -273,11 +250,8 @@
                    (mapcat (fn [[entry-idx entry]]
                              (keep-indexed
                               (fn [pat-idx pat]
-                                (let [res (drift/validate-glob-pattern pat)]
-                                  (when (result/err? res)
-                                    (first (:errors (result/map-error-path
-                                                     res
-                                                     [:watch entry-idx :patterns pat-idx]))))))
+                                (first (result/errors-at (drift/validate-glob-pattern pat)
+                                                         [:watch entry-idx :patterns pat-idx])))
                               (:patterns entry))))
                    (map-indexed vector entries))]
     (if (seq errs)
@@ -286,26 +260,15 @@
 
 (defn- load-watch
   [raw-project]
-  (let [raw-res (cond
-                  (contains? raw-project :watch-yaml)
-                  (parse-yaml-string (:watch-yaml raw-project) [:watch])
-
-                  (contains? raw-project :watch)
-                  (result/ok (:watch raw-project))
-
-                  :else
-                  (result/ok nil))]
-    (result/bind raw-res
-                 (fn [raw]
-                   (if (and (nil? raw) (not (contains? raw-project :watch-yaml)))
-                     (result/ok [])
-                     (let [decoded (schema/decode :citena/WatchDocument raw)]
-                       (result/bind
-                        (result/map-error-path
-                         (schema/validate :citena/WatchDocument decoded)
-                         [:watch])
-                        (fn [valid]
-                          (validate-watch-globs (if (map? valid) (:watch valid) valid))))))))))
+  (result/let-ok [valid (load-schema-artifact raw-project
+                                              {:text-key :watch-yaml
+                                               :parser-fn parse-yaml-string
+                                               :map-keys [:watch]
+                                               :schema-key :citena/WatchDocument
+                                               :path [:watch]
+                                               :nil-value []
+                                               :reject-nil-from-text? true})]
+    (validate-watch-globs (if (map? valid) (:watch valid) valid))))
 
 (defn- subtree-has-citations?
   [node]
@@ -317,6 +280,16 @@
   [c]
   (apply dissoc c ir-citation-only-keys))
 
+(defn- assoc-common-graph-node-fields
+  [base src]
+  (medley/assoc-some base
+                     :disposition (:disposition src)
+                     :origin (:origin src)
+                     :reasons (:reasons src)
+                     :traces_to (when (seq (:traces_to src)) (:traces_to src))
+                     :rejected_alternatives (when (seq (:rejected_alternatives src))
+                                              (:rejected_alternatives src))))
+
 (defn- ir-node->graph-node
   [node]
   (let [has-children? (boolean (seq (:children node)))
@@ -324,36 +297,25 @@
                                        (contains? #{:verified :partial} (:verification_status node))
                                        (empty? (:citations node))
                                        (some subtree-has-citations? (:children node)))
-        base {:id (:id node)}
         cits (when (seq (:citations node))
                (mapv ir-citation->graph-citation (:citations node)))]
-    (medley/assoc-some base
-                       :disposition (:disposition node)
-                       :origin (:origin node)
-                       :verification_status (when-not inherited-status-covered?
-                                              (:verification_status node))
-                       :reasons (:reasons node)
-                       :traces_to (when (seq (:traces_to node)) (:traces_to node))
-                       :witness_ids (when (seq (:witness_ids node)) (:witness_ids node))
-                       :source_id (:source_id node)
-                       :witness_id (:witness_id node)
-                       :rejected_alternatives (when (seq (:rejected_alternatives node))
-                                                (:rejected_alternatives node))
-                       :lock_id (:lock_id node)
-                       :citations (when (seq cits) cits))))
+    (-> {:id (:id node)}
+        (assoc-common-graph-node-fields node)
+        (medley/assoc-some :verification_status (when-not inherited-status-covered?
+                                                  (:verification_status node))
+                           :witness_ids (when (seq (:witness_ids node)) (:witness_ids node))
+                           :source_id (:source_id node)
+                           :witness_id (:witness_id node)
+                           :lock_id (:lock_id node)
+                           :citations (when (seq cits) cits)))))
 
 (defn- manifest->graph-node
   [manifest]
   (when manifest
-    (medley/assoc-some {:id "manifest"
-                        :citations (vec (:citations manifest))}
-                       :disposition (:disposition manifest)
-                       :origin (:origin manifest)
-                       :verification_status (:verification_status manifest)
-                       :reasons (:reasons manifest)
-                       :traces_to (when (seq (:traces_to manifest)) (:traces_to manifest))
-                       :rejected_alternatives (when (seq (:rejected_alternatives manifest))
-                                                (:rejected_alternatives manifest)))))
+    (-> {:id "manifest"
+         :citations (vec (:citations manifest))}
+        (assoc-common-graph-node-fields manifest)
+        (medley/assoc-some :verification_status (:verification_status manifest)))))
 
 (defn- build-project-graph
   [raw-project config sources-catalog manifest ir-doc synth-lock]
@@ -373,11 +335,7 @@
         nodes (cond-> (or ir-nodes {})
                 (and (some? manifest-node) (not collision?))
                 (assoc "manifest" manifest-node))
-        locks (when synth-lock
-                (update-vals (:entries synth-lock)
-                             #(medley/assoc-some %
-                                                 :witness_ids (:witness_ids %)
-                                                 :source_ids (:source_ids %))))]
+        locks (:entries synth-lock)]
     (if collision?
       (result/err :api/manifest-id-collision
                   "Document node id \"manifest\" collides with standalone citations manifest"
@@ -435,59 +393,37 @@
   ([raw-project opts]
    (if-not (map? raw-project)
      (result/err :api/invalid-project "Project must be a map")
-     (let [cfg-res (result/bind
-                    (defaults/resolve-config (:defaults raw-project))
-                    #(defaults/resolve-config % (:defaults opts)))
-           handlers-res (ir/validate-leaf-handlers (:leaf-handlers opts))
-           sources-res (load-sources raw-project)
-           citations-res (load-citations-manifest raw-project)
-           ir-res (load-ir-document raw-project opts)
-           ledgers-res (load-ledgers raw-project opts)
-           lock-res (load-synth-lock raw-project)
-           watch-res (load-watch raw-project)
-           pre-errs (vec (concat (when (result/err? cfg-res) (:errors cfg-res))
-                                 (when (result/err? handlers-res) (:errors handlers-res))
-                                 (when (result/err? sources-res) (:errors sources-res))
-                                 (when (result/err? citations-res) (:errors citations-res))
-                                 (when (result/err? ir-res) (:errors ir-res))
-                                 (when (result/err? ledgers-res) (:errors ledgers-res))
-                                 (when (result/err? lock-res) (:errors lock-res))
-                                 (when (result/err? watch-res) (:errors watch-res))))]
-       (if (seq pre-errs)
-         (result/errors pre-errs)
-         (let [config (:value cfg-res)
-               sources-catalog (:value sources-res)
-               manifest (:value citations-res)
-               ir-doc (:value ir-res)
-               ledgers (:value ledgers-res)
-               synth-lock (:value lock-res)
-               watch (:value watch-res)
-               strict? (resolve-strict? config opts)
-               graph-map-res (build-project-graph raw-project config sources-catalog manifest ir-doc synth-lock)]
-           (result/bind
-            graph-map-res
-            (fn [graph-map]
-              (let [graph-res (graph/validate-graph graph-map {:strict? strict?})]
-                (if (result/err? graph-res)
-                  graph-res
-                  (let [validated-graph (:value graph-res)]
-                    (result/ok
-                     {::loaded? true
-                      ::strict? strict?
-                      ::project-defaults (:defaults raw-project)
-                      :config config
-                      :sources-catalog sources-catalog
-                      :profiles (:profiles validated-graph)
-                      :works (:works validated-graph)
-                      :sources (:sources validated-graph)
-                      :witnesses (:witnesses validated-graph)
-                      :citations-manifest manifest
-                      :ir ir-doc
-                      :ledgers ledgers
-                      :synth-lock synth-lock
-                      :watch watch
-                      :graph validated-graph
-                      :all-citations (collect-all-citations manifest ir-doc)}))))))))))))
+     (result/let-ok [[config _ sources-catalog manifest ir-doc ledgers synth-lock watch]
+                     (result/collect
+                      [(result/bind (defaults/resolve-config (:defaults raw-project))
+                                    #(defaults/resolve-config % (:defaults opts)))
+                       (ir/validate-leaf-handlers (:leaf-handlers opts))
+                       (load-sources raw-project)
+                       (load-citations-manifest raw-project)
+                       (load-ir-document raw-project opts)
+                       (load-ledgers raw-project opts)
+                       (load-synth-lock raw-project)
+                       (load-watch raw-project)])
+                     :let [strict? (resolve-strict? config opts)]
+                     graph-map (build-project-graph raw-project config sources-catalog manifest ir-doc synth-lock)
+                     validated-graph (graph/validate-graph graph-map {:strict? strict?})]
+       (result/ok
+        {::loaded? true
+         ::strict? strict?
+         ::project-defaults (:defaults raw-project)
+         :config config
+         :sources-catalog sources-catalog
+         :profiles (:profiles validated-graph)
+         :works (:works validated-graph)
+         :sources (:sources validated-graph)
+         :witnesses (:witnesses validated-graph)
+         :citations-manifest manifest
+         :ir ir-doc
+         :ledgers ledgers
+         :synth-lock synth-lock
+         :watch watch
+         :graph validated-graph
+         :all-citations (collect-all-citations manifest ir-doc)})))))
 
 (defn- scrub-for-project
   [proj data show-private]
@@ -532,6 +468,64 @@
                       project)
                     opts))))
 
+(defn- with-project
+  [project opts f]
+  (catch-containment
+   #(result/bind (ensure-loaded project opts) f)))
+
+(defn- eval-project-drift
+  [proj opts {:keys [citations source-store strict? watch-gaps? show-private no-suppress?]}]
+  (let [config (:config proj)
+        fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
+        eff-watch-gaps? (if (some? watch-gaps?)
+                          watch-gaps?
+                          (if (contains? opts :watch-gaps?)
+                            (:watch-gaps? opts)
+                            (get-in config [:drift :watch_gaps] true)))]
+    (drift/evaluate-drift
+     (if (some? citations) citations (:all-citations proj))
+     {:sources (when (seq (:sources proj)) (:sources proj))
+      :profiles (:profiles proj)
+      :base-profiles (get-in config [:drift :profiles])
+      :source-store (if (some? source-store)
+                      source-store
+                      (adapt-source-store (:source-store opts)))
+      :watch (or (:watch opts) (:watch proj))
+      :source-inventory (if (false? watch-gaps?) {} (adapt-source-inventory opts))
+      :strict? (if (some? strict?) strict? (resolve-strict? config opts))
+      :fail-on fail-on
+      :watch-gaps? eff-watch-gaps?
+      :check-mode (resolve-check-mode config opts)
+      :no-suppress? (if (some? no-suppress?) no-suppress? (boolean (:no-suppress? opts)))
+      :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+      :show-private (if (some? show-private) show-private (resolve-show-private config opts))
+      :parser (resolve-parser opts)})))
+
+(def ^:private empty-synth-result
+  {:fresh? true
+   :results []
+   :outputs {}
+   :summary {:total 0
+             :fresh 0
+             :stale-inputs 0
+             :stale-prompt 0
+             :stale-config 0
+             :missing-lock 0
+             :corrupt-output 0}})
+
+(defn- empty-project-context
+  [proj ledger-results]
+  {:tree []
+   :records []
+   :collapsed_ids []
+   :omitted_by_renderer []
+   :synth_nodes []
+   :works (:works proj)
+   :sources (:sources proj)
+   :witnesses (:witnesses proj)
+   :synth empty-synth-result
+   :ledgers ledger-results})
+
 (defn drift
   "Evaluates 4-state citation drift and `:watch` gaps offline against the
   injected `:source-store`, returning a validated `:citena/DriftReport` inside
@@ -542,37 +536,13 @@
   ([project]
    (drift project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [config (:config proj)
-               strict? (resolve-strict? config opts)
-               show-private (resolve-show-private config opts)
-               fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
-               watch-gaps? (if (contains? opts :watch-gaps?)
-                             (:watch-gaps? opts)
-                             (get-in config [:drift :watch_gaps] true))
-               report (drift/evaluate-drift
-                       (:all-citations proj)
-                       {:sources (when (seq (:sources proj)) (:sources proj))
-                        :profiles (:profiles proj)
-                        :base-profiles (get-in config [:drift :profiles])
-                        :source-store (adapt-source-store (:source-store opts))
-                        :watch (or (:watch opts) (:watch proj))
-                        :source-inventory (adapt-source-inventory opts)
-                        :strict? strict?
-                        :fail-on fail-on
-                        :watch-gaps? watch-gaps?
-                        :check-mode (resolve-check-mode config opts)
-                        :no-suppress? (boolean (:no-suppress? opts))
-                        :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-                        :show-private show-private
-                        :parser (resolve-parser opts)})]
-           (result/map-ok
-            (schema/validate :citena/DriftReport report)
-            #(scrub-for-project proj % show-private)))))))))
+   (with-project project opts
+     (fn [proj]
+       (let [show-private (resolve-show-private (:config proj) opts)
+             report (eval-project-drift proj opts {:show-private show-private})]
+         (result/map-ok
+          (schema/validate :citena/DriftReport report)
+          #(scrub-for-project proj % show-private)))))))
 
 (defn recover
   "Proposes isolated, non-mutating heuristic re-anchor candidates for drifted
@@ -581,112 +551,105 @@
   ([project]
    (recover project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [config (:config proj)
-               show-private (resolve-show-private config opts)
-               parser (resolve-parser opts)
-               store (adapt-source-store (:source-store opts))
-               sources (:sources proj)
-               max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-               policy-opts {:profiles (:profiles proj)
-                            :base-profiles (get-in config [:drift :profiles])
-                            :max-ignore-span-chars max-ignore-span-chars}
-               drift-report (drift/evaluate-drift
-                             (:all-citations proj)
-                             (merge policy-opts
-                                    {:sources (when (seq sources) sources)
-                                     :source-store store
-                                     :strict? false
-                                     :watch-gaps? false
-                                     :check-mode (resolve-check-mode config opts)
-                                     :show-private true
-                                     :parser parser}))
-               include-all? (true? (:all? opts))
-               target-source (:source-id opts)
-               target-citation (:citation-id opts)
-               selected (->> (map vector (:all-citations proj) (:results drift-report))
-                             (filter (fn [[cit item]]
-                                       (and (or include-all?
-                                                (= :quote-drift (:status item)))
-                                            (or (nil? target-source)
-                                                (= target-source (:source_id cit)))
-                                            (or (nil? target-citation)
-                                                (= target-citation (:citation_id cit)))))))
-               empty-proposal
-               (fn [cit item overlay default-reason]
-                 (privacy/redact-provenance
-                  (medley/assoc-some {:citation_id (:citation_id cit)
-                                      :source_id (or (:source_id overlay) (:source_id cit))
-                                      :status (:status item)
-                                      :reason (or (:reason item) default-reason)
-                                      :mutated false
-                                      :candidates []}
-                                     :witness (:witness overlay))
-                  {:show-private show-private}))
-               proposals-res
-               (result/collect
-                (map (fn [[cit item]]
-                       (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
-                         (if (result/err? overlay-res)
-                           (result/ok (empty-proposal cit item nil (:reason item)))
-                           (let [overlay (:value overlay-res)
-                                 raw-source (when store
-                                              (store (:source_id overlay) (:path overlay) overlay))
-                                 span (:span overlay)
-                                 has-pattern? (boolean (or (seq (:pinned_text cit))
-                                                           (seq (:exact span))
-                                                           (and (seq (:start span))
-                                                                (seq (:end span)))))]
-                             (cond
-                               (nil? raw-source)
-                               (result/ok (empty-proposal cit item overlay :missing-file))
+   (with-project project opts
+     (fn [proj]
+       (let [config (:config proj)
+             show-private (resolve-show-private config opts)
+             parser (resolve-parser opts)
+             store (adapt-source-store (:source-store opts))
+             sources (:sources proj)
+             max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+             policy-opts {:profiles (:profiles proj)
+                          :base-profiles (get-in config [:drift :profiles])
+                          :max-ignore-span-chars max-ignore-span-chars}
+             drift-report (eval-project-drift proj opts
+                                              {:source-store store
+                                               :strict? false
+                                               :watch-gaps? false
+                                               :no-suppress? false
+                                               :show-private true})
+             include-all? (true? (:all? opts))
+             target-source (:source-id opts)
+             target-citation (:citation-id opts)
+             selected (->> (map vector (:all-citations proj) (:results drift-report))
+                           (filter (fn [[cit item]]
+                                     (and (or include-all?
+                                              (= :quote-drift (:status item)))
+                                          (or (nil? target-source)
+                                              (= target-source (:source_id cit)))
+                                          (or (nil? target-citation)
+                                              (= target-citation (:citation_id cit)))))))
+             empty-proposal
+             (fn [cit item overlay default-reason]
+               (privacy/redact-provenance
+                (medley/assoc-some {:citation_id (:citation_id cit)
+                                    :source_id (or (:source_id overlay) (:source_id cit))
+                                    :status (:status item)
+                                    :reason (or (:reason item) default-reason)
+                                    :mutated false
+                                    :candidates []}
+                                   :witness (:witness overlay))
+                {:show-private show-private}))
+             proposals-res
+             (result/collect
+              (map (fn [[cit item]]
+                     (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
+                       (if (result/err? overlay-res)
+                         (result/ok (empty-proposal cit item nil (:reason item)))
+                         (let [overlay (:value overlay-res)
+                               raw-source (when store
+                                            (store (:source_id overlay) (:path overlay) overlay))
+                               span (:span overlay)
+                               has-pattern? (boolean (or (seq (:pinned_text cit))
+                                                         (seq (:exact span))
+                                                         (and (seq (:start span))
+                                                              (seq (:end span)))))]
+                           (cond
+                             (nil? raw-source)
+                             (result/ok (empty-proposal cit item overlay :missing-file))
 
-                               (not has-pattern?)
-                               (result/ok (empty-proposal cit item overlay (:reason item)))
+                             (not has-pattern?)
+                             (result/ok (empty-proposal cit item overlay (:reason item)))
 
-                               :else
-                               (let [prop-res
-                                     (recovery/propose-candidates
-                                      raw-source
-                                      (medley/assoc-some {:path (:path overlay)
-                                                          :witness (:witness overlay)
-                                                          :container (:container overlay)
-                                                          :span (:span overlay)}
-                                                         :output_scope (:output_scope overlay)
-                                                         :pinned_quote (:pinned_text cit))
-                                      (medley/assoc-some {:parser parser
-                                                          :show-private show-private
-                                                          :effective-policy (:effective_policy overlay)
-                                                          :max-ignore-span-chars max-ignore-span-chars}
-                                                         :max-candidates (:max-candidates opts)
-                                                         :match-threshold (:match-threshold opts)
-                                                         :match-distance (:match-distance opts)))]
-                                 (if (and (result/err? prop-res)
-                                          (= "scope" (some-> prop-res :errors first :code namespace)))
-                                   (result/ok (empty-proposal cit item overlay (:reason item)))
-                                   (result/map-ok
-                                    prop-res
-                                    (fn [prop-val]
-                                      (privacy/redact-provenance
-                                       (medley/assoc-some {:citation_id (:citation_id cit)
-                                                           :source_id (:source_id overlay)
-                                                           :status (:status item)
-                                                           :reason (:reason item)
-                                                           :mutated false
-                                                           :candidates (:candidates prop-val)}
-                                                          :witness (:witness overlay))
-                                       {:show-private show-private}))))))))))
-                     selected))]
-           (result/map-ok proposals-res
-                          (fn [proposals]
-                            (scrub-for-project proj
-                                               {:mutated false
-                                                :proposals proposals}
-                                               show-private))))))))))
+                             :else
+                             (let [prop-res
+                                   (recovery/propose-candidates
+                                    raw-source
+                                    (medley/assoc-some {:path (:path overlay)
+                                                        :witness (:witness overlay)
+                                                        :container (:container overlay)
+                                                        :span (:span overlay)}
+                                                       :output_scope (:output_scope overlay)
+                                                       :pinned_quote (:pinned_text cit))
+                                    (medley/assoc-some {:parser parser
+                                                        :show-private show-private
+                                                        :effective-policy (:effective_policy overlay)
+                                                        :max-ignore-span-chars max-ignore-span-chars}
+                                                       :max-candidates (:max-candidates opts)
+                                                       :match-threshold (:match-threshold opts)
+                                                       :match-distance (:match-distance opts)))]
+                               (if (and (result/err? prop-res)
+                                        (= "scope" (some-> prop-res :errors first :code namespace)))
+                                 (result/ok (empty-proposal cit item overlay (:reason item)))
+                                 (result/map-ok
+                                  prop-res
+                                  (fn [prop-val]
+                                    (privacy/redact-provenance
+                                     (medley/assoc-some {:citation_id (:citation_id cit)
+                                                         :source_id (:source_id overlay)
+                                                         :status (:status item)
+                                                         :reason (:reason item)
+                                                         :mutated false
+                                                         :candidates (:candidates prop-val)}
+                                                        :witness (:witness overlay))
+                                     {:show-private show-private}))))))))))
+                   selected))]
+         (result/map-ok proposals-res
+                        (fn [proposals]
+                          (scrub-for-project proj
+                                             {:mutated false
+                                              :proposals proposals}
+                                             show-private))))))))
 
 (defn- assoc-excerpt-keys
   [excerpts cit value]
@@ -700,49 +663,45 @@
 (defn- resolve-transclude-excerpts
   [proj store parser base-excerpts lenient?]
   (let [sources (:sources proj)
+        max-ignore-span-chars (get-in (:config proj) [:limits :max_ignore_span_chars])
+        overlay-opts {:profiles (:profiles proj)
+                      :base-profiles (get-in (:config proj) [:drift :profiles])
+                      :max-ignore-span-chars max-ignore-span-chars}
         transcludes (filter #(and (= :transclude (:mode %))
                                   (not (#{:omitted :rejected :superseded} (:disposition %))))
                             (:all-citations proj))]
     (if (or (nil? store) (empty? transcludes))
       (result/ok (or base-excerpts {}))
       (reduce (fn [acc cit]
-                (result/bind
-                 acc
-                 (fn [excerpts]
-                   (let [primary-key (or (:id cit) (:citation_id cit) (:source_id cit))]
-                     (if (and (some? primary-key) (contains? excerpts primary-key))
-                       (result/ok excerpts)
-                       (let [max-ignore-span-chars (get-in (:config proj) [:limits :max_ignore_span_chars])
-                             overlay-res (drift/merge-source-overlay
-                                          (when (seq sources) sources)
-                                          cit
-                                          {:profiles (:profiles proj)
-                                           :base-profiles (get-in (:config proj) [:drift :profiles])
-                                           :max-ignore-span-chars max-ignore-span-chars})]
-                         (if (result/err? overlay-res)
-                           (result/ok excerpts)
-                           (let [overlay (:value overlay-res)
-                                 raw (store (:source_id overlay) (:path overlay) overlay)]
-                             (if (or (nil? raw)
-                                     (and (nil? (:span overlay))
-                                          (nil? (:output_scope overlay))))
-                               (result/ok excerpts)
-                               (let [anchor-res (anchor/resolve-anchor
-                                                 raw
-                                                 {:output_scope (:output_scope overlay)
-                                                  :container (:container overlay)
-                                                  :span (:span overlay)}
-                                                 (cond-> {:parser parser
-                                                          :max-ignore-span-chars max-ignore-span-chars}
-                                                   (seq (get-in overlay [:effective_policy :ignore_spans]))
-                                                   (assoc :ignore-spans (get-in overlay [:effective_policy :ignore_spans]))))]
-                                 (if (result/err? anchor-res)
-                                   (if lenient?
-                                     (let [fallback (or (:quote cit) (:pinned_text cit) "")]
-                                       (result/ok (assoc-excerpt-keys excerpts cit fallback)))
-                                     anchor-res)
-                                   (let [q (:quote (:value anchor-res))]
-                                     (result/ok (assoc-excerpt-keys excerpts cit q))))))))))))))
+                (result/let-ok [excerpts acc]
+                  (let [primary-key (or (:id cit) (:citation_id cit) (:source_id cit))]
+                    (if (and (some? primary-key) (contains? excerpts primary-key))
+                      (result/ok excerpts)
+                      (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit overlay-opts)]
+                        (if (result/err? overlay-res)
+                          (result/ok excerpts)
+                          (let [overlay (:value overlay-res)
+                                raw (store (:source_id overlay) (:path overlay) overlay)]
+                            (if (or (nil? raw)
+                                    (and (nil? (:span overlay))
+                                         (nil? (:output_scope overlay))))
+                              (result/ok excerpts)
+                              (let [anchor-res (anchor/resolve-anchor
+                                                raw
+                                                (select-keys overlay [:output_scope :container :span])
+                                                (cond-> {:parser parser
+                                                         :max-ignore-span-chars max-ignore-span-chars}
+                                                  (seq (get-in overlay [:effective_policy :ignore_spans]))
+                                                  (assoc :ignore-spans (get-in overlay [:effective_policy :ignore_spans]))))]
+                                (cond
+                                  (result/ok? anchor-res)
+                                  (result/ok (assoc-excerpt-keys excerpts cit (:quote (:value anchor-res))))
+
+                                  lenient?
+                                  (result/ok (assoc-excerpt-keys excerpts cit
+                                                                 (or (:quote cit) (:pinned_text cit) "")))
+
+                                  :else anchor-res))))))))))
               (result/ok (or base-excerpts {}))
               transcludes))))
 
@@ -770,52 +729,42 @@
            parser (resolve-parser opts)
            store (adapt-source-store (:source-store opts))
            show-private (resolve-show-private config opts)]
-       (result/bind
-        (resolve-transclude-excerpts proj store parser (:excerpts opts) lenient-excerpts?)
-        (fn [excerpts]
-          (let [base-opts (cond-> {:excerpts excerpts
-                                   :leaf-handlers (or (:leaf-handlers opts) {})
-                                   :extension-keys (:extension-keys opts)
-                                   :known-refs (:known-refs opts)
-                                   :node-classifier (:node-classifier opts)
-                                   :ctx (or (:ctx opts) {})
-                                   :include-agent-reasons? (true? (:include-agent-reasons? opts))
-                                   :base-level (or (:base-level opts) 1)
-                                   :overflow (or (:overflow opts) :clamp)
-                                   :normalize-atx? (true? (:normalize-atx? opts))
-                                   :synth-outputs {}
-                                   :require-synth? false
-                                   :show-private show-private
-                                   :parser parser})]
-            (result/bind
-             (compose/assemble (:ir proj) base-opts)
-             (fn [pass1]
-               (result/bind
-                (synth/verify-lock (:synth_nodes pass1)
-                                   (:synth-lock proj)
-                                   {:sources (:sources proj)
-                                    :witnesses (:witnesses proj)
-                                    :show-private show-private})
-                (fn [synth-res]
-                  (result/bind
-                   (evaluate-project-ledgers proj opts)
-                   (fn [ledger-results]
-                     (result/bind
-                      (if (and (seq (:synth_nodes pass1))
-                               (or (seq (:outputs synth-res)) require-synth?))
-                        (compose/assemble (:ir proj)
-                                          (assoc base-opts
-                                                 :synth-outputs (:outputs synth-res)
-                                                 :require-synth? (boolean require-synth?)))
-                        (result/ok pass1))
-                      (fn [assembled]
-                        (result/ok
-                         (assoc assembled
-                                :works (:works proj)
-                                :sources (:sources proj)
-                                :witnesses (:witnesses proj)
-                                :synth synth-res
-                                :ledgers ledger-results)))))))))))))))))
+       (result/let-ok [excerpts (resolve-transclude-excerpts proj store parser (:excerpts opts) lenient-excerpts?)
+                       :let [base-opts {:excerpts excerpts
+                                        :leaf-handlers (or (:leaf-handlers opts) {})
+                                        :extension-keys (:extension-keys opts)
+                                        :known-refs (:known-refs opts)
+                                        :node-classifier (:node-classifier opts)
+                                        :ctx (or (:ctx opts) {})
+                                        :include-agent-reasons? (true? (:include-agent-reasons? opts))
+                                        :base-level (or (:base-level opts) 1)
+                                        :overflow (or (:overflow opts) :clamp)
+                                        :normalize-atx? (true? (:normalize-atx? opts))
+                                        :synth-outputs {}
+                                        :require-synth? false
+                                        :show-private show-private
+                                        :parser parser}]
+                       pass1 (compose/assemble (:ir proj) base-opts)
+                       synth-res (synth/verify-lock (:synth_nodes pass1)
+                                                    (:synth-lock proj)
+                                                    {:sources (:sources proj)
+                                                     :witnesses (:witnesses proj)
+                                                     :show-private show-private})
+                       ledger-results (evaluate-project-ledgers proj opts)
+                       assembled (if (and (seq (:synth_nodes pass1))
+                                          (or (seq (:outputs synth-res)) require-synth?))
+                                   (compose/assemble (:ir proj)
+                                                     (assoc base-opts
+                                                            :synth-outputs (:outputs synth-res)
+                                                            :require-synth? (boolean require-synth?)))
+                                   (result/ok pass1))]
+         (result/ok
+          (assoc assembled
+                 :works (:works proj)
+                 :sources (:sources proj)
+                 :witnesses (:witnesses proj)
+                 :synth synth-res
+                 :ledgers ledger-results)))))))
 
 (defn compose
   "Deterministically composes the project's IR tree with `:leaf-handlers`,
@@ -824,11 +773,8 @@
   ([project]
    (compose project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       #(assemble-with-synth % opts (boolean (:require-synth? opts))))))))
+   (with-project project opts
+     #(assemble-with-synth % opts (boolean (:require-synth? opts))))))
 
 (defn build
   "Composes and emits the deterministic `{relative-path -> utf8-content}` map
@@ -837,62 +783,39 @@
   ([project]
    (build project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [config (:config proj)
-               show-private (resolve-show-private config opts)
-               require-synth? (if (contains? opts :require-synth?)
-                                (boolean (:require-synth? opts))
-                                true)
-               emit-opts (medley/assoc-some {:primary-output (:primary-output opts)
-                                             :emit-primary? (if (contains? opts :emit-primary?)
-                                                              (boolean (:emit-primary? opts))
+   (with-project project opts
+     (fn [proj]
+       (let [show-private (resolve-show-private (:config proj) opts)
+             require-synth? (if (contains? opts :require-synth?)
+                              (boolean (:require-synth? opts))
+                              true)
+             emit-opts (medley/assoc-some {:primary-output (:primary-output opts)
+                                           :emit-primary? (if (contains? opts :emit-primary?)
+                                                            (boolean (:emit-primary? opts))
+                                                            true)
+                                           :emit-rationale? (if (contains? opts :emit-rationale?)
+                                                              (boolean (:emit-rationale? opts))
                                                               true)
-                                             :emit-rationale? (if (contains? opts :emit-rationale?)
-                                                                (boolean (:emit-rationale? opts))
-                                                                true)
-                                             :emit-provenance? (if (contains? opts :emit-provenance?)
-                                                                 (boolean (:emit-provenance? opts))
-                                                                 true)
-                                             :projectors (or (:projectors opts) [])
-                                             :show-private show-private
-                                             :parser (resolve-parser opts)}
-                                            :rationale-path (:rationale-path opts)
-                                            :provenance-path (:provenance-path opts))]
-           (if (some? (:ir proj))
-             (result/bind
-              (assemble-with-synth proj opts require-synth?)
-              (fn [resolved-ctx]
-                (result/bind
-                 (emit/emit resolved-ctx emit-opts)
-                 (fn [files]
-                   (result/ok {:files files
-                               :context resolved-ctx
-                               :synth (:synth resolved-ctx)
-                               :ledgers (:ledgers resolved-ctx)})))))
-             (result/bind
-              (evaluate-project-ledgers proj opts)
-              (fn [ledger-results]
-                (let [empty-ctx {:tree []
-                                 :records []
-                                 :collapsed_ids []
-                                 :omitted_by_renderer []
-                                 :synth_nodes []
-                                 :works (:works proj)
-                                 :sources (:sources proj)
-                                 :witnesses (:witnesses proj)
-                                 :synth {:fresh? true :results [] :outputs {} :summary {:total 0}}
-                                 :ledgers ledger-results}]
-                  (result/bind
-                   (emit/emit empty-ctx (assoc emit-opts :emit-primary? false))
-                   (fn [files]
-                     (result/ok {:files files
-                                 :context empty-ctx
-                                 :synth (:synth empty-ctx)
-                                 :ledgers ledger-results}))))))))))))))
+                                           :emit-provenance? (if (contains? opts :emit-provenance?)
+                                                               (boolean (:emit-provenance? opts))
+                                                               true)
+                                           :projectors (or (:projectors opts) [])
+                                           :show-private show-private
+                                           :parser (resolve-parser opts)}
+                                          :rationale-path (:rationale-path opts)
+                                          :provenance-path (:provenance-path opts))
+             has-ir? (some? (:ir proj))]
+         (result/let-ok [resolved-ctx (if has-ir?
+                                        (assemble-with-synth proj opts require-synth?)
+                                        (result/map-ok (evaluate-project-ledgers proj opts)
+                                                       #(empty-project-context proj %)))
+                         files (emit/emit resolved-ctx
+                                          (cond-> emit-opts
+                                            (not has-ir?) (assoc :emit-primary? false)))]
+           (result/ok {:files files
+                       :context resolved-ctx
+                       :synth (:synth resolved-ctx)
+                       :ledgers (:ledgers resolved-ctx)})))))))
 
 (defn- filter-synth-nodes
   [synth-nodes node-ids]
@@ -907,24 +830,18 @@
   ([project]
    (synth-plan project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (result/bind
-          (assemble-with-synth proj opts false true)
-          (fn [resolved-ctx]
-            (let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
-                  show-private (resolve-show-private (:config proj) opts)]
-              (result/map-ok
-               (synth/plan-synthesis nodes
-                                     (:synth-lock proj)
-                                     {:sources (:sources proj)
-                                      :witnesses (:witnesses proj)
-                                      :previous-inputs (or (:previous-inputs opts) {})
-                                      :show-private show-private})
-               #(scrub-for-project proj % show-private)))))))))))
+   (with-project project opts
+     (fn [proj]
+       (result/let-ok [resolved-ctx (assemble-with-synth proj opts false true)
+                       :let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
+                             show-private (resolve-show-private (:config proj) opts)]
+                       plan (synth/plan-synthesis nodes
+                                                  (:synth-lock proj)
+                                                  {:sources (:sources proj)
+                                                   :witnesses (:witnesses proj)
+                                                   :previous-inputs (or (:previous-inputs opts) {})
+                                                   :show-private show-private})]
+         (result/ok (scrub-for-project proj plan show-private)))))))
 
 (defn synth-lock
   "Runs the caller-supplied `:synthesizer` adapter for non-`:fresh` (or
@@ -933,27 +850,20 @@
   ([project]
    (synth-lock project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (result/bind
-          (assemble-with-synth proj opts false)
-          (fn [resolved-ctx]
-            (let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
-                  show-private (resolve-show-private (:config proj) opts)]
-              (result/map-ok
-               (synth/run-synthesis nodes
-                                    (:synth-lock proj)
-                                    (:synthesizer opts)
-                                    {:sources (:sources proj)
-                                     :witnesses (:witnesses proj)
-                                     :force? (boolean (:force? opts))
-                                     :show-private show-private})
-               (fn [res]
-                 (let [scrubbed (scrub-for-project proj res show-private)]
-                   (assoc scrubbed :lock-json (synth/canonical-lock-json (:lock scrubbed)))))))))))))))
+   (with-project project opts
+     (fn [proj]
+       (result/let-ok [resolved-ctx (assemble-with-synth proj opts false)
+                       :let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
+                             show-private (resolve-show-private (:config proj) opts)]
+                       res (synth/run-synthesis nodes
+                                                (:synth-lock proj)
+                                                (:synthesizer opts)
+                                                {:sources (:sources proj)
+                                                 :witnesses (:witnesses proj)
+                                                 :force? (boolean (:force? opts))
+                                                 :show-private show-private})]
+         (let [scrubbed (scrub-for-project proj res show-private)]
+           (result/ok (assoc scrubbed :lock-json (synth/canonical-lock-json (:lock scrubbed))))))))))
 
 (defn- ledger-has-failure?
   [ledger-res strict?]
@@ -961,6 +871,9 @@
     (or (pos? (:changed summary 0))
         (pos? (:expired summary 0))
         (and strict? (pos? (:inconclusive summary 0))))))
+
+(def ^:private drift-failure-status-order
+  [:quote-drift :context-drift :ambient-update :unanchored :fresh])
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
@@ -975,117 +888,66 @@
   ([project]
    (verify project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [public-res (if (true? (:public-only? opts))
-                            (graph/check-public-only (:graph proj))
-                            (result/ok (:graph proj)))]
-           (if (result/err? public-res)
-             public-res
-             (let [config (:config proj)
-                   strict? (resolve-strict? config opts)
-                   show-private (resolve-show-private config opts)
-                   skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
-                   fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
-                   watch-gaps? (if (contains? opts :watch-gaps?)
-                                 (:watch-gaps? opts)
-                                 (get-in config [:drift :watch_gaps] true))
-                   drift-report (drift/evaluate-drift
-                                 (if skip-drift? [] (:all-citations proj))
-                                 {:sources (when (seq (:sources proj)) (:sources proj))
-                                  :profiles (:profiles proj)
-                                  :base-profiles (get-in config [:drift :profiles])
-                                  :source-store (adapt-source-store (:source-store opts))
-                                  :watch (or (:watch opts) (:watch proj))
-                                  :source-inventory (adapt-source-inventory opts)
-                                  :strict? strict?
-                                  :fail-on fail-on
-                                  :watch-gaps? watch-gaps?
-                                  :check-mode (resolve-check-mode config opts)
-                                  :no-suppress? (boolean (:no-suppress? opts))
-                                  :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-                                  :show-private show-private
-                                  :parser (resolve-parser opts)})
-                   flat-ir-nodes (when-let [ir-doc (:ir proj)]
-                                   (map :node (ir/flatten-nodes ir-doc)))
-                   unused (graph/unused-witnesses
-                           (:graph proj)
-                           {:show-private show-private
-                            :ledgers (:ledgers proj)
-                            :extra-citations (get-in proj [:ir :citations])
-                            :extra-source-ids (keep :source_id flat-ir-nodes)
-                            :extra-witness-ids (keep :witness_id flat-ir-nodes)})
-                   synth-and-ledgers-res
-                   (if (some? (:ir proj))
-                     (result/map-ok
-                      (assemble-with-synth proj opts false true)
-                      (fn [resolved-ctx]
-                        {:synth (:synth resolved-ctx)
-                         :ledgers (:ledgers resolved-ctx)}))
-                     (result/map-ok
-                      (evaluate-project-ledgers proj opts)
-                      (fn [ledgers]
-                        {:synth {:fresh? true
-                                 :results []
-                                 :outputs {}
-                                 :summary {:total 0
-                                           :fresh 0
-                                           :stale-inputs 0
-                                           :stale-prompt 0
-                                           :stale-config 0
-                                           :missing-lock 0
-                                           :corrupt-output 0}}
-                         :ledgers ledgers})))]
-               (result/bind
-                synth-and-ledgers-res
-                (fn [{:keys [synth ledgers]}]
-                  (let [failed-drift-statuses (into #{}
-                                                    (keep #(when (:failed %) (:status %)))
-                                                    (:results drift-report))
-                        drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0))
-                                          (and strict?
-                                               (pos? (get-in drift-report [:summary :watch_gaps] 0))))
-                        synth-failed? (not (true? (:fresh? synth)))
-                        ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
-                        unused-failed? (and strict? (boolean (seq unused)))
-                        passed? (not (or drift-failed? synth-failed? ledger-failed? unused-failed?))
-                        failures (cond-> []
-                                   (contains? failed-drift-statuses :quote-drift)
-                                   (conj :quote-drift)
-                                   (contains? failed-drift-statuses :context-drift)
-                                   (conj :context-drift)
-                                   (contains? failed-drift-statuses :ambient-update)
-                                   (conj :ambient-update)
-                                   (contains? failed-drift-statuses :unanchored)
-                                   (conj :unanchored)
-                                   (contains? failed-drift-statuses :fresh)
-                                   (conj :fresh)
-                                   (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
-                                   (conj :watch-gaps)
-                                   synth-failed? (conj :stale-synth)
-                                   (some #(pos? (get-in % [:summary :changed] 0)) ledgers)
-                                   (conj :ledger-changed)
-                                   (some #(pos? (get-in % [:summary :expired] 0)) ledgers)
-                                   (conj :ledger-expired)
-                                   (and strict? (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers))
-                                   (conj :ledger-inconclusive)
-                                   unused-failed? (conj :unused-witnesses))
-                        payload {:passed? passed?
-                                 :strict? strict?
-                                 :drift_skipped? skip-drift?
-                                 :exit_code (if passed? 0 1)
-                                 :failures failures
-                                 :unused_witnesses unused
-                                 :drift drift-report
-                                 :synth synth
-                                 :ledgers ledgers}]
-                    (result/ok
-                     (scrub-for-project proj
-                                        (privacy/redact-provenance payload {:show-private show-private})
-                                        show-private))))))))))))))
+   (with-project project opts
+     (fn [proj]
+       (result/let-ok [_ (if (true? (:public-only? opts))
+                           (graph/check-public-only (:graph proj))
+                           (result/ok (:graph proj)))
+                       :let [config (:config proj)
+                             strict? (resolve-strict? config opts)
+                             show-private (resolve-show-private config opts)
+                             skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
+                             drift-report (eval-project-drift
+                                           proj opts
+                                           {:citations (when skip-drift? [])
+                                            :strict? strict?
+                                            :show-private show-private})
+                             flat-ir-nodes (when-let [ir-doc (:ir proj)]
+                                             (map :node (ir/flatten-nodes ir-doc)))
+                             unused (graph/unused-witnesses
+                                     (:graph proj)
+                                     {:show-private show-private
+                                      :ledgers (:ledgers proj)
+                                      :extra-citations (get-in proj [:ir :citations])
+                                      :extra-source-ids (keep :source_id flat-ir-nodes)
+                                      :extra-witness-ids (keep :witness_id flat-ir-nodes)})]
+                       {:keys [synth ledgers]}
+                       (if (some? (:ir proj))
+                         (assemble-with-synth proj opts false true)
+                         (result/map-ok (evaluate-project-ledgers proj opts)
+                                        #(empty-project-context proj %)))]
+         (let [failed-drift-statuses (into #{}
+                                           (keep #(when (:failed %) (:status %)))
+                                           (:results drift-report))
+               watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
+               drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
+               synth-failed? (not (true? (:fresh? synth)))
+               ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
+               unused-failed? (and strict? (boolean (seq unused)))
+               passed? (not (or drift-failed? synth-failed? ledger-failed? unused-failed?))
+               extra-failure-checks
+               [[:watch-gaps watch-gaps?]
+                [:stale-synth synth-failed?]
+                [:ledger-changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
+                [:ledger-expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
+                [:ledger-inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
+                [:unused-witnesses unused-failed?]]
+               failures (into (filterv failed-drift-statuses drift-failure-status-order)
+                              (keep (fn [[code failed?]] (when failed? code)))
+                              extra-failure-checks)
+               payload {:passed? passed?
+                        :strict? strict?
+                        :drift_skipped? skip-drift?
+                        :exit_code (if passed? 0 1)
+                        :failures failures
+                        :unused_witnesses unused
+                        :drift drift-report
+                        :synth synth
+                        :ledgers ledgers}]
+           (result/ok
+            (scrub-for-project proj
+                               (privacy/redact-provenance payload {:show-private show-private})
+                               show-private))))))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or
@@ -1094,60 +956,45 @@
   ([project]
    (provenance project {}))
   ([project opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [query (or (:query opts) :report)
-               show-private (resolve-show-private (:config proj) opts)
-               redact-opts {:show-private show-private}
-               graph-map (:graph proj)]
-           (case query
-             (:clusters :author-clusters)
+   (with-project project opts
+     (fn [proj]
+       (let [query (or (:query opts) :report)
+             show-private (resolve-show-private (:config proj) opts)
+             redact-opts {:show-private show-private}
+             graph-map (:graph proj)]
+         (case query
+           (:clusters :author-clusters)
+           (result/ok (scrub-for-project proj
+                                         (graph/author-clusters graph-map redact-opts)
+                                         show-private))
+
+           (:frontier :first-party-frontier)
+           (result/ok (scrub-for-project proj
+                                         (graph/first-party-frontier graph-map redact-opts)
+                                         show-private))
+
+           :blast-radius
+           (if-let [target (:target opts)]
              (result/ok (scrub-for-project proj
-                                           (graph/author-clusters graph-map redact-opts)
+                                           (graph/blast-radius graph-map target redact-opts)
                                            show-private))
+             (result/err :api/missing-target
+                         "blast-radius query requires :target"
+                         [:target]))
 
-             (:frontier :first-party-frontier)
-             (result/ok (scrub-for-project proj
-                                           (graph/first-party-frontier graph-map redact-opts)
-                                           show-private))
+           :report
+           (result/let-ok [ctx (if (some? (:ir proj))
+                                 (assemble-with-synth proj opts false)
+                                 (result/map-ok (evaluate-project-ledgers proj opts)
+                                                #(empty-project-context proj %)))
+                           valid-report (emit-prov/validate-report
+                                         (emit-prov/build-report ctx redact-opts))]
+             (result/ok {:report valid-report
+                         :json (emit-prov/render-report valid-report)}))
 
-             :blast-radius
-             (if-let [target (:target opts)]
-               (result/ok (scrub-for-project proj
-                                             (graph/blast-radius graph-map target redact-opts)
-                                             show-private))
-               (result/err :api/missing-target
-                           "blast-radius query requires :target"
-                           [:target]))
-
-             :report
-             (let [ctx-res (if (some? (:ir proj))
-                             (assemble-with-synth proj opts false)
-                             (result/map-ok
-                              (evaluate-project-ledgers proj opts)
-                              (fn [ledgers]
-                                {:works (:works proj)
-                                 :sources (:sources proj)
-                                 :witnesses (:witnesses proj)
-                                 :records []
-                                 :synth_nodes []
-                                 :ledgers ledgers})))]
-               (result/bind
-                ctx-res
-                (fn [ctx]
-                  (let [report (emit-prov/build-report ctx redact-opts)]
-                    (result/map-ok
-                     (emit-prov/validate-report report)
-                     (fn [valid-report]
-                       {:report valid-report
-                        :json (str (hash/canonical-json valid-report) "\n")}))))))
-
-             (result/err :api/unknown-query
-                         (str "Unsupported provenance query: " (pr-str query))
-                         [:query])))))))))
+           (result/err :api/unknown-query
+                       (str "Unsupported provenance query: " (pr-str query))
+                       [:query])))))))
 
 (defn pairs
   "Returns deterministic claim-versus-pinned-source review pairs redacted via
@@ -1155,12 +1002,11 @@
   ([project]
    (pairs project {}))
   ([project opts]
-   (result/bind
-    (ensure-loaded project opts)
-    (fn [proj]
-      (let [show-private (resolve-show-private (:config proj) opts)
-            raw-pairs (graph/claim-source-pairs (:graph proj) {:show-private show-private})]
-        (result/ok (scrub-for-project proj raw-pairs show-private)))))))
+   (with-project project opts
+     (fn [proj]
+       (let [show-private (resolve-show-private (:config proj) opts)
+             raw-pairs (graph/claim-source-pairs (:graph proj) {:show-private show-private})]
+         (result/ok (scrub-for-project proj raw-pairs show-private)))))))
 
 (defn export-schemas
   "Returns the canonical offline Draft 2020-12 JSON Schema bundle as a sorted
@@ -1228,26 +1074,23 @@
   ([project candidate-input]
    (check-snapshot project candidate-input {}))
   ([project candidate-input opts]
-   (catch-containment
-    (fn []
-      (result/bind
-       (ensure-loaded project opts)
-       (fn [proj]
-         (let [config (:config proj)
-               show-private (resolve-show-private config opts)
-               res (snapshot/check-snapshot
-                    {:sources (:sources proj)
-                     :citations (:all-citations proj)
-                     :profiles (:profiles proj)
-                     :base-profiles (get-in config [:drift :profiles])}
-                    candidate-input
-                    (medley/assoc-some {:source-id (:source-id opts)
-                                        :kernel-only? (boolean (:kernel-only? opts))
-                                        :source-store (adapt-source-store (:source-store opts))
-                                        :show-private show-private
-                                        :max-file-bytes (get-in config [:limits :max_file_bytes])
-                                        :max-ast-nodes (get-in config [:limits :max_ast_nodes])
-                                        :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-                                        :parser (resolve-parser opts)}
-                                       :path (:path opts)))]
-           (result/map-ok res #(scrub-for-project proj % show-private)))))))))
+   (with-project project opts
+     (fn [proj]
+       (let [config (:config proj)
+             show-private (resolve-show-private config opts)
+             res (snapshot/check-snapshot
+                  {:sources (:sources proj)
+                   :citations (:all-citations proj)
+                   :profiles (:profiles proj)
+                   :base-profiles (get-in config [:drift :profiles])}
+                  candidate-input
+                  (medley/assoc-some {:source-id (:source-id opts)
+                                      :kernel-only? (boolean (:kernel-only? opts))
+                                      :source-store (adapt-source-store (:source-store opts))
+                                      :show-private show-private
+                                      :max-file-bytes (get-in config [:limits :max_file_bytes])
+                                      :max-ast-nodes (get-in config [:limits :max_ast_nodes])
+                                      :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+                                      :parser (resolve-parser opts)}
+                                     :path (:path opts)))]
+         (result/map-ok res #(scrub-for-project proj % show-private)))))))

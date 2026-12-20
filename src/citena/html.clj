@@ -219,23 +219,19 @@
   (let [lims (defaults/section :limits)
         byte-limit (if (some? max-file-bytes) max-file-bytes (:max_file_bytes lims))
         node-limit (if (some? max-ast-nodes) max-ast-nodes (:max_ast_nodes lims))]
-    (result/bind
-     (markdown/->utf8-bytes doc-input)
-     (fn [^bytes raw-bytes]
-       (result/bind
-        (markdown/decode-utf8 raw-bytes {:max-file-bytes byte-limit})
-        (fn [^String html-str]
-          (let [parser (doto (Parser/htmlParser)
-                         (.setTrackPosition true))
-                ^Document doc (Jsoup/parse html-str "" parser)]
-            (if (exceeds-dom-node-limit? doc node-limit)
-              (result/err :html/ast-too-large
-                          (str "Parsed HTML DOM exceeds max_ast_nodes limit of " node-limit)
-                          [:container])
-              (result/ok {:raw-bytes raw-bytes
-                          :html html-str
-                          :doc doc
-                          :byte-table (utf8/utf16->utf8-table html-str)})))))))))
+    (result/let-ok [{:keys [^bytes raw-bytes ^String text]}
+                    (markdown/decode-input doc-input {:max-file-bytes byte-limit})]
+      (let [parser (doto (Parser/htmlParser)
+                     (.setTrackPosition true))
+            ^Document doc (Jsoup/parse text "" parser)]
+        (if (exceeds-dom-node-limit? doc node-limit)
+          (result/err :html/ast-too-large
+                      (str "Parsed HTML DOM exceeds max_ast_nodes limit of " node-limit)
+                      [:container])
+          (result/ok {:raw-bytes raw-bytes
+                      :html text
+                      :doc doc
+                      :byte-table (utf8/utf16->utf8-table text)}))))))
 
 (defn parse-document
   "Parses UTF-8 HTML5 `doc-input` offline and in-memory via `org.jsoup/jsoup`,
@@ -286,12 +282,6 @@
             (recur (dec end))
             (subs s start end)))))))
 
-(defn- normalize-newlines
-  [^String s]
-  (-> s
-      (string/replace "\r\n" "\n")
-      (string/replace "\r" "\n")))
-
 (defn- strip-one-trailing-newline
   [^String s]
   (if (and (pos? (.length s)) (= \newline (.charAt s (dec (.length s)))))
@@ -318,7 +308,7 @@
                 :else nil))]
       (doseq [^Node child (.childNodes pre-el)]
         (walk-pre child))
-      (strip-one-trailing-newline (normalize-newlines (.toString sb))))))
+      (strip-one-trailing-newline (utf8/normalize-line-endings (.toString sb))))))
 
 (defn- contains-block-element?
   [^Element el]
@@ -341,7 +331,7 @@
   [^StringBuilder sb ^Node node]
   (cond
     (instance? TextNode node)
-    (.append sb (normalize-newlines (.getWholeText ^TextNode node)))
+    (.append sb (utf8/normalize-line-endings (.getWholeText ^TextNode node)))
 
     (or (instance? Comment node)
         (instance? DocumentType node)
@@ -442,7 +432,7 @@
         nil
 
         (instance? TextNode node)
-        (.append inline-buf (normalize-newlines (.getWholeText ^TextNode node)))
+        (.append inline-buf (utf8/normalize-line-endings (.getWholeText ^TextNode node)))
 
         (instance? Element node)
         (let [^Element el node
@@ -685,43 +675,41 @@
   ([doc-input container-spec]
    (inspect-containers doc-input container-spec {}))
   ([doc-input container-spec opts]
-   (result/bind
-    (validate-container-spec container-spec)
-    (fn [{:keys [selector-spec exclude-specs inherit-exclude]}]
-      (result/bind
-       (parse-html-document doc-input opts)
-       (fn [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}]
-         (let [^Evaluator sel-eval (:evaluator selector-spec)
-               sel-str (:selector selector-spec)
-               excl-strs (mapv :selector exclude-specs)
-               matches (.select doc sel-eval)
-               total (.size matches)
-               occurrences
-               (mapv (fn [zero-idx]
-                       (let [^Element el (.get matches (int zero-idx))
-                             occ (inc zero-idx)
-                             explicit-occ (when (> total 1) occ)
-                             extracted (extract-matched-element el sel-str excl-strs occ explicit-occ
-                                                                total inherit-exclude exclude-specs
-                                                                byte-table raw-bytes)]
-                         (if (result/ok? extracted)
-                           (assoc (:value extracted) :valid? true)
-                           (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-                             {:kind :html_element
-                              :address (canonical-address sel-str excl-strs explicit-occ total inherit-exclude)
-                              :selector sel-str
-                              :exclude excl-strs
-                              :occurrence occ
-                              :match-count total
-                              :byte-start b-start
-                              :byte-end b-end
-                              :valid? false
-                              :error (first (:errors extracted))}))))
-                     (range total))]
-           (result/ok {:selector sel-str
-                       :exclude excl-strs
-                       :match-count total
-                       :occurrences occurrences}))))))))
+   (result/let-ok [{:keys [selector-spec exclude-specs inherit-exclude]}
+                   (validate-container-spec container-spec)
+                   {:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}
+                   (parse-html-document doc-input opts)]
+     (let [^Evaluator sel-eval (:evaluator selector-spec)
+           sel-str (:selector selector-spec)
+           excl-strs (mapv :selector exclude-specs)
+           matches (.select doc sel-eval)
+           total (.size matches)
+           occurrences
+           (mapv (fn [zero-idx]
+                   (let [^Element el (.get matches (int zero-idx))
+                         occ (inc zero-idx)
+                         explicit-occ (when (> total 1) occ)
+                         extracted (extract-matched-element el sel-str excl-strs occ explicit-occ
+                                                            total inherit-exclude exclude-specs
+                                                            byte-table raw-bytes)]
+                     (if (result/ok? extracted)
+                       (assoc (:value extracted) :valid? true)
+                       (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
+                         {:kind :html_element
+                          :address (canonical-address sel-str excl-strs explicit-occ total inherit-exclude)
+                          :selector sel-str
+                          :exclude excl-strs
+                          :occurrence occ
+                          :match-count total
+                          :byte-start b-start
+                          :byte-end b-end
+                          :valid? false
+                          :error (first (:errors extracted))}))))
+                 (range total))]
+       (result/ok {:selector sel-str
+                   :exclude excl-strs
+                   :match-count total
+                   :occurrences occurrences})))))
 
 (defn- resolve-validated-container-from-doc
   [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}
@@ -790,12 +778,9 @@
   ([doc-input container-spec]
    (resolve-container doc-input container-spec {}))
   ([doc-input container-spec opts]
-   (result/bind
-    (validate-container-spec container-spec)
-    (fn [validated]
-      (result/bind
-       (parse-html-document doc-input opts)
-       #(resolve-validated-container-from-doc % validated))))))
+   (result/let-ok [validated (validate-container-spec container-spec)
+                   parsed (parse-html-document doc-input opts)]
+     (resolve-validated-container-from-doc parsed validated))))
 
 (defn render-document-text-from-doc
   "Strips non-content tags and HTML comments from a cloned `body` (or root

@@ -12,7 +12,7 @@
    (java.io ByteArrayOutputStream)
    (java.nio.charset StandardCharsets)
    (java.text Normalizer Normalizer$Form)
-   (java.util Locale)))
+   (java.util Arrays Locale)))
 
 (defprotocol MarkdownParser
   "Protocol implemented by concrete Markdown AST adapters."
@@ -53,11 +53,26 @@
      (utf8/decode-strict raw-bytes {:error-code :markdown/invalid-utf8
                                     :error-prefix "Input is not valid UTF-8"}))))
 
-(defn- space-or-tab-byte?
+(defn decode-input
+  "Converts `input` (UTF-8 string or `byte[]`) into raw UTF-8 bytes and strictly
+  decodes it under `opts`, returning `{:ok true :value {:raw-bytes :text}}`
+  while preserving `:markdown/*` error codes and explicit-`nil`
+  `:max-file-bytes` semantics."
+  ([input]
+   (decode-input input {}))
+  ([input opts]
+   (result/let-ok [^bytes raw-bytes (->utf8-bytes input)
+                   ^String text (decode-utf8 raw-bytes opts)]
+     (result/ok {:raw-bytes raw-bytes
+                 :text text}))))
+
+(defn space-or-tab-byte?
+  "Returns true when byte `b` is an ASCII space (`0x20`) or horizontal tab (`0x09`)."
   [b]
   (or (== b 0x20) (== b 0x09)))
 
-(defn- line-ending-byte?
+(defn line-ending-byte?
+  "Returns true when byte `b` is an ASCII LF (`0x0A`) or CR (`0x0D`)."
   [b]
   (or (== b 0x0A) (== b 0x0D)))
 
@@ -95,15 +110,15 @@
               [start e])))))))
 
 (defn slice-bytes
-  "Returns a freshly copied `byte[]` slice of `raw-bytes` in `[start, end)`."
+  "Returns a freshly copied `byte[]` slice of `raw-bytes` in `[start, end)`,
+  or an empty `byte[]` when the range is empty or out of bounds."
   [^bytes raw-bytes start end]
   (let [s (int start)
         e (int end)
-        len (max 0 (- e s))
-        out (byte-array len)]
-    (when (pos? len)
-      (System/arraycopy raw-bytes s out 0 len))
-    out))
+        n (alength raw-bytes)]
+    (if (or (<= e s) (< s 0) (> e n))
+      (byte-array 0)
+      (Arrays/copyOfRange raw-bytes s e))))
 
 (defn trim-container-bytes
   "Returns the canonically trimmed UTF-8 `byte[]` slice of `raw-bytes` in

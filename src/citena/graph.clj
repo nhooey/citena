@@ -5,6 +5,7 @@
   All query outputs attach resolved witness visibility metadata and pass
   through `citena.privacy/redact-provenance` unless `:show-private true`."
   (:require
+   [citena.dag :as dag]
    [citena.defaults :as defaults]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
@@ -277,15 +278,29 @@
   [graph citation]
   (resolve-citation-with-index (index-graph graph) citation))
 
+(def ^:private graph-map-fields
+  [[:works :graph/invalid-works "works must be a map"]
+   [:sources :graph/invalid-sources "sources must be a map"]
+   [:witnesses :graph/invalid-witnesses "witnesses must be a map"]
+   [:nodes :graph/invalid-nodes "nodes must be a map"]
+   [:synthesis_locks :graph/invalid-synthesis-locks "synthesis_locks must be a map"]
+   [:locks :graph/invalid-locks "locks must be a map"]])
+
+(defn- check-dangling-ids
+  [ids known-set code msg-prefix base-path]
+  (into []
+        (keep-indexed (fn [i id]
+                        (when-not (contains? known-set id)
+                          (result/error code (str msg-prefix id) (conj base-path i)))))
+        ids))
+
 (defn- validate-works
   [works]
   (into []
         (mapcat (fn [work-id]
                   (let [work (get works work-id)
-                        res (schema/validate :citena/Work work)
-                        schema-errs (if (result/err? res)
-                                      (:errors (result/map-error-path res [:works work-id]))
-                                      [])
+                        schema-errs (result/errors-at (schema/validate :citena/Work work)
+                                                      [:works work-id])
                         key-err (when (and (map? work)
                                            (some? (:work_id work))
                                            (not= work-id (:work_id work)))
@@ -300,10 +315,8 @@
   (into []
         (mapcat (fn [source-id]
                   (let [entry (get sources source-id)
-                        res (schema/validate :citena/SourceEntry entry)
-                        schema-errs (if (result/err? res)
-                                      (:errors (result/map-error-path res [:sources source-id]))
-                                      [])
+                        schema-errs (result/errors-at (schema/validate :citena/SourceEntry entry)
+                                                      [:sources source-id])
                         wid (get-in entry [:witness :work_id])
                         work-err (when (and (some? wid) (not (contains? works wid)))
                                    [(result/error :graph/dangling-work-id
@@ -328,10 +341,8 @@
   (into []
         (mapcat (fn [witness-id]
                   (let [w (get top-witnesses witness-id)
-                        res (schema/validate :citena/Witness w)
-                        schema-errs (if (result/err? res)
-                                      (:errors (result/map-error-path res [:witnesses witness-id]))
-                                      [])
+                        schema-errs (result/errors-at (schema/validate :citena/Witness w)
+                                                      [:witnesses witness-id])
                         wid (:work_id w)
                         work-err (when (and (some? wid) (not (contains? works wid)))
                                    [(result/error :graph/dangling-work-id
@@ -357,57 +368,6 @@
                                      (filter non-empty-string? (:traces_to c))))
                                  (:citations node)))]
     (vec (distinct (concat direct from-citations)))))
-
-(defn- canonicalize-cycle
-  "Rotates a cycle path `[a b c a]` to begin at its lexicographically smallest
-  node ID while preserving directed edge order."
-  [cycle-path]
-  (let [body (pop cycle-path)
-        n (count body)
-        min-idx (first (sort-by #(nth body %) (range n)))
-        rotated (into (subvec body min-idx) (subvec body 0 min-idx))]
-    (conj rotated (first rotated))))
-
-(defn- find-cycles
-  "Deterministically detects directed cycles in `traces_to` node edges and
-  returns a sorted vector of canonical exact cycle paths."
-  [nodes]
-  (let [sorted-ids (vec (sort (keys nodes)))
-        adj (into {}
-                  (map (fn [nid]
-                         [nid (vec (sort (filter #(contains? nodes %)
-                                                 (node-trace-targets (get nodes nid)))))]))
-                  sorted-ids)
-        dfs (fn dfs [node stack on-stack visited cycles]
-              (let [idx (count stack)
-                    stack' (conj stack node)
-                    on-stack' (assoc on-stack node idx)]
-                (loop [neighbors (get adj node)
-                       visited' visited
-                       cycles' cycles]
-                  (if-let [nxt (first neighbors)]
-                    (cond
-                      (contains? on-stack' nxt)
-                      (let [raw-cycle (conj (subvec stack' (get on-stack' nxt)) nxt)
-                            canon (canonicalize-cycle raw-cycle)]
-                        (recur (rest neighbors) visited' (conj cycles' canon)))
-
-                      (contains? visited' nxt)
-                      (recur (rest neighbors) visited' cycles')
-
-                      :else
-                      (let [[v-next c-next] (dfs nxt stack' on-stack' visited' cycles')]
-                        (recur (rest neighbors) v-next c-next)))
-                    [(conj visited' node) cycles']))))]
-    (loop [remaining sorted-ids
-           visited #{}
-           cycles #{}]
-      (if-let [nid (first remaining)]
-        (if (contains? visited nid)
-          (recur (rest remaining) visited cycles)
-          (let [[visited' cycles'] (dfs nid [] {} visited cycles)]
-            (recur (rest remaining) visited' cycles')))
-        (vec (sort cycles))))))
 
 (defn- validate-verification-status
   [node-id node citations strict?]
@@ -463,31 +423,23 @@
             field-errs (into []
                              (mapcat (fn [[field schema-key]]
                                        (if (contains? node field)
-                                         (let [res (schema/validate schema-key (get node field))]
-                                           (if (result/err? res)
-                                             (:errors (result/map-error-path res [:nodes node-id field]))
-                                             []))
+                                         (result/errors-at (schema/validate schema-key (get node field))
+                                                           [:nodes node-id field])
                                          [])))
                              node-schema-fields)
             trace-vec-errs (validate-id-vector (:traces_to node) [:nodes node-id :traces_to])
             dangling-trace-errs (if (empty? trace-vec-errs)
-                                  (into []
-                                        (keep-indexed (fn [i target]
-                                                        (when-not (contains? all-targets target)
-                                                          (result/error :graph/dangling-trace-id
-                                                                        (str "traces_to references unknown id: " target)
-                                                                        [:nodes node-id :traces_to i]))))
-                                        (:traces_to node))
+                                  (check-dangling-ids (:traces_to node) all-targets
+                                                      :graph/dangling-trace-id
+                                                      "traces_to references unknown id: "
+                                                      [:nodes node-id :traces_to])
                                   [])
             w-vec-errs (validate-id-vector (:witness_ids node) [:nodes node-id :witness_ids])
             dangling-w-errs (if (empty? w-vec-errs)
-                              (into []
-                                    (keep-indexed (fn [i wid]
-                                                    (when-not (contains? witnesses wid)
-                                                      (result/error :graph/dangling-witness-id
-                                                                    (str "Unknown witness_id: " wid)
-                                                                    [:nodes node-id :witness_ids i]))))
-                                    (:witness_ids node))
+                              (check-dangling-ids (:witness_ids node) witnesses
+                                                  :graph/dangling-witness-id
+                                                  "Unknown witness_id: "
+                                                  [:nodes node-id :witness_ids])
                               [])
             alt-errs (if (contains? node :rejected_alternatives)
                        (let [alts (:rejected_alternatives node)]
@@ -497,16 +449,14 @@
                                           [:nodes node-id :rejected_alternatives])]
                            (into []
                                  (mapcat (fn [[i alt]]
-                                           (let [res (schema/validate :citena/RejectedAlternative alt)]
+                                           (let [alt-path [:nodes node-id :rejected_alternatives i]
+                                                 res (schema/validate :citena/RejectedAlternative alt)]
                                              (if (result/err? res)
-                                               (:errors (result/map-error-path res [:nodes node-id :rejected_alternatives i]))
-                                               (into []
-                                                     (keep-indexed (fn [wi wid]
-                                                                     (when-not (contains? witnesses wid)
-                                                                       (result/error :graph/dangling-witness-id
-                                                                                     (str "Rejected alternative references unknown witness_id: " wid)
-                                                                                     [:nodes node-id :rejected_alternatives i :witness_ids wi]))))
-                                                     (:witness_ids alt))))))
+                                               (result/errors-at res alt-path)
+                                               (check-dangling-ids (:witness_ids alt) witnesses
+                                                                   :graph/dangling-witness-id
+                                                                   "Rejected alternative references unknown witness_id: "
+                                                                   (conj alt-path :witness_ids))))))
                                  (map-indexed vector alts))))
                        [])
             raw-citations (:citations node)
@@ -525,20 +475,16 @@
                                          (let [c-path [:nodes node-id :citations ci]
                                                c-res (schema/validate :citena/Citation citation)]
                                            (if (result/err? c-res)
-                                             (update acc :errors into
-                                                     (:errors (result/map-error-path c-res c-path)))
-                                             (let [c-trace-errs (into []
-                                                                      (keep-indexed (fn [ti target]
-                                                                                      (when-not (contains? all-targets target)
-                                                                                        (result/error :graph/dangling-trace-id
-                                                                                                      (str "Citation traces_to references unknown id: " target)
-                                                                                                      (into c-path [:traces_to ti])))))
-                                                                      (:traces_to citation))
+                                             (update acc :errors into (result/errors-at c-res c-path))
+                                             (let [c-trace-errs (check-dangling-ids (:traces_to citation) all-targets
+                                                                                    :graph/dangling-trace-id
+                                                                                    "Citation traces_to references unknown id: "
+                                                                                    (conj c-path :traces_to))
                                                    resolved-res (resolve-citation-with-index idx-map citation)]
                                                (if (result/err? resolved-res)
                                                  (update acc :errors into
                                                          (concat c-trace-errs
-                                                                 (:errors (result/map-error-path resolved-res c-path))))
+                                                                 (result/errors-at resolved-res c-path)))
                                                  (-> acc
                                                      (update :errors into c-trace-errs)
                                                      (update :resolved conj (:value resolved-res))))))))
@@ -580,18 +526,10 @@
      (let [{:keys [works profiles base-profiles max-ignore-span-chars all-profiles sources top-witnesses witnesses witness-errors nodes]
             :as idx-map}
            (index-graph graph)
-           shape-errs (concat (when (and (contains? graph :works) (not (map? (:works graph))))
-                                [(result/error :graph/invalid-works "works must be a map" [:works])])
-                              (when (and (contains? graph :sources) (not (map? (:sources graph))))
-                                [(result/error :graph/invalid-sources "sources must be a map" [:sources])])
-                              (when (and (contains? graph :witnesses) (not (map? (:witnesses graph))))
-                                [(result/error :graph/invalid-witnesses "witnesses must be a map" [:witnesses])])
-                              (when (and (contains? graph :nodes) (not (map? (:nodes graph))))
-                                [(result/error :graph/invalid-nodes "nodes must be a map" [:nodes])])
-                              (when (and (contains? graph :synthesis_locks) (not (map? (:synthesis_locks graph))))
-                                [(result/error :graph/invalid-synthesis-locks "synthesis_locks must be a map" [:synthesis_locks])])
-                              (when (and (contains? graph :locks) (not (map? (:locks graph))))
-                                [(result/error :graph/invalid-locks "locks must be a map" [:locks])]))
+           shape-errs (keep (fn [[field code msg]]
+                              (when (and (contains? graph field) (not (map? (get graph field))))
+                                (result/error code msg [field])))
+                            graph-map-fields)
            profile-res (policy/validate-profiles (:profiles graph) base-profiles
                                                  {:max-ignore-span-chars max-ignore-span-chars})
            profile-errs (if (result/err? profile-res) (:errors profile-res) [])
@@ -611,7 +549,7 @@
                                                         (string/join " -> " cycle-path))
                                                    [:nodes (first cycle-path) :traces_to])
                                      :cycle cycle-path))
-                            (find-cycles nodes))
+                            (dag/find-cycles (update-vals nodes node-trace-targets)))
            all-errors (vec (concat shape-errs
                                    profile-errs
                                    work-errs
@@ -704,6 +642,20 @@
   ([graph opts]
    (let [{:keys [works sources witnesses nodes]} (index-graph graph)
          witness->sources (witness->sources-map sources)
+         record-work-hit (fn [st wk-id hit]
+                           (if (some? wk-id)
+                             (update st :works record-cluster-hit
+                                     wk-id
+                                     (cond-> {:work_id wk-id}
+                                       (contains? works wk-id) (assoc :work (get works wk-id)))
+                                     hit)
+                             st))
+         record-source-hit (fn [st sid wid sw hit]
+                             (let [src-base (medley/assoc-some {:source_id sid}
+                                                               :witness_id wid
+                                                               :work_id (:work_id sw)
+                                                               :witness sw)]
+                               (update st :sources record-cluster-hit sid src-base hit)))
          acc (reduce
               (fn [state node-id]
                 (let [node (get nodes node-id)
@@ -713,80 +665,48 @@
                                        (:citations node))
                       after-cits (reduce (fn [st c]
                                            (let [sid (:source_id c)
-                                                 entry (get sources sid)
-                                                 w (:witness entry)
+                                                 w (:witness (get sources sid))
                                                  wid (:witness_id w)
-                                                 wk-id (:work_id w)
                                                  hit {:item-ref node-id
                                                       :node-id node-id
                                                       :disposition disp
                                                       :source-id sid
-                                                      :witness-id wid}
-                                                 src-base (medley/assoc-some {:source_id sid}
-                                                                             :witness_id wid
-                                                                             :work_id wk-id
-                                                                             :witness w)]
-                                             (cond-> (update st :sources record-cluster-hit sid src-base hit)
-                                               (some? wk-id)
-                                               (update :works record-cluster-hit
-                                                       wk-id
-                                                       (cond-> {:work_id wk-id}
-                                                         (contains? works wk-id) (assoc :work (get works wk-id)))
-                                                       hit))))
+                                                      :witness-id wid}]
+                                             (-> st
+                                                 (record-source-hit sid wid w hit)
+                                                 (record-work-hit (:work_id w) hit))))
                                          state
                                          (:citations node))
                       after-node-wids (reduce (fn [st wid]
                                                 (if (contains? cited-wids wid)
                                                   st
                                                   (let [w (get witnesses wid)
-                                                        wk-id (:work_id w)
-                                                        sids (get witness->sources wid)
                                                         st-sources (reduce
                                                                     (fn [st2 sid]
-                                                                      (let [entry (get sources sid)
-                                                                            sw (:witness entry)
-                                                                            src-base (medley/assoc-some {:source_id sid
-                                                                                                         :witness_id wid}
-                                                                                                        :work_id (:work_id sw)
-                                                                                                        :witness sw)]
-                                                                        (update st2 :sources record-cluster-hit
-                                                                                sid
-                                                                                src-base
-                                                                                {:item-ref node-id
-                                                                                 :node-id node-id
-                                                                                 :disposition disp
-                                                                                 :source-id sid
-                                                                                 :witness-id wid})))
+                                                                      (let [sw (:witness (get sources sid))]
+                                                                        (record-source-hit st2 sid wid sw
+                                                                                           {:item-ref node-id
+                                                                                            :node-id node-id
+                                                                                            :disposition disp
+                                                                                            :source-id sid
+                                                                                            :witness-id wid})))
                                                                     st
-                                                                    sids)]
-                                                    (if (some? wk-id)
-                                                      (update st-sources :works record-cluster-hit
-                                                              wk-id
-                                                              (cond-> {:work_id wk-id}
-                                                                (contains? works wk-id) (assoc :work (get works wk-id)))
-                                                              {:item-ref node-id
-                                                               :node-id node-id
-                                                               :disposition disp
-                                                               :witness-id wid})
-                                                      st-sources))))
+                                                                    (get witness->sources wid))]
+                                                    (record-work-hit st-sources (:work_id w)
+                                                                     {:item-ref node-id
+                                                                      :node-id node-id
+                                                                      :disposition disp
+                                                                      :witness-id wid}))))
                                               after-cits
                                               (distinct (:witness_ids node)))
                       after-alts (reduce (fn [st [ai alt]]
                                            (reduce (fn [st2 wid]
-                                                     (let [w (get witnesses wid)
-                                                           wk-id (:work_id w)
-                                                           item-ref (str node-id "#rejected-alt-" ai)]
-                                                       (if (some? wk-id)
-                                                         (update st2 :works record-cluster-hit
-                                                                 wk-id
-                                                                 (cond-> {:work_id wk-id}
-                                                                   (contains? works wk-id) (assoc :work (get works wk-id)))
-                                                                 {:item-ref item-ref
-                                                                  :node-id node-id
-                                                                  :disposition :rejected
-                                                                  :witness-id wid
-                                                                  :rejected-alt? true})
-                                                         st2)))
+                                                     (record-work-hit st2 (:work_id (get witnesses wid))
+                                                                      {:item-ref (str node-id "#rejected-alt-" ai)
+                                                                       :node-id node-id
+                                                                       :disposition :rejected
+                                                                       :witness-id wid
+                                                                       :rejected-alt? true}))
                                                    st
                                                    (:witness_ids alt)))
                                          after-node-wids

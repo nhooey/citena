@@ -12,9 +12,7 @@
    [citena.hash :as hash]
    [citena.html :as html]
    [citena.markdown :as markdown]
-   [citena.result :as result])
-  (:import
-   (java.nio.charset StandardCharsets)))
+   [citena.result :as result]))
 
 (def initial-stats
   "Zero-initialized deterministic evaluation counters matching `:citena/DriftStats`."
@@ -47,6 +45,19 @@
   [cache stat-key]
   (update-in cache [:stats stat-key] (fnil inc 0)))
 
+(defn- cached-eval
+  ([cache bucket k compute-fn]
+   (cached-eval cache bucket k nil nil compute-fn))
+  ([cache bucket k stat-key compute-fn]
+   (cached-eval cache bucket k stat-key (constantly true) compute-fn))
+  ([cache bucket k stat-key stat-pred compute-fn]
+   (if (contains? (get cache bucket) k)
+     [cache (get-in cache [bucket k])]
+     (let [v (compute-fn)
+           cache' (cond-> (assoc-in cache [bucket k] v)
+                    (and stat-key (stat-pred v)) (record-stat stat-key))]
+       [cache' v]))))
+
 (defn load-source
   "Fetches, converts to UTF-8 bytes, validates strict UTF-8 / `max_file_bytes`,
   and computes `file_sha256` for `(source-id, path)` at most once per run.
@@ -56,32 +67,23 @@
   - `{:status :invalid-input :error err-map}`
   - `{:status :ok :raw-bytes bytes :file-sha256 sha :decoded-res result}`."
   [cache source-store source-id path overlay]
-  (let [k [source-id path]]
-    (if (contains? (:sources cache) k)
-      [cache (get-in cache [:sources k])]
-      (let [raw-source (when source-store (source-store source-id path overlay))]
-        (if (nil? raw-source)
-          (let [entry {:status :missing}]
-            [(assoc-in cache [:sources k] entry) entry])
-          (let [bytes-res (markdown/->utf8-bytes raw-source)]
-            (if (result/err? bytes-res)
-              (let [entry {:status :invalid-input
-                           :error (first (:errors bytes-res))}]
-                [(assoc-in cache [:sources k] entry) entry])
-              (let [^bytes raw-bytes (:value bytes-res)
-                    file-sha (hash/sha256-bytes raw-bytes)
-                    decode-opts (select-keys (:opts cache) [:max-file-bytes])
-                    decoded-res (if (seq decode-opts)
-                                  (markdown/decode-utf8 raw-bytes decode-opts)
-                                  (markdown/decode-utf8 raw-bytes))
-                    entry {:status :ok
-                           :raw-bytes raw-bytes
-                           :file-sha256 file-sha
-                           :decoded-res decoded-res}]
-                [(-> cache
-                     (assoc-in [:sources k] entry)
-                     (record-stat :sources_loaded))
-                 entry]))))))))
+  (cached-eval
+   cache :sources [source-id path] :sources_loaded #(= :ok (:status %))
+   (fn []
+     (if-some [raw-source (when source-store (source-store source-id path overlay))]
+       (let [bytes-res (markdown/->utf8-bytes raw-source)]
+         (if (result/err? bytes-res)
+           {:status :invalid-input
+            :error (first (:errors bytes-res))}
+           (let [^bytes raw-bytes (:value bytes-res)
+                 decode-opts (select-keys (:opts cache) [:max-file-bytes])]
+             {:status :ok
+              :raw-bytes raw-bytes
+              :file-sha256 (hash/sha256-bytes raw-bytes)
+              :decoded-res (if (seq decode-opts)
+                             (markdown/decode-utf8 raw-bytes decode-opts)
+                             (markdown/decode-utf8 raw-bytes))})))
+       {:status :missing}))))
 
 (defn project-scope
   "Computes and caches the `local_cli` `output_scope` projection for
@@ -89,11 +91,8 @@
   [cache source-id path ^bytes raw-bytes output-scope]
   (if (nil? output-scope)
     [cache (result/ok nil)]
-    (let [k [source-id path output-scope]]
-      (if (contains? (:scopes cache) k)
-        [cache (get-in cache [:scopes k])]
-        (let [res (cli-scope/project-bytes raw-bytes output-scope)]
-          [(assoc-in cache [:scopes k] res) res])))))
+    (cached-eval cache :scopes [source-id path output-scope]
+                 #(cli-scope/project-bytes raw-bytes output-scope))))
 
 (defn parse-doc
   "Lazily parses and caches a Markdown AST (`:markdown`), whole-file Markdown
@@ -102,20 +101,21 @@
 
   Returns `[cache' result]`."
   [cache source-id path doc-kind ^bytes effective-bytes output-scope]
-  (let [k [source-id path doc-kind output-scope]]
-    (if (contains? (:parsed cache) k)
-      [cache (get-in cache [:parsed k])]
-      (let [res (anchor/parse-document doc-kind effective-bytes (:opts cache))]
-        [(-> cache
-             (assoc-in [:parsed k] res)
-             (record-stat :files_parsed))
-         res]))))
+  (cached-eval cache :parsed [source-id path doc-kind output-scope] :files_parsed
+               #(anchor/parse-document doc-kind effective-bytes (:opts cache))))
 
 (defn- canonical-container-key
   [container]
-  (if (and (map? container) (= :html_element (:kind container)))
+  (if (anchor/html-container? container)
     (dissoc container :inherit_exclude)
     container))
+
+(defn- store-container-level
+  [cache k res]
+  [(-> cache
+       (assoc-in [:containers k] res)
+       (record-stat :containers_evaluated))
+   res])
 
 (defn resolve-container-level
   "Resolves and caches Level 2 (`output_scope` and/or `container`) kernel and
@@ -134,45 +134,29 @@
         [cache (get-in cache [:containers k])]
         (let [[cache1 scope-res] (project-scope cache source-id path raw-bytes output_scope)]
           (if (result/err? scope-res)
-            (let [cache2 (-> cache1
-                             (assoc-in [:containers k] scope-res)
-                             (record-stat :containers_evaluated))]
-              [cache2 scope-res])
+            (store-container-level cache1 k scope-res)
             (let [scoped-val (:value scope-res)
-                  ^String scoped-text (:text scoped-val)
-                  ^bytes effective-bytes (if (some? output_scope)
-                                           (.getBytes scoped-text StandardCharsets/UTF_8)
-                                           raw-bytes)]
+                  base-l2-opts (cond-> (assoc (:opts cache1) :scoped scoped-val)
+                                 (seq (:ignore_spans extraction-policy))
+                                 (assoc :ignore-spans (:ignore_spans extraction-policy)))]
               (if (some? container)
-                (let [doc-kind (if (= :html_element (:kind container)) :html :markdown)
+                (let [^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes (:text scoped-val))
+                      doc-kind (if (anchor/html-container? container) :html :markdown)
                       [cache2 parsed-res] (parse-doc cache1 source-id path doc-kind effective-bytes output_scope)]
                   (if (result/err? parsed-res)
-                    (let [cache3 (-> cache2
-                                     (assoc-in [:containers k] parsed-res)
-                                     (record-stat :containers_evaluated))]
-                      [cache3 parsed-res])
-                    (let [level2-res (anchor/resolve-container-level
-                                      raw-bytes
-                                      {:output_scope output_scope :container container}
-                                      (cond-> (assoc (:opts cache2)
-                                                     :scoped scoped-val
-                                                     :parsed-doc (:value parsed-res))
-                                        (seq (:ignore_spans extraction-policy))
-                                        (assoc :ignore-spans (:ignore_spans extraction-policy))))
-                          cache3 (-> cache2
-                                     (assoc-in [:containers k] level2-res)
-                                     (record-stat :containers_evaluated))]
-                      [cache3 level2-res])))
-                (let [level2-res (anchor/resolve-container-level
-                                  raw-bytes
-                                  {:output_scope output_scope :container nil}
-                                  (cond-> (assoc (:opts cache1) :scoped scoped-val)
-                                    (seq (:ignore_spans extraction-policy))
-                                    (assoc :ignore-spans (:ignore_spans extraction-policy))))
-                      cache2 (-> cache1
-                                 (assoc-in [:containers k] level2-res)
-                                 (record-stat :containers_evaluated))]
-                  [cache2 level2-res])))))))))
+                    (store-container-level cache2 k parsed-res)
+                    (store-container-level
+                     cache2 k
+                     (anchor/resolve-container-level
+                      raw-bytes
+                      {:output_scope output_scope :container container}
+                      (assoc base-l2-opts :parsed-doc (:value parsed-res))))))
+                (store-container-level
+                 cache1 k
+                 (anchor/resolve-container-level
+                  raw-bytes
+                  {:output_scope output_scope :container nil}
+                  base-l2-opts))))))))))
 
 (defn render-html-doc-text
   "Renders stripped plain text for an HTML document reusing the cached parsed

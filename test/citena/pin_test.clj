@@ -498,3 +498,14 @@
                (:ignore_span_counts cand)))
         (is (= (get-in anchored [:value :hashes :quote_sha256])
                (get-in cand [:hashes :quote_sha256])))))))
+
+(deftest inspect-source-output-scope-with-list-containers-test
+  (let [cli-doc "header\nBEGIN\nalpha beta\nEND\nfooter\n"
+        scope {:kind :border_section :start "BEGIN\n" :end "\nEND"}
+        res (pin/inspect-source cli-doc {:output_scope scope
+                                         :list-containers? true})]
+    (is (result/ok? res) (pr-str res))
+    (is (= :output_scope (get-in res [:value :mode])))
+    (is (= "BEGIN\nalpha beta\nEND" (get-in res [:value :projected_text])))
+    (is (= "BEGIN\nalpha beta\nEND" (get-in res [:value :kernel_text])))
+    (is (string? (get-in res [:value :quote_sha256])))))

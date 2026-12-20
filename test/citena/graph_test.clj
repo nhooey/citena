@@ -642,3 +642,37 @@
         (is (result/err? resolve-bad-unverified))
         (is (= :graph/invalid-absence-mode (-> resolve-bad-unverified :errors first :code)))
         (is (result/ok? resolve-ok))))))
+
+(deftest output-scope-overlay-propagation-test
+  (let [base-scope {:kind :columns :delimiter :whitespace :columns [1 2]}
+        override-scope {:kind :json_pointer :pointer "/version"}
+        sources {"src-cli" {:path "snapshots/cli.txt"
+                            :witness {:witness_id "w-cli"
+                                      :kind :local_cli
+                                      :command ["tool" "info"]
+                                      :output_scope base-scope}
+                            :hashes {:file_sha256 sha-a
+                                     :quote_sha256 sha-b}}}]
+    (testing "inherits witness output_scope and allows whole-projection anchor without span"
+      (let [res (graph/resolve-citation {:sources sources}
+                                        {:source_id "src-cli" :mode :cite})]
+        (is (result/ok? res) (pr-str res))
+        (is (= base-scope (:output_scope (:value res))))
+        (is (= base-scope (get-in res [:value :anchor :output_scope])))
+        (is (= sha-b (get-in res [:value :hashes :quote_sha256])))))
+
+    (testing "overriding output_scope invalidates inherited quote_sha256 while preserving file_sha256"
+      (let [res-missing-quote (graph/resolve-citation {:sources sources}
+                                                      {:source_id "src-cli"
+                                                       :mode :cite
+                                                       :output_scope override-scope})
+            res-with-quote (graph/resolve-citation {:sources sources}
+                                                   {:source_id "src-cli"
+                                                    :mode :cite
+                                                    :output_scope override-scope
+                                                    :hashes {:quote_sha256 sha-c}})]
+        (is (result/err? res-missing-quote))
+        (is (result/ok? res-with-quote) (pr-str res-with-quote))
+        (is (= override-scope (:output_scope (:value res-with-quote))))
+        (is (= {:file_sha256 sha-a :quote_sha256 sha-c}
+               (:hashes (:value res-with-quote))))))))

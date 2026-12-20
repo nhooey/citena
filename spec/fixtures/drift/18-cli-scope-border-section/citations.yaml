@@ -1,0 +1,5 @@
+schema_version: 1
+verification_status: verified
+citations:
+  - source_id: cli-help
+    mode: cite

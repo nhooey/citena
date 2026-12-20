@@ -623,34 +623,41 @@
                                (result/ok (empty-proposal cit item overlay (:reason item)))
 
                                :else
-                               (result/map-ok
-                                (recovery/propose-candidates
-                                 raw-source
-                                 (cond-> {:path (:path overlay)
-                                          :witness (:witness overlay)
-                                          :container (:container overlay)
-                                          :span (:span overlay)}
-                                   (some? (:pinned_text cit))
-                                   (assoc :pinned_quote (:pinned_text cit)))
-                                 (cond-> {:parser parser
-                                          :show-private show-private}
-                                   (some? (:max-candidates opts))
-                                   (assoc :max-candidates (:max-candidates opts))
-                                   (some? (:match-threshold opts))
-                                   (assoc :match-threshold (:match-threshold opts))
-                                   (some? (:match-distance opts))
-                                   (assoc :match-distance (:match-distance opts))))
-                                (fn [prop-val]
-                                  (privacy/redact-provenance
-                                   (cond-> {:citation_id (:citation_id cit)
-                                            :source_id (:source_id overlay)
-                                            :status (:status item)
-                                            :reason (:reason item)
-                                            :mutated false
-                                            :candidates (:candidates prop-val)}
-                                     (some? (:witness overlay))
-                                     (assoc :witness (:witness overlay)))
-                                   {:show-private show-private}))))))))
+                               (let [prop-res
+                                     (recovery/propose-candidates
+                                      raw-source
+                                      (cond-> {:path (:path overlay)
+                                               :witness (:witness overlay)
+                                               :container (:container overlay)
+                                               :span (:span overlay)}
+                                        (some? (:output_scope overlay))
+                                        (assoc :output_scope (:output_scope overlay))
+                                        (some? (:pinned_text cit))
+                                        (assoc :pinned_quote (:pinned_text cit)))
+                                      (cond-> {:parser parser
+                                               :show-private show-private}
+                                        (some? (:max-candidates opts))
+                                        (assoc :max-candidates (:max-candidates opts))
+                                        (some? (:match-threshold opts))
+                                        (assoc :match-threshold (:match-threshold opts))
+                                        (some? (:match-distance opts))
+                                        (assoc :match-distance (:match-distance opts))))]
+                                 (if (and (result/err? prop-res)
+                                          (= "scope" (some-> prop-res :errors first :code namespace)))
+                                   (result/ok (empty-proposal cit item overlay (:reason item)))
+                                   (result/map-ok
+                                    prop-res
+                                    (fn [prop-val]
+                                      (privacy/redact-provenance
+                                       (cond-> {:citation_id (:citation_id cit)
+                                                :source_id (:source_id overlay)
+                                                :status (:status item)
+                                                :reason (:reason item)
+                                                :mutated false
+                                                :candidates (:candidates prop-val)}
+                                         (some? (:witness overlay))
+                                         (assoc :witness (:witness overlay)))
+                                       {:show-private show-private}))))))))))
                      selected))]
            (result/map-ok proposals-res
                           (fn [proposals]
@@ -688,11 +695,14 @@
                            (result/ok excerpts)
                            (let [overlay (:value overlay-res)
                                  raw (store (:source_id overlay) (:path overlay) overlay)]
-                             (if (or (nil? raw) (nil? (:span overlay)))
+                             (if (or (nil? raw)
+                                     (and (nil? (:span overlay))
+                                          (nil? (:output_scope overlay))))
                                (result/ok excerpts)
                                (let [anchor-res (anchor/resolve-anchor
                                                  raw
-                                                 {:container (:container overlay)
+                                                 {:output_scope (:output_scope overlay)
+                                                  :container (:container overlay)
                                                   :span (:span overlay)}
                                                  {:parser parser})]
                                  (if (result/err? anchor-res)
@@ -1126,3 +1136,23 @@
          exports (:exports opts)]
      (result/ok (schema/export-json-schemas (cond-> {:registry registry}
                                               (some? exports) (assoc :exports exports)))))))
+
+(defn bundle-schema
+  "Resolves canonical offline `urn:citena:schema:` references inside
+  `consumer-schema` (a schema map or JSON string) into a single deterministic,
+  self-contained Draft 2020-12 JSON Schema `{:schema map :json pretty-json}`."
+  ([consumer-schema]
+   (bundle-schema consumer-schema {}))
+  ([consumer-schema opts]
+   (let [parsed-res (cond
+                      (map? consumer-schema) (result/ok consumer-schema)
+                      (string? consumer-schema) (parse-json-string consumer-schema [:input])
+                      :else (result/err :schema/invalid-input
+                                        "Consumer schema must be a JSON object map or JSON string"
+                                        [:input]))]
+     (result/bind parsed-res
+                  #(schema/bundle-schema
+                    %
+                    (cond-> {:registry (resolve-registry opts)}
+                      (some? (:closure-mode opts))
+                      (assoc :closure-mode (:closure-mode opts))))))))

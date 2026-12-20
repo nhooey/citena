@@ -1,0 +1,14 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: urn:example:schema:conformance-allof
+title: Conformance allOf extension schema
+type: object
+allOf:
+  - $ref: urn:citena:schema:defs#/$defs/citena.Citation
+properties:
+  harness_id:
+    type: string
+    minLength: 1
+  extra_release:
+    $ref: urn:citena:schema:defs#/$defs/citena.ReleaseRange
+required:
+  - harness_id

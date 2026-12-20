@@ -1,0 +1,38 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: urn:example:schema:conformance-composite
+title: Conformance composite schema
+type: object
+additionalProperties: false
+required:
+  - schema_version
+  - records
+properties:
+  schema_version:
+    const: 1
+  records:
+    type: array
+    items:
+      $ref: '#/$defs/CapabilityRecord'
+$defs:
+  CapabilityRecord:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - citations
+    properties:
+      id:
+        type: string
+        minLength: 1
+      citations:
+        type: array
+        items:
+          $ref: urn:citena:schema:defs#/$defs/citena.Citation
+      reasons:
+        $ref: urn:citena:schema:defs#/$defs/citena.Reasons
+      release_range:
+        $ref: urn:citena:schema:defs#/$defs/citena.ReleaseRange
+      observations:
+        type: array
+        items:
+          $ref: urn:citena:schema:ledger#/$defs/citena.ObservationEntry

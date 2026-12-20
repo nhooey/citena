@@ -1,6 +1,8 @@
 (ns citena.anchor-test
   (:require
+   [cheshire.core :as json]
    [citena.anchor :as anchor]
+   [citena.cli-scope :as cli-scope]
    [citena.hash :as hash]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
@@ -186,3 +188,189 @@
                                       (range 1 (inc n)))]
                   (and (= :anchor/ambiguous-span (-> amb :errors first :code))
                        all-ok?))))
+
+(deftest cli-output-scope-columns-test
+  (let [features-a (str "feature      stage   enabled\r\n"
+                        "shell_tool   beta    false\r\n"
+                        "hooks_v2     stable  true\r\n\r\n")
+        features-b (str "feature      stage   enabled\n"
+                        "shell_tool   beta    true\n"
+                        "hooks_v2     stable  false\n")
+        csv-table "name,tier,local_flag\nalpha,stable,on\nbeta,experimental,off\n"]
+    (testing "projects whitespace-delimited columns by header name and ignores unselected columns and CRLF"
+      (let [scope {:kind :columns
+                   :delimiter :whitespace
+                   :header_row true
+                   :columns ["feature" "stage"]
+                   :join :space}
+            res-a (anchor/resolve-anchor features-a {:output_scope scope})
+            res-b (anchor/resolve-anchor features-b {:output_scope scope})]
+        (is (result/ok? res-a))
+        (is (result/ok? res-b))
+        (is (= "shell_tool beta\nhooks_v2 stable" (:quote (:value res-a))))
+        (is (= (get-in res-a [:value :hashes :quote_sha256])
+               (get-in res-b [:value :hashes :quote_sha256])))
+        (is (not= (get-in res-a [:value :hashes :file_sha256])
+                  (get-in res-b [:value :hashes :file_sha256])))))
+
+    (testing "filters by literal row_key and emits tab-joined selected columns in declared order"
+      (let [scope {:kind :columns
+                   :delimiter ","
+                   :header_row 1
+                   :columns ["tier" "name"]
+                   :key_column "name"
+                   :row_key "beta"
+                   :join :tab}
+            res (anchor/resolve-anchor csv-table {:output_scope scope})]
+        (is (result/ok? res))
+        (is (= "experimental\tbeta" (:quote (:value res))))))
+
+    (testing "projects by 1-based column indices with optional span inside scoped text"
+      (let [raw "shell_tool   beta   true\nhooks_v2   stable   false\n"
+            scope {:kind :columns :delimiter :whitespace :columns [1 2]}
+            res (anchor/resolve-anchor raw {:output_scope scope
+                                            :span {:exact "shell_tool beta"
+                                                   :match_mode :raw_markdown}})]
+        (is (result/ok? res))
+        (is (= "shell_tool beta" (:quote (:value res))))
+        (is (= "shell_tool beta\nhooks_v2 stable" (:scoped_text (:value res))))))
+
+    (testing "fails closed on out-of-range column, missing header, duplicate header, and missing row_key"
+      (is (= :scope/column-out-of-range
+             (-> (cli-scope/project-bytes "a b\n" {:kind :columns :delimiter :whitespace :columns [1 5]})
+                 :errors first :code)))
+      (is (= :scope/missing-header-row
+             (-> (cli-scope/project-bytes "a b\n" {:kind :columns :delimiter :whitespace :columns ["a"]})
+                 :errors first :code)))
+      (is (= :scope/missing-header-column
+             (-> (cli-scope/project-bytes "a b\n1 2\n" {:kind :columns :delimiter :whitespace :header_row true :columns ["missing"]})
+                 :errors first :code)))
+      (is (= :scope/duplicate-header-column
+             (-> (cli-scope/project-bytes "a a\n1 2\n" {:kind :columns :delimiter :whitespace :header_row true :columns ["a"]})
+                 :errors first :code)))
+      (is (= :scope/row-not-found
+             (-> (cli-scope/project-bytes "a b\n1 2\n" {:kind :columns :delimiter :whitespace :columns [1] :key_column 1 :row_key "nope"})
+                 :errors first :code))))))
+
+(deftest cli-output-scope-json-pointer-and-border-section-test
+  (testing "RFC 6901 ~0/~1 unescaping, array indexing, scalars, and RFC 8785 JCS canonicalization"
+    (let [json-a "{\"a/b\":{\"c~d\":[{\"z\":2,\"a\":1}],\"~1\":\"tilde-one\",\"flag\":true,\"empty\":null,\"num\":42.0},\"noisy\":\"123\"}"
+          json-b "{\"noisy\":\"999\",\"a/b\":{\"num\":42,\"empty\":null,\"flag\":true,\"~1\":\"tilde-one\",\"c~d\":[{\"a\":1,\"z\":2}]}}"
+          scope-obj {:kind :json_pointer :pointer "/a~1b/c~0d/0"}
+          scope-tilde {:kind :json_pointer :pointer "/a~1b/~01"}
+          scope-null {:kind :json_pointer :pointer "/a~1b/empty"}
+          scope-num {:kind :json_pointer :pointer "/a~1b/num"}
+          scope-bool {:kind :json_pointer :pointer "/a~1b/flag"}
+          res-a (anchor/resolve-anchor json-a {:output_scope scope-obj})
+          res-b (anchor/resolve-anchor json-b {:output_scope scope-obj})
+          res-tilde (anchor/resolve-anchor json-a {:output_scope scope-tilde})
+          res-null (anchor/resolve-anchor json-a {:output_scope scope-null})
+          res-num (anchor/resolve-anchor json-a {:output_scope scope-num})
+          res-bool (anchor/resolve-anchor json-a {:output_scope scope-bool})]
+      (is (result/ok? res-a))
+      (is (result/ok? res-b))
+      (is (= "{\"a\":1,\"z\":2}" (:quote (:value res-a))))
+      (is (= (get-in res-a [:value :hashes :quote_sha256])
+             (get-in res-b [:value :hashes :quote_sha256])))
+      (is (result/ok? res-tilde))
+      (is (= "\"tilde-one\"" (:quote (:value res-tilde))))
+      (is (= "null" (:quote (:value res-null))))
+      (is (= "42" (:quote (:value res-num))))
+      (is (= "true" (:quote (:value res-bool))))))
+
+  (testing "fails closed on empty/blank JSON, trailing garbage, invalid JSON, invalid RFC 6901 pointer, and missing paths"
+    (is (= :scope/invalid-json
+           (-> (cli-scope/project-bytes "" {:kind :json_pointer :pointer ""})
+               :errors first :code)))
+    (is (= :scope/invalid-json
+           (-> (cli-scope/project-bytes "   \n" {:kind :json_pointer :pointer ""})
+               :errors first :code)))
+    (is (= :scope/invalid-json
+           (-> (cli-scope/project-bytes "{\"a\":1} trailing" {:kind :json_pointer :pointer "/a"})
+               :errors first :code)))
+    (is (= :scope/invalid-json
+           (-> (cli-scope/project-bytes "{\"a\":1} {\"b\":2}" {:kind :json_pointer :pointer "/a"})
+               :errors first :code)))
+    (is (= :scope/invalid-json
+           (-> (cli-scope/project-bytes "{not-json" {:kind :json_pointer :pointer "/a"})
+               :errors first :code)))
+    (is (= "null"
+           (get-in (cli-scope/project-bytes "null\n" {:kind :json_pointer :pointer ""})
+                   [:value :text])))
+    (is (= :scope/invalid-json-pointer
+           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "a"})
+               :errors first :code)))
+    (is (= :scope/invalid-json-pointer
+           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "/a~2b"})
+               :errors first :code)))
+    (is (= :scope/json-pointer-not-found
+           (-> (cli-scope/project-bytes "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/01"})
+               :errors first :code)))
+    (is (= :scope/json-pointer-not-found
+           (-> (cli-scope/project-bytes "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/5"})
+               :errors first :code)))
+    (is (= :scope/json-pointer-not-found
+           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "/missing"})
+               :errors first :code))))
+
+  (testing "border_section extracts literal bounded sections with CRLF normalization and occurrence disambiguation"
+    (let [help-out (str "Usage: tool\r\n\r\n"
+                        "Flags:\r\n  --strict  Strict mode\r\n  --format  Output format\r\nEndFlags\r\n"
+                        "Flags:\r\n  --extra   Extra flag\r\nEndFlags\r\n")
+          amb-res (cli-scope/project-bytes help-out {:kind :border_section :start "Flags:\n" :end "\nEndFlags"})
+          occ-res (anchor/resolve-anchor help-out {:output_scope {:kind :border_section
+                                                                  :start "Flags:\n"
+                                                                  :end "\nEndFlags"
+                                                                  :occurrence 2}})
+          miss-res (cli-scope/project-bytes help-out {:kind :border_section :start "Nope" :end "EndFlags"})
+          border-err (cli-scope/project-bytes help-out {:kind :border_section
+                                                        :start "Flags:\n"
+                                                        :end "\nEndFlags"
+                                                        :prefix "WRONG:"})]
+      (is (= :scope/ambiguous-border (-> amb-res :errors first :code)))
+      (is (result/ok? occ-res))
+      (is (= "Flags:\n  --extra   Extra flag\nEndFlags" (:quote (:value occ-res))))
+      (is (= :scope/missing-border (-> miss-res :errors first :code)))
+      (is (= :scope/border-mismatch (-> border-err :errors first :code))))))
+
+(defspec columns-projection-ignores-unselected-column-mutations 40
+  (prop/for-all [host-flag-a (gen/elements ["true" "false" "enabled" "disabled"])
+                 host-flag-b (gen/elements ["true" "false" "enabled" "disabled"])
+                 stage (gen/elements ["alpha" "beta" "stable"])]
+                (let [out-a (str "feature stage enabled\nmy_feat " stage " " host-flag-a "\n")
+                      out-b (str "feature stage enabled\nmy_feat " stage " " host-flag-b "\n")
+                      scope {:kind :columns
+                             :delimiter :whitespace
+                             :header_row true
+                             :columns ["feature" "stage"]}
+                      ra (anchor/resolve-anchor out-a {:output_scope scope})
+                      rb (anchor/resolve-anchor out-b {:output_scope scope})]
+                  (and (result/ok? ra)
+                       (result/ok? rb)
+                       (= (get-in ra [:value :hashes :quote_sha256])
+                          (get-in rb [:value :hashes :quote_sha256]))))))
+
+(defspec json-pointer-jcs-invariant-under-object-key-reordering 40
+  (prop/for-all [k1 (gen/not-empty gen/string-alphanumeric)
+                 k2 (gen/not-empty gen/string-alphanumeric)
+                 v1 gen/small-integer
+                 v2 (gen/not-empty gen/string-alphanumeric)
+                 noise (gen/not-empty gen/string-alphanumeric)]
+                (let [k2' (if (= k1 k2) (str k2 "_2") k2)
+                      json-1 (str "{\"target\":{"
+                                  (json/generate-string k1) ":" v1 ","
+                                  (json/generate-string k2') ":" (json/generate-string v2)
+                                  "},\"noise\":" (json/generate-string noise) "}")
+                      json-2 (str "{\"noise\":\"other\",\"target\":{"
+                                  (json/generate-string k2') ":" (json/generate-string v2) ","
+                                  (json/generate-string k1) ":" v1
+                                  "}}")
+                      scope {:kind :json_pointer :pointer "/target"}
+                      r1 (anchor/resolve-anchor json-1 {:output_scope scope})
+                      r2 (anchor/resolve-anchor json-2 {:output_scope scope})]
+                  (and (result/ok? r1)
+                       (result/ok? r2)
+                       (= (get-in r1 [:value :quote])
+                          (get-in r2 [:value :quote]))
+                       (= (get-in r1 [:value :hashes :quote_sha256])
+                          (get-in r2 [:value :hashes :quote_sha256]))))))

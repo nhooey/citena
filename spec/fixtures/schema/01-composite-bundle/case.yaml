@@ -1,0 +1,14 @@
+kind: schema-bundle
+mode: both
+template: consumer.template.yaml
+open_allof: false
+expected_exit: 0
+expected_defs:
+  - CapabilityRecord
+  - citena.Citation
+  - citena.Reasons
+  - citena.ReleaseRange
+  - citena.ObservationEntry
+  - citena.OutputScope
+valid_instance: valid.yaml
+invalid_instance: invalid.yaml

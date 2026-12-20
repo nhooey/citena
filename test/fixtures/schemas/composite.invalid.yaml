@@ -1,0 +1,10 @@
+schema_version: 1
+capabilities:
+  - id: pre-tool-hook
+    citations:
+      - source_id: src-cli
+        mode: cite
+        unknown_citation_key: true
+    release_range:
+      since: 1.2.0
+      bogus_key: bad

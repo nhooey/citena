@@ -6,10 +6,13 @@
   omitted), returning structured `citena.result` errors with zero fuzzy
   guessing and zero `line_range` fallback."
   (:require
+   [citena.cli-scope :as cli-scope]
    [citena.hash :as hash]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
-   [citena.result :as result]))
+   [citena.result :as result])
+  (:import
+   (java.nio.charset StandardCharsets)))
 
 (def ^:private valid-match-modes
   #{:raw_markdown :rendered_text})
@@ -214,19 +217,27 @@
   "Resolves a 3-level nested-envelope anchor against raw UTF-8 document bytes.
 
   Level 1: `file_sha256` over raw source bytes.
+  Projection (optional): `output_scope` deterministic CLI stdout projection
+           applied before container/span resolution.
   Level 2: optional logical Markdown AST container (`container_exact_sha256`
            and `container_norm_sha256` omitted for whole-file anchors).
   Level 3: exact or border-delimited substring in explicit `:match_mode`
-           (`:raw_markdown` or `:rendered_text`)."
+           (`:raw_markdown` or `:rendered_text`), or the entire `output_scope`
+           projection when `:output_scope` is present and `:span` is omitted."
   ([doc-input anchor-spec]
    (resolve-anchor doc-input anchor-spec {}))
-  ([doc-input {:keys [container span]} {:keys [parser] :or {parser (commonmark/parser)}}]
-   (let [match-mode (:match_mode span)]
+  ([doc-input {:keys [output_scope container span]} {:keys [parser] :or {parser (commonmark/parser)}}]
+   (let [has-scope? (some? output_scope)
+         has-span? (some? span)
+         match-mode (if has-span? (:match_mode span) :raw_markdown)]
      (cond
-       (not (map? span))
+       (and (not has-scope?) (not (map? span)))
        (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
 
-       (not (contains? valid-match-modes match-mode))
+       (and has-span? (not (map? span)))
+       (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
+
+       (and has-span? (not (contains? valid-match-modes match-mode)))
        (result/err :anchor/invalid-match-mode
                    (str "Anchor :match_mode must be :raw_markdown or :rendered_text, got " (pr-str match-mode))
                    [:span :match_mode])
@@ -236,31 +247,50 @@
         (markdown/->utf8-bytes doc-input)
         (fn [^bytes raw-bytes]
           (let [file-sha (hash/sha256-bytes raw-bytes)
-                container-res (if (some? container)
-                                (result/bind (markdown/parse-containers parser raw-bytes)
-                                             #(locate-container % container))
-                                (result/ok nil))]
+                scope-res (if has-scope?
+                            (cli-scope/project-bytes raw-bytes output_scope)
+                            (result/ok nil))]
             (result/bind
-             container-res
-             (fn [container-node]
-               (result/bind
-                (resolve-target-for-mode parser raw-bytes container-node match-mode)
-                (fn [^String target-text]
-                  (result/map-ok
-                   (resolve-span target-text span)
-                   (fn [{:keys [quote start end occurrence]}]
-                     (let [quote-sha (hash/sha256-string quote)
-                           hashes (cond-> {:file_sha256 file-sha
-                                           :quote_sha256 quote-sha}
-                                    (some? container-node)
-                                    (assoc :container_exact_sha256 (hash/sha256-bytes (:raw-bytes container-node))
-                                           :container_norm_sha256 (hash/container-norm-sha256
-                                                                   (:kind container-node)
-                                                                   (:text container-node))))]
-                       (cond-> {:quote quote
-                                :match_mode match-mode
-                                :target_text target-text
-                                :span_offsets {:start start :end end}
-                                :occurrence occurrence
-                                :hashes hashes}
-                         (some? container-node) (assoc :container container-node))))))))))))))))
+             scope-res
+             (fn [scoped]
+               (let [^String scoped-text (:text scoped)
+                     ^bytes effective-bytes (if has-scope?
+                                              (.getBytes scoped-text StandardCharsets/UTF_8)
+                                              raw-bytes)
+                     container-res (if (some? container)
+                                     (result/bind (markdown/parse-containers parser effective-bytes)
+                                                  #(locate-container % container))
+                                     (result/ok nil))]
+                 (result/bind
+                  container-res
+                  (fn [container-node]
+                    (result/bind
+                     (if (and has-scope? (nil? container-node) (= :raw_markdown match-mode))
+                       (result/ok scoped-text)
+                       (resolve-target-for-mode parser effective-bytes container-node match-mode))
+                     (fn [^String target-text]
+                       (let [span-res (if has-span?
+                                        (resolve-span target-text span)
+                                        (result/ok {:quote target-text
+                                                    :start 0
+                                                    :end (.length target-text)
+                                                    :occurrence 1}))]
+                         (result/map-ok
+                          span-res
+                          (fn [{:keys [quote start end occurrence]}]
+                            (let [quote-sha (hash/sha256-string quote)
+                                  hashes (cond-> {:file_sha256 file-sha
+                                                  :quote_sha256 quote-sha}
+                                           (some? container-node)
+                                           (assoc :container_exact_sha256 (hash/sha256-bytes (:raw-bytes container-node))
+                                                  :container_norm_sha256 (hash/container-norm-sha256
+                                                                          (:kind container-node)
+                                                                          (:text container-node))))]
+                              (cond-> {:quote quote
+                                       :match_mode match-mode
+                                       :target_text target-text
+                                       :span_offsets {:start start :end end}
+                                       :occurrence occurrence
+                                       :hashes hashes}
+                                has-scope? (assoc :scoped_text scoped-text)
+                                (some? container-node) (assoc :container container-node))))))))))))))))))))

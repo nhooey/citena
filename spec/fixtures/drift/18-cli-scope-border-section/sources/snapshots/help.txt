@@ -1,0 +1,7 @@
+Tool v2.1.0 (updated banner)
+
+Flags:
+  --strict  Enable strict mode
+  --format  Output format
+Examples:
+  tool --strict

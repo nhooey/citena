@@ -261,6 +261,30 @@
               (is (not (string/includes? (or text "") secret))
                   (str label " leaked " secret " in " artifact)))))
 
+        "schema-bundle"
+        (let [template-file (io/file dir (:template case-spec))
+              parsed (yaml/parse-string (slurp template-file :encoding "UTF-8"))
+              _ (is (result/ok? parsed) label)
+              closure-mode (if (:open_allof case-spec)
+                             :unevaluated-properties
+                             :additional-properties)
+              res (api/bundle-schema (:value parsed) {:closure-mode closure-mode})]
+          (is (result/ok? res) (str label " bundle error: " (pr-str (:errors res))))
+          (when (result/ok? res)
+            (let [{:keys [schema json]} (:value res)
+                  defs (get schema "$defs")]
+              (is (= "https://json-schema.org/draft/2020-12/schema" (get schema "$schema")) label)
+              (is (not (string/includes? json "/nix/store")) label)
+              (is (not (string/includes? json "urn:citena:schema:")) label)
+              (is (nil? (re-find #"\"\$id\"\s*:\s*\"https?://" json)) label)
+              (is (nil? (re-find #"\"\$ref\"\s*:\s*\"https?://" json)) label)
+              (doseq [d (:expected_defs case-spec)]
+                (is (contains? defs d) (str label " missing $defs/" d)))
+              (when (contains? case-spec :expected_unevaluated_properties)
+                (is (= (:expected_unevaluated_properties case-spec)
+                       (get schema "unevaluatedProperties"))
+                    label)))))
+
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
 
@@ -459,6 +483,43 @@
                 (when (string/includes? text secret)
                   (throw (ex-info (str "CLI graph leaked private path in " label)
                                   {:artifact name-s :secret secret}))))))
+          (finally
+            (delete-tree! out-dir))))
+
+      "schema-bundle"
+      (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-bundle-" (into-array FileAttribute [])))
+            out-file (.getPath (io/file out-dir "bundled.schema.json"))
+            template-path (.getPath (io/file dir (:template case-spec)))
+            open-args (if (:open_allof case-spec) ["--open-allof"] [])]
+        (try
+          (let [res (exec-bin (concat [bin-path "schema" "bundle" "--input" template-path "--out" out-file]
+                                      open-args))
+                chk (exec-bin (concat [bin-path "schema" "bundle" "--input" template-path "--out" out-file "--check"]
+                                      open-args))
+                bundled-str (slurp out-file :encoding "UTF-8")
+                parsed (json/parse-string bundled-str)]
+            (assert-eq! (str "CLI schema bundle exit mismatch in " label)
+                        (:expected_exit case-spec)
+                        (:exit res))
+            (assert-eq! (str "CLI schema bundle --check exit mismatch in " label)
+                        0
+                        (:exit chk))
+            (assert-eq! (str "CLI schema bundle $schema mismatch in " label)
+                        "https://json-schema.org/draft/2020-12/schema"
+                        (get parsed "$schema"))
+            (when (string/includes? bundled-str "/nix/store")
+              (throw (ex-info (str "CLI schema bundle leaked /nix/store in " label) {})))
+            (when (string/includes? bundled-str "urn:citena:schema:")
+              (throw (ex-info (str "CLI schema bundle left unresolved urn:citena:schema: in " label) {})))
+            (when (re-find #"\"\$(?:id|ref)\"\s*:\s*\"https?://" bundled-str)
+              (throw (ex-info (str "CLI schema bundle contained remote $id/$ref in " label) {})))
+            (doseq [d (:expected_defs case-spec)]
+              (when-not (contains? (get parsed "$defs") d)
+                (throw (ex-info (str "CLI schema bundle missing $defs/" d " in " label) {}))))
+            (when (contains? case-spec :expected_unevaluated_properties)
+              (assert-eq! (str "CLI schema bundle unevaluatedProperties mismatch in " label)
+                          (:expected_unevaluated_properties case-spec)
+                          (get parsed "unevaluatedProperties"))))
           (finally
             (delete-tree! out-dir))))
 

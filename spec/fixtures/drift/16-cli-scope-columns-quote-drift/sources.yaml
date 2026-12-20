@@ -1,0 +1,24 @@
+schema_version: 1
+sources:
+  cli-features:
+    path: snapshots/features.txt
+    witness:
+      witness_id: w-cli-features
+      kind: local_cli
+      command:
+        - tool
+        - features
+        - list
+      snapshot_sha256: sha256:ff94c0fb6d1c1de4817f5c29610fd776086ec06086f51c79c2b7ed2f9969dc1a
+      output_scope:
+        kind: columns
+        delimiter: whitespace
+        header_row: true
+        columns:
+          - feature
+          - stage
+        key_column: feature
+        row_key: shell_tool
+    hashes:
+      file_sha256: sha256:ff94c0fb6d1c1de4817f5c29610fd776086ec06086f51c79c2b7ed2f9969dc1a
+      quote_sha256: sha256:29aff782e7e580b5988d0722c858101781ff0c670b00aeb3e7e8574b163928b2

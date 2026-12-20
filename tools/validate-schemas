@@ -15,6 +15,20 @@ check-jsonschema --check-metaschema "${schema_files[@]}"
 
 for schema_file in "${schema_files[@]}"; do
   schema_name="$(basename "${schema_file}" .schema.json)"
+  if [ "${schema_name}" = "defs" ]; then
+    if ! jq -e '."$id" == "urn:citena:schema:defs"
+      and (."$defs" | type == "object")
+      and (."$defs" | has("citena.Citation")
+                   and has("citena.Reasons")
+                   and has("citena.ReleaseRange")
+                   and has("citena.ObservationEntry")
+                   and has("citena.OutputScope"))' "${schema_file}" >/dev/null; then
+      printf 'Invalid defs.schema.json catalog: %s\n' "${schema_file}" >&2
+      exit 1
+    fi
+    continue
+  fi
+
   valid_file="${fixtures_dir}/${schema_name}.valid.yaml"
   if [ ! -f "${valid_file}" ]; then
     printf 'Missing valid YAML fixture: %s\n' "${valid_file}" >&2

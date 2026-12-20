@@ -85,11 +85,18 @@
 
 (defn canonical-json
   "Serializes `data` via Cheshire and canonicalizes it per RFC 8785 (JCS) using
-  `io.github.erdtman/java-json-canonicalization`."
+  `io.github.erdtman/java-json-canonicalization` (wrapping JSON primitives in a
+  single-element array because `JsonCanonicalizer` expects an object or array
+  at the root)."
   [data]
-  (let [raw-json (json/generate-string data)
-        canonicalizer (JsonCanonicalizer. ^String raw-json)]
-    (.getEncodedString canonicalizer)))
+  (if (or (map? data) (sequential? data))
+    (let [raw-json (json/generate-string data)
+          canonicalizer (JsonCanonicalizer. ^String raw-json)]
+      (.getEncodedString canonicalizer))
+    (let [wrapped (json/generate-string [data])
+          canonicalizer (JsonCanonicalizer. ^String wrapped)
+          encoded (.getEncodedString canonicalizer)]
+      (subs encoded 1 (dec (count encoded))))))
 
 (defn sha256-canonical-json
   "Returns `\"sha256:<64 lowercase hex>\"` over the RFC 8785 JCS UTF-8 encoding

@@ -7,6 +7,7 @@
   (`citena.recovery`)."
   (:require
    [citena.anchor :as anchor]
+   [citena.cli-scope :as cli-scope]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
    [citena.markdown :as markdown]
@@ -16,6 +17,7 @@
    [clojure.string :as string])
   (:import
    (com.github.difflib DiffUtils UnifiedDiffUtils)
+   (java.nio.charset StandardCharsets)
    (java.nio.file FileSystems Path PathMatcher)
    (java.util.regex PatternSyntaxException)))
 
@@ -54,7 +56,20 @@
    :anchor/unsupported-container :invalid-anchor
    :anchor/invalid-container :invalid-anchor
    :anchor/invalid-span :invalid-anchor
-   :anchor/invalid-match-mode :invalid-anchor})
+   :anchor/invalid-match-mode :invalid-anchor
+   :scope/missing-border :missing-span
+   :scope/ambiguous-border :ambiguous-span
+   :scope/border-mismatch :border-mismatch
+   :scope/invalid-scope :invalid-anchor
+   :scope/invalid-json :invalid-anchor
+   :scope/invalid-json-pointer :invalid-anchor
+   :scope/json-pointer-not-found :invalid-anchor
+   :scope/column-out-of-range :invalid-anchor
+   :scope/missing-header-row :invalid-anchor
+   :scope/missing-header-column :invalid-anchor
+   :scope/duplicate-header-column :invalid-anchor
+   :scope/row-not-found :invalid-anchor
+   :scope/empty-projection :invalid-anchor})
 
 (defn classify-hashes
   "Pure lookup into `classification-table` for the 4-boolean hash match tuple."
@@ -106,8 +121,8 @@
 
 (defn merge-source-overlay
   "Resolves a citation map against an optional `sources` catalog map
-  (`source_id` -> entry), merging claim-level `:path`, `:container`, `:span`,
-  and `:hashes` overlays over base source defaults."
+  (`source_id` -> entry), merging claim-level `:path`, `:output_scope`,
+  `:container`, `:span`, and `:hashes` overlays over base source defaults."
   [sources-map citation]
   (let [source-id (:source_id citation)
         entry (get sources-map source-id)]
@@ -119,6 +134,10 @@
             merged-path (or (:path citation)
                             (:path entry)
                             (:path witness))
+            merged-output-scope (cond
+                                  (contains? citation :output_scope) (:output_scope citation)
+                                  (contains? entry :output_scope) (:output_scope entry)
+                                  :else (:output_scope witness))
             merged-container (if (contains? citation :container)
                                (:container citation)
                                (:container entry))
@@ -136,6 +155,7 @@
                   :pinned_container_text (:pinned_container_text citation)}
            (some? witness) (assoc :witness witness)
            (some? merged-path) (assoc :path merged-path)
+           (some? merged-output-scope) (assoc :output_scope merged-output-scope)
            (some? merged-container) (assoc :container merged-container)
            (some? merged-span) (assoc :span merged-span)
            (some? merged-hashes) (assoc :hashes merged-hashes)))))))
@@ -270,20 +290,34 @@
                              " has neither snapshot_sha256 nor local anchor hashes")})
        opts))))
 
+(defn- actual-text-for-failed-anchor
+  [parser ^bytes raw-bytes output-scope container]
+  (let [scoped-res (when (some? output-scope)
+                     (cli-scope/project-bytes raw-bytes output-scope))
+        scoped-text (when (and scoped-res (result/ok? scoped-res))
+                      (:text (:value scoped-res)))
+        ^bytes effective-bytes (if (some? scoped-text)
+                                 (.getBytes ^String scoped-text StandardCharsets/UTF_8)
+                                 raw-bytes)]
+    (or (current-container-text parser effective-bytes container)
+        scoped-text
+        (result/unwrap-or (markdown/decode-utf8 raw-bytes) ""))))
+
 (defn- evaluate-resolved-overlay
   [overlay source-store opts]
-  (let [{:keys [source_id path container span hashes witness]} overlay
+  (let [{:keys [source_id path output_scope container span hashes witness]} overlay
         witness-kind (:kind witness)
         non-local? (contains? non-local-witness-kinds witness-kind)
         snapshot-capable? (contains? snapshot-witness-kinds witness-kind)
         snapshot-sha (when snapshot-capable? (:snapshot_sha256 witness))
+        has-output-scope? (some? output_scope)
         has-container? (some? container)
         has-span? (some? span)
         has-hashes? (some? hashes)
-        has-anchor? (and has-span? has-hashes?)
+        has-anchor? (and has-hashes? (or has-span? has-output-scope?))
         partial-anchor? (or (and has-container? (not has-anchor?))
                             (and has-span? (not has-hashes?))
-                            (and has-hashes? (not has-span?)))
+                            (and has-hashes? (not has-span?) (not has-output-scope?)))
         whole-file? (nil? container)
         common (select-keys overlay [:citation_id :source_id :path :disposition :witness])
         redact? (private-redacted? overlay opts)
@@ -299,7 +333,8 @@
                :status :quote-drift
                :reason :invalid-anchor
                :message (cond
-                          (nil? span) "Citation anchor is missing required :span selector"
+                          (and (nil? span) (nil? output_scope))
+                          "Citation anchor is missing required :span selector"
                           (nil? hashes) "Citation anchor is missing required :hashes"
                           :else "Citation anchor specification is incomplete")
                :pinned-hashes hashes})
@@ -317,7 +352,7 @@
                :pinned-hashes hashes})
        opts)
 
-      (nil? span)
+      (and (nil? span) (nil? output_scope))
       (build-drift-item
        (merge common
               {:whole-file? whole-file?
@@ -353,14 +388,14 @@
           (let [^bytes raw-bytes (:value bytes-res)
                 observed-file-sha (hash/sha256-bytes raw-bytes)
                 anchor-res (anchor/resolve-anchor raw-bytes
-                                                  {:container container :span span}
+                                                  {:output_scope output_scope
+                                                   :container container
+                                                   :span span}
                                                   {:parser (:parser opts)})]
             (if (result/err? anchor-res)
               (let [err-info (first (:errors anchor-res))
                     reason (get anchor-error->reason (:code err-info) :invalid-anchor)
-                    actual-text (if-let [ctext (current-container-text (:parser opts) raw-bytes container)]
-                                  ctext
-                                  (result/unwrap-or (markdown/decode-utf8 raw-bytes) ""))
+                    actual-text (actual-text-for-failed-anchor (:parser opts) raw-bytes output_scope container)
                     diff (unified-diff (or path source_id)
                                        (expected-text-for-diff overlay)
                                        actual-text)]

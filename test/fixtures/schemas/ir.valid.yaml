@@ -23,6 +23,15 @@ nodes:
             mode: absence
             verification_status: unsupported
             notes: Exhaustive upstream hook table omits custom events.
+          - source_id: src-cli
+            mode: cite
+            verification_status: verified
+            output_scope:
+              kind: json_pointer
+              pointer: /features/hooks
+            hashes:
+              file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
       - id: summary
         kind: synthesize
         title: Summary

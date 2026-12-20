@@ -1,0 +1,3 @@
+feature      stage   enabled
+shell_tool   beta    true
+hooks_v2     stable  false

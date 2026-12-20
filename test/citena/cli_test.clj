@@ -1039,3 +1039,82 @@
       (finally
         (delete-tree! proj)
         (delete-tree! srcs)))))
+
+(deftest cli-schema-bundle-and-defs-export-test
+  (let [dir (temp-dir "citena-schema-bundle-")]
+    (try
+      (let [template-json (write-file! dir "consumer.schema.json"
+                                       (json/generate-string
+                                        {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                                         "$id" "urn:example:schema:consumer"
+                                         "type" "object"
+                                         "additionalProperties" false
+                                         "properties" {"citation" {"$ref" "urn:citena:schema:defs#/$defs/citena.Citation"}
+                                                       "reasons" {"$ref" "urn:citena:schema:defs#/$defs/citena.Reasons"}
+                                                       "release_range" {"$ref" "urn:citena:schema:defs#/$defs/citena.ReleaseRange"}
+                                                       "observation" {"$ref" "urn:citena:schema:ledger#/$defs/citena.ObservationEntry"}}}
+                                        {:pretty true}))
+            allof-json (write-file! dir "consumer-allof.schema.json"
+                                    (json/generate-string
+                                     {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                                      "type" "object"
+                                      "allOf" [{"$ref" "urn:citena:schema:defs#/$defs/citena.Citation"}]
+                                      "properties" {"harness_id" {"type" "string" "minLength" 1}}
+                                      "required" ["harness_id"]}
+                                     {:pretty true}))
+            out-file (str (io/file dir "out" "consumer.bundled.schema.json"))
+            allof-out (str (io/file dir "out" "consumer-allof.bundled.schema.json"))]
+
+        (testing "schema help and schema bundle help document options cleanly"
+          (let [s-help (cli/run-cli ["schema" "--help"])
+                b-help (cli/run-cli ["schema" "bundle" "--help"])]
+            (is (= 0 (:exit s-help)))
+            (is (string/includes? (:out s-help) "export"))
+            (is (string/includes? (:out s-help) "bundle"))
+            (is (= 0 (:exit b-help)))
+            (is (string/includes? (:out b-help) "--input"))
+            (is (string/includes? (:out b-help) "--out"))
+            (is (string/includes? (:out b-help) "--check"))
+            (is (string/includes? (:out b-help) "--open-allof"))))
+
+        (testing "schema bundle writes deterministic self-contained JSON and --check exits 0 on match, 1 on drift without writing"
+          (let [stdout-res (cli/run-cli ["schema" "bundle" "--input" template-json])
+                write-res (cli/run-cli ["schema" "bundle" "--input" template-json "--out" out-file])
+                check-ok (cli/run-cli ["schema" "bundle" "--input" template-json "--out" out-file "--check"])
+                written-bytes (slurp out-file :encoding "UTF-8")]
+            (is (= 0 (:exit stdout-res)) (:err stdout-res))
+            (is (= 0 (:exit write-res)) (:err write-res))
+            (is (= 0 (:exit check-ok)) (:err check-ok))
+            (is (= (:out stdout-res) written-bytes))
+            (is (not (string/includes? written-bytes "/nix/store")))
+            (is (nil? (re-find #"\"\$id\"\s*:\s*\"https?://" written-bytes)))
+            (is (nil? (re-find #"\"\$ref\"\s*:\s*\"https?://" written-bytes)))
+            ;; Modify target file -> --check exits 1 without overwriting.
+            (spit out-file "{\"drifted\": true}\n" :encoding "UTF-8")
+            (let [check-drift (cli/run-cli ["schema" "bundle" "--input" template-json "--out" out-file "--check"])]
+              (is (= 1 (:exit check-drift)))
+              (is (= "{\"drifted\": true}\n" (slurp out-file :encoding "UTF-8"))))))
+
+        (testing "schema bundle --open-allof emits unevaluatedProperties: false on extending object"
+          (let [res (cli/run-cli ["schema" "bundle" "--input" allof-json "--open-allof" "--out" allof-out])
+                chk (cli/run-cli ["schema" "bundle" "--input" allof-json "--open-allof" "--out" allof-out "--check"])
+                parsed (json/parse-string (slurp allof-out :encoding "UTF-8"))]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= 0 (:exit chk)) (:err chk))
+            (is (false? (get parsed "unevaluatedProperties")))
+            (is (not (contains? (get-in parsed ["$defs" "citena.Citation"]) "additionalProperties")))))
+
+        (testing "schema bundle exits 2 on unresolved URN, remote $ref, $defs collision, and missing args"
+          (let [bad-urn (write-file! dir "bad-urn.json"
+                                     "{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"urn:citena:schema:defs#/$defs/citena.Missing\"}}}")
+                bad-remote (write-file! dir "bad-remote.json"
+                                        "{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"https://example.org/x.json\"}}}")
+                bad-coll (write-file! dir "bad-coll.json"
+                                      "{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"urn:citena:schema:defs#/$defs/citena.ReleaseRange\"}},\"$defs\":{\"citena.ReleaseRange\":{\"type\":\"string\"}}}")]
+            (is (= 2 (:exit (cli/run-cli ["schema" "bundle"]))))
+            (is (= 2 (:exit (cli/run-cli ["schema" "bundle" "--input" template-json "--check"]))))
+            (is (= 2 (:exit (cli/run-cli ["schema" "bundle" "--input" bad-urn]))))
+            (is (= 2 (:exit (cli/run-cli ["schema" "bundle" "--input" bad-remote]))))
+            (is (= 2 (:exit (cli/run-cli ["schema" "bundle" "--input" bad-coll])))))))
+      (finally
+        (delete-tree! dir)))))

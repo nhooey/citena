@@ -1,16 +1,17 @@
 ---
 state: proposed
 needs:
-  - Clojure core engine/goal
   - native-rust-core-rewrite
   - tree-sitter-code-anchoring
 ---
 
 # Native Rust port
 
+Replace the Phase 1 Clojure (JVM) runtime with a `<10 ms`, zero-JRE native Rust library and CLI passing 100% of `spec/fixtures/` byte-for-byte, and add Phase 2 `tree-sitter` code-form anchoring.
+
 ## Observed state
 
-Phase 1 implements `citena` in Clojure (JVM) under [Clojure core engine](../Clojure%20core%20engine/_0-overview.md) to maximize REPL-driven iteration speed across `citena`, `agent-skills-citena`, and `agent-harness-specs` while focusing on Markdown, YAML 1.2, and JSON documents.
+Phase 1 implements `citena` in Clojure (JVM) under `src/citena/` to maximize REPL-driven iteration speed across `citena`, `agent-skills-citena`, and `agent-harness-specs` while focusing on Markdown, HTML, YAML 1.2, and JSON documents.
 Neither a native Rust implementation nor `tree-sitter` code-form anchoring exists yet.
 
 ## Non-goals
@@ -28,18 +29,17 @@ Neither a native Rust implementation nor `tree-sitter` code-form anchoring exist
 
 ## Architecture and domain split
 
-This plan tracks the recorded ideal-state compromise from [Clojure core engine/_1-decisions.md](../Clojure%20core%20engine/_1-decisions.md) alongside Phase 2 source-code anchoring:
+This plan tracks the recorded ideal-state compromise from [ADR 0001](../../docs/adr/0001-phase1-clojure-engine-and-prior-art.md) alongside Phase 2 source-code anchoring:
 
 - **[01 Native Rust core rewrite](01%20Native%20Rust%20core%20rewrite.md):** reimplement `citena` in Rust (`pulldown-cmark`, `scraper` `0.29.0` ISC for optional `html_element` + `exclude` minimal-kernel DOM plain-text parity with zero canonical HTML markup serializer, `serde`, `schemars`, `serde-saphyr`, `serde_json_canonicalizer`, `miette`, `crane`) passing 100% of `spec/fixtures/` byte-for-byte with `<10 ms` native startup and cross-language FFI capability.
 - **[02 Tree-sitter code anchoring](02%20Tree-sitter%20code%20anchoring.md):** extend the container anchor specification and conformance fixtures with `tree-sitter` code-form anchors across Clojure, Nix, Rust, Python, and shell source files (upgrading source files from Phase 1 whole-file anchoring to syntax-node container anchoring).
 
 ```mermaid
 flowchart LR
-  clj["Clojure core engine"]
   rs["01 Native Rust core rewrite"]
   ts["02 Tree-sitter code anchoring"]
 
-  clj --> rs --> ts
+  rs --> ts
 ```
 
 ## Desired state

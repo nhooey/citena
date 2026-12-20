@@ -1,7 +1,5 @@
 ---
 state: proposed
-needs:
-  - Registry ergonomics and schema composition/goal
 touches:
   - src/citena/schema.clj
   - src/citena/hash.clj
@@ -29,7 +27,7 @@ observed-commit: 0c1ffc2
 ## Observed state
 
 At `0c1ffc2`, `src/citena/markdown.clj` defines a Markdown-only `MarkdownParser` protocol (`parse-containers`, `extract-headings`, `render-plain-text`) consumed directly by `src/citena/anchor.clj`, `src/citena/drift.clj`, and `src/citena/recovery.clj`, while `src/citena/schema.clj` closes `:citena/Container` over Markdown/code-form kinds and `src/citena/hash.clj` (`normalize-whitespace`) throws on unregistered container kinds.
-Prerequisite [Registry ergonomics and schema composition](../Registry%20ergonomics%20and%20schema%20composition/_0-overview.md) adds `citena.html`, `local_cli` `output_scope`, and `citena.pin` on separate format-specific call paths without a unified format-indexed parser registry or a standalone JSON container parser.
+Current code implements `citena.html`, `local_cli` `output_scope`, and `citena.pin` on separate format-specific call paths without a unified format-indexed parser registry or a standalone JSON container parser.
 
 ## Desired state
 

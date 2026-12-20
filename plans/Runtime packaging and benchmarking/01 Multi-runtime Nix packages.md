@@ -1,7 +1,5 @@
 ---
 state: proposed
-needs:
-  - Clojure core engine/goal
 touches:
   - flake.nix
   - resources/META-INF/native-image/
@@ -13,7 +11,7 @@ touches:
 
 ## Observed state
 
-Only the base `packages.<system>.citena-jvm` (aliased to `citena` and `default`) exists from [Clojure core engine](../Clojure%20core%20engine/_0-overview.md).
+Only the base `packages.<system>.citena-jvm` (aliased to `citena` and `default`) exists in `flake.nix`.
 No `TieredStopAtLevel=1`, `customJdk`, JDK 25 Leyden AOT cache, or GraalVM `native-image` packages or `build-*` devshell commands exist.
 
 ## Desired state

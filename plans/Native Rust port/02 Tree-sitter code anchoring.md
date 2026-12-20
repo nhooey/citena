@@ -4,7 +4,6 @@ needs:
   - native-rust-core-rewrite
 touches:
   - crates/citena/src/treesitter.rs
-  - schemas/
   - spec/SPEC.md
   - spec/fixtures/
 ---
@@ -19,7 +18,7 @@ Phase 1 supports logical Markdown AST containers and whole-file anchors; source 
 
 - `citena` supports a `code_form` container anchor kind backed by `tree-sitter` across Clojure, Nix, Rust, Python, and shell grammars.
 - Code-form anchors identify syntax nodes by structural path, node kind, and symbol identifier (never raw line numbers), computing `container_exact_sha256`, `container_norm_sha256`, and sub-form `quote_sha256` through the same 4-state drift engine used for Markdown containers.
-- `spec/SPEC.md`, `schemas/`, and `spec/fixtures/` include language-agnostic code-form anchoring and drift conformance cases for all five languages.
+- `spec/SPEC.md`, `packages.<system>.schemas`, and `spec/fixtures/` include language-agnostic code-form anchoring and drift conformance cases for all five languages.
 
 ## Transition
 

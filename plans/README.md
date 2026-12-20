@@ -7,20 +7,23 @@ Each plan organizes work by domain rather than by task kind, keeping observed re
 
 | Plan | Ownership boundary |
 | --- | --- |
-| [Clojure core engine](Clojure%20core%20engine/_0-overview.md) | Domain-agnostic Clojure (JVM) core library (`io.github.nhooey/citena`), offline CLI (`citena`), authoritative offline Draft 2020-12 JSON Schemas published as `packages.<system>.schemas` (`schemas/citations.schema.json`, `schemas/sources.schema.json`, `schemas/ledger.schema.json`, plus IR, drift-report, lock, and provenance schemas), YAML 1.2 Core Schema loader, RFC 8785 JCS canonical JSON, `clj-nix` base packaging, and language-agnostic conformance suite covering strictly structural Markdown nested-envelope and whole-file anchoring, 4-state drift detection, ancestry and rationale graphs, Hybrid B composition, locked synthesis, and extensible multi-output projection. |
+| [Clojure core engine](Clojure%20core%20engine/_0-overview.md) | Domain-agnostic Clojure (JVM) core library (`io.github.nhooey/citena`), offline CLI (`citena`), authoritative offline Draft 2020-12 JSON Schemas published as `packages.<system>.schemas` (`citations.schema.json`, `sources.schema.json`, `ledger.schema.json`, `watch.schema.json`, plus IR, drift-report, lock, and provenance schemas generated purely in Nix from `src/citena/schema.clj`), YAML 1.2 Core Schema loader, RFC 8785 JCS canonical JSON, `clj-nix` base packaging, and language-agnostic conformance suite covering strictly structural Markdown nested-envelope and whole-file anchoring, 4-state drift detection, ancestry and rationale graphs, Hybrid B composition, locked synthesis, and extensible multi-output projection. |
+| [Registry ergonomics and schema composition](Registry%20ergonomics%20and%20schema%20composition/_0-overview.md) | Pre-1.0 (`0.x`) schema evolution, minimal-kernel drift tracking, and authoring ergonomics for specification registries: unanchored witness classification, offline `--source` snapshots preserving `ambient-update`, pure minimal-kernel `html_element` + `exclude` DOM anchoring, regex-free `LocalCliWitness` output scoping, `mode: absence` negative evidence, offline `citena schema bundle`, and read-only `citena pin` kernel inspection and YAML 1.2 snippet emission. |
 | [Runtime packaging and benchmarking](Runtime%20packaging%20and%20benchmarking/_0-overview.md) | Non-blocking multi-runtime Nix package matrix (`citena-jvm`, `citena-jvm-tiered1`, `citena-custom-jdk`, `citena-leyden`, and optional `citena-graal` excluding `x86_64-darwin`), `hyperfine` and `nix-fast-build` benchmarking, Nix evaluation flamegraphs, and commit-linked historical build and test statistics via `kaocha-junit-xml` and `kaihowl/git-perf`. |
 | [Native Rust port](Native%20Rust%20port/_0-overview.md) | Recorded ideal-state compromise replacing the Clojure runtime with a `<10 ms` zero-JRE Rust library and CLI passing the exact same `spec/fixtures/` conformance suite, plus Phase 2 `tree-sitter` code-form anchoring. |
 
 ## Portfolio dependency map
 
-`Clojure core engine` delivers the complete domain-agnostic specification, conformance fixtures, Clojure library, and base JVM CLI so downstream clients can iterate immediately at REPL speed; `Runtime packaging and benchmarking` and `Native Rust port` branch off independently once the core contract lands:
+`Clojure core engine` delivers the complete domain-agnostic specification, conformance fixtures, Clojure library, and base JVM CLI so downstream clients can iterate immediately at REPL speed; `Registry ergonomics and schema composition`, `Runtime packaging and benchmarking`, and `Native Rust port` branch off independently once the core contract lands:
 
 ```mermaid
 flowchart LR
   clj["Clojure core engine (library, CLI, schemas, conformance)"]
+  erg["Registry ergonomics and schema composition (unanchored drift, snapshots, HTML/CLI kernels, absence, bundling, pin)"]
   bench["Runtime packaging and benchmarking (variants, hyperfine, git-perf)"]
   rust["Native Rust port (native binary, FFI, tree-sitter)"]
 
+  clj --> erg
   clj --> bench
   clj --> rust
 ```
@@ -29,7 +32,7 @@ flowchart LR
 
 `citena` owns the domain-agnostic anchoring, verification, provenance, and composition engine:
 
-- **Core engine, canonical schemas, and conformance (`citena`):** single authoritative owner and exporter of the canonical offline Draft 2020-12 JSON Schemas (`schemas/citations.schema.json`, `schemas/sources.schema.json`, `schemas/ledger.schema.json`, plus IR, drift-report, `synth.lock.json`, and `PROVENANCE.json` schemas) published as `packages.<system>.schemas`, alongside strictly structural UTF-8 nested-envelope and whole-file anchoring, 4-state drift detection, dispositions and dual-audience reasons, hybrid-determinism composition IR, locked synthesis (`synth.lock.json`), multi-output emitters, and language-agnostic conformance fixtures.
+- **Core engine, canonical schemas, and conformance (`citena`):** single authoritative owner and exporter of the canonical offline Draft 2020-12 JSON Schemas (`citations.schema.json`, `sources.schema.json`, `ledger.schema.json`, `watch.schema.json`, plus IR, drift-report, `synth.lock.json`, and `provenance.json` schemas) generated purely in Nix from `src/citena/schema.clj` and published as `packages.<system>.schemas`, alongside strictly structural UTF-8 nested-envelope and whole-file anchoring, 4-state drift detection, dispositions and dual-audience reasons, hybrid-determinism composition IR, locked synthesis (`synth.lock.json`), multi-output emitters, and language-agnostic conformance fixtures.
 - **Skill composition and linter compilation (`agent-skills-citena`):** skill frontmatter, model-tier profiles (`frontier`, `small`, `legacy`), declarative linter-fragment emission, ablation-ledger staleness checks, and Nix hooks consuming `citena` directly via `deps.edn`, `citena.api` extension seams, and `packages.<system>.schemas` rather than maintaining parallel hand-written schemas.
 - **Declarative harness specifications (`agent-harness-specs`):** harness-agnostic taxonomies, per-harness YAML leaves, claim-level citations (`git_span`, `web_doc`, `local_cli`, `experiment`), and experiment observation ledgers validating directly against `citena`'s canonical `packages.<system>.schemas` flake artifact (`citations.schema.json`, `sources.schema.json`, `ledger.schema.json`) rather than maintaining parallel hand-written copies.
 

@@ -25,7 +25,7 @@ Phase 1 builds `citena` in Clojure (JVM) behind authoritative offline Draft 2020
 
 ## Desired state
 
-- `crates/citena/` implements the full `citena` specification in functional-style Rust (`pulldown-cmark`, `serde`, `schemars`, `serde-saphyr` or `yaml_serde`, `serde_json_canonicalizer`, `miette`, `proptest`) packaged with `crane`.
+- `crates/citena/` implements the full `citena` specification in functional-style Rust (`pulldown-cmark`, `scraper` `0.29.0` ISC for optional `html_element` + `exclude` minimal-kernel DOM plain-text parity with `org.jsoup/jsoup` and zero canonical HTML markup serializer, `serde`, `schemars`, `serde-saphyr` or `yaml_serde`, `serde_json_canonicalizer`, `miette`, `proptest`) packaged with `crane`.
 - The Rust CLI matches every subcommand, exit code, JSON report shape, privacy redaction rule, and emitted artifact defined by `spec/SPEC.md`.
 - Every fixture in `spec/fixtures/` passes byte-for-byte with identical SHA-256 hashes and outputs.
 
@@ -36,6 +36,6 @@ Phase 1 builds `citena` in Clojure (JVM) behind authoritative offline Draft 2020
 
 ## Transition
 
-- Scaffold `Cargo.toml` and `crates/citena/` mirroring the pure module layout of `src/citena/` (`yaml`, `privacy`, `markdown`, `anchor`, `hash`, `drift`, `recovery`, `graph`, `rationale`, `ledger`, `ir`, `compose`, `synth`, `emit`, `cli`).
+- Scaffold `Cargo.toml` and `crates/citena/` mirroring the pure module layout of `src/citena/` (`yaml`, `privacy`, `markdown`, `html`, `anchor`, `hash`, `drift`, `recovery`, `pin`, `graph`, `rationale`, `ledger`, `ir`, `compose`, `synth`, `emit`, `cli`).
 - Port each module against `spec/fixtures/` and verify identical Draft 2020-12 JSON Schema exports (`packages.<system>.schemas`) and byte-exact SHA-256 hashes.
 - Switch `flake.nix` package outputs to `crane` and verify `nix flake check` on `aarch64-darwin` and `x86_64-linux`.

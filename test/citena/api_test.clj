@@ -571,3 +571,32 @@
         (is (result/err? bad-res))
         (is (= :policy/non-public-witness (-> bad-res :errors first :code)))
         (is (not (string/includes? (pr-str (:errors bad-res)) "/secret/notes.md")))))))
+
+(deftest api-recover-respects-check-mode-and-base-profile-css-validation-test
+  (let [doc "# Guide\n\nAlpha pinned quote.\n"
+        c {:kind :paragraph :heading_path ["guide"] :index 0}
+        s {:exact "Alpha pinned quote" :match_mode :raw_markdown}
+        h (:hashes (:value (anchor/resolve-anchor doc {:container c :span s})))
+        corrupt-h (assoc h :quote_sha256 (str "sha256:" (apply str (repeat 64 "0"))))
+        proj {:defaults {:drift {:check_mode "full"}}
+              :sources {:schema_version 1
+                        :sources {"g" {:witness {:witness_id "w-g"
+                                                 :kind :git_span
+                                                 :repo "https://example.org/r.git"
+                                                 :rev "0123456789abcdef"
+                                                 :path "guide.md"}}}}
+              :citations {:schema_version 1
+                          :verification_status :verified
+                          :citations [{:source_id "g"
+                                       :mode :cite
+                                       :container c
+                                       :span s
+                                       :hashes corrupt-h}]}}
+        rec-res (api/recover proj {:source-store {"g" {"guide.md" doc}}})
+        bad-base-proj (assoc-in proj [:defaults :drift :profiles]
+                                {"bad-site" {"html_exclude" ["div:contains(bad)"]}})
+        bad-load (api/load-project bad-base-proj)]
+    (is (result/ok? rec-res) (pr-str rec-res))
+    (is (= 1 (count (get-in rec-res [:value :proposals]))))
+    (is (result/err? bad-load))
+    (is (= :schema/invalid-css-selector (-> bad-load :errors first :code)))))

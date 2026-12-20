@@ -4,6 +4,7 @@
   (:require
    [cheshire.core :as json]
    [citena.defaults :as defaults]
+   [citena.html :as html]
    [citena.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as string]
@@ -82,6 +83,20 @@
    :citena/MatchMode [:enum :raw_markdown :rendered_text]
    :citena/Outcome [:enum :confirmed :changed :inconclusive]
    :citena/Visibility visibility-schema
+   :citena/OuterChurnPolicy [:enum :report :suppress]
+
+   :citena/CheckPolicy
+   [:map {:closed true}
+    [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
+    [:html_exclude {:optional true} [:vector non-empty-string]]
+    [:html_exclude_extra {:optional true} [:vector non-empty-string]]]
+
+   :citena/SourceProfile
+   [:map {:closed true}
+    [:extends {:optional true} non-empty-string]
+    [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
+    [:html_exclude {:optional true} [:vector non-empty-string]]
+    [:html_exclude_extra {:optional true} [:vector non-empty-string]]]
 
    :citena/Reason
    [:map {:closed true}
@@ -262,6 +277,7 @@
     [:kind [:= :html_element]]
     [:selector non-empty-string]
     [:exclude {:optional true} [:vector {:min 1} non-empty-string]]
+    [:inherit_exclude {:optional true} :boolean]
     [:occurrence {:optional true} [:int {:min 1}]]]
 
    :citena/Container
@@ -323,6 +339,7 @@
     [:container {:optional true} [:ref :citena/Container]]
     [:span {:optional true} [:ref :citena/SpanSelector]]
     [:hashes {:optional true} [:ref :citena/AnchorHashes]]
+    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
     [:origin {:optional true} [:ref :citena/Origin]]
     [:disposition {:optional true} [:ref :citena/Disposition]]
     [:reasons {:optional true} [:ref :citena/Reasons]]
@@ -350,6 +367,8 @@
     [:container {:optional true} [:ref :citena/Container]]
     [:span {:optional true} [:ref :citena/SpanSelector]]
     [:hashes {:optional true} [:ref :citena/AnchorHashes]]
+    [:profile {:optional true} non-empty-string]
+    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
     [:tags {:optional true} [:vector non-empty-string]]
     [:notes {:optional true} :string]]
 
@@ -357,6 +376,7 @@
    [:map {:closed true}
     [:schema_version [:= 1]]
     [:works {:optional true} [:map-of non-empty-string [:ref :citena/Work]]]
+    [:profiles {:optional true} [:map-of non-empty-string [:ref :citena/SourceProfile]]]
     [:sources [:map-of non-empty-string [:ref :citena/SourceEntry]]]]
 
    :citena/ObservationEntry
@@ -404,6 +424,17 @@
     [:copyrighted {:optional true} :boolean]
     [:redacted {:optional true} :boolean]]
 
+   :citena/EvaluatedTo [:enum :file :container :span :none]
+
+   :citena/DriftStats
+   [:map {:closed true}
+    [:sources_loaded [:int {:min 0}]]
+    [:files_parsed [:int {:min 0}]]
+    [:containers_evaluated [:int {:min 0}]]
+    [:short_circuited_file [:int {:min 0}]]
+    [:short_circuited_container [:int {:min 0}]]
+    [:full_span_evaluations [:int {:min 0}]]]
+
    :citena/DriftItem
    [:map {:closed true}
     [:citation_id {:optional true} non-empty-string]
@@ -412,6 +443,8 @@
     [:disposition {:optional true} [:ref :citena/Disposition]]
     [:status [:ref :citena/DriftStatus]]
     [:reason [:ref :citena/DriftReason]]
+    [:evaluated_to [:ref :citena/EvaluatedTo]]
+    [:short_circuited :boolean]
     [:rewrap_only {:optional true} :boolean]
     [:whole_file {:optional true} :boolean]
     [:failed :boolean]
@@ -461,6 +494,7 @@
     [:schema_version [:= 1]]
     [:strict :boolean]
     [:summary [:ref :citena/DriftSummary]]
+    [:stats [:ref :citena/DriftStats]]
     [:results [:vector [:ref :citena/DriftItem]]]
     [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
 
@@ -483,6 +517,7 @@
     [:container {:optional true} [:ref :citena/Container]]
     [:span {:optional true} [:ref :citena/SpanSelector]]
     [:hashes {:optional true} [:ref :citena/AnchorHashes]]
+    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
     [:quote {:optional true} :string]
     [:origin {:optional true} [:ref :citena/Origin]]
     [:disposition {:optional true} [:ref :citena/Disposition]]
@@ -829,16 +864,41 @@
                             (conj path :header_row)))))
     []))
 
+(defn- check-css-selector-list
+  [path selectors]
+  (if (sequential? selectors)
+    (into []
+          (keep-indexed (fn [idx sel]
+                          (let [res (html/validate-css-selector sel (conj path idx))]
+                            (when (result/err? res)
+                              (result/error :schema/invalid-css-selector
+                                            (-> res :errors first :message)
+                                            (conj path idx))))))
+          selectors)
+    []))
+
+(defn- check-policy-selectors
+  [path policy]
+  (if (map? policy)
+    (vec (concat (when (contains? policy :html_exclude)
+                   (check-css-selector-list (conj path :html_exclude) (:html_exclude policy)))
+                 (when (contains? policy :html_exclude_extra)
+                   (check-css-selector-list (conj path :html_exclude_extra) (:html_exclude_extra policy)))))
+    []))
+
 (defn- check-ir-nodes-invariants
   [nodes path]
   (into []
         (mapcat (fn [[idx node]]
                   (let [n-path (conj path idx)
                         cit-errs (mapcat (fn [[ci c]]
-                                           (if (contains? c :output_scope)
-                                             (check-output-scope (conj n-path :citations ci :output_scope)
-                                                                 (:output_scope c))
-                                             []))
+                                           (concat
+                                            (when (contains? c :output_scope)
+                                              (check-output-scope (conj n-path :citations ci :output_scope)
+                                                                  (:output_scope c)))
+                                            (when (contains? c :check_policy)
+                                              (check-policy-selectors (conj n-path :citations ci :check_policy)
+                                                                      (:check_policy c)))))
                                          (map-indexed vector (:citations node)))
                         child-errs (when (vector? (:children node))
                                      (check-ir-nodes-invariants (:children node) (conj n-path :children)))]
@@ -850,6 +910,9 @@
   (case schema-key
     :citena/AnchorHashes
     (check-hash-co-presence [] value)
+
+    (:citena/CheckPolicy :citena/SourceProfile)
+    (check-policy-selectors [] value)
 
     (:citena/ColumnsOutputScope :citena/OutputScope)
     (check-output-scope [] value)
@@ -876,10 +939,15 @@
                    (check-output-scope [:output_scope] (:output_scope value)))
                  (when (contains? (:witness value) :output_scope)
                    (check-output-scope [:witness :output_scope]
-                                       (get-in value [:witness :output_scope])))))
+                                       (get-in value [:witness :output_scope])))
+                 (when (contains? value :check_policy)
+                   (check-policy-selectors [:check_policy] (:check_policy value)))))
 
     :citena/SourcesCatalog
-    (into []
+    (vec (concat
+          (mapcat (fn [[profile-id profile]]
+                    (check-policy-selectors [:profiles profile-id] profile))
+                  (:profiles value))
           (mapcat (fn [[source-id entry]]
                     (concat (when (contains? entry :hashes)
                               (check-container-hash-pair [:sources source-id]
@@ -890,14 +958,19 @@
                                                   (:output_scope entry)))
                             (when (contains? (:witness entry) :output_scope)
                               (check-output-scope [:sources source-id :witness :output_scope]
-                                                  (get-in entry [:witness :output_scope]))))))
-          (:sources value))
+                                                  (get-in entry [:witness :output_scope])))
+                            (when (contains? entry :check_policy)
+                              (check-policy-selectors [:sources source-id :check_policy]
+                                                      (:check_policy entry)))))
+                  (:sources value))))
 
     :citena/Citation
     (vec (concat (when (contains? value :hashes)
                    (check-overlay-hash-pair [] (:container value) (:hashes value)))
                  (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))))
+                   (check-output-scope [:output_scope] (:output_scope value)))
+                 (when (contains? value :check_policy)
+                   (check-policy-selectors [:check_policy] (:check_policy value)))))
 
     :citena/CitationsManifest
     (into []
@@ -908,19 +981,27 @@
                                                        (:hashes citation)))
                             (when (contains? citation :output_scope)
                               (check-output-scope [:citations idx :output_scope]
-                                                  (:output_scope citation))))))
+                                                  (:output_scope citation)))
+                            (when (contains? citation :check_policy)
+                              (check-policy-selectors [:citations idx :check_policy]
+                                                      (:check_policy citation))))))
           (map-indexed vector (:citations value)))
 
     :citena/IrCitation
     (vec (concat (when (contains? value :hashes)
                    (check-overlay-hash-pair [] (:container value) (:hashes value)))
                  (when (contains? value :output_scope)
-                   (check-output-scope [:output_scope] (:output_scope value)))))
+                   (check-output-scope [:output_scope] (:output_scope value)))
+                 (when (contains? value :check_policy)
+                   (check-policy-selectors [:check_policy] (:check_policy value)))))
 
     :citena/IrDocument
     (vec (concat (mapcat (fn [[ci c]]
-                           (when (contains? c :output_scope)
-                             (check-output-scope [:citations ci :output_scope] (:output_scope c))))
+                           (concat
+                            (when (contains? c :output_scope)
+                              (check-output-scope [:citations ci :output_scope] (:output_scope c)))
+                            (when (contains? c :check_policy)
+                              (check-policy-selectors [:citations ci :check_policy] (:check_policy c)))))
                          (map-indexed vector (:citations value)))
                  (check-ir-nodes-invariants (:nodes value) [:nodes])))
 

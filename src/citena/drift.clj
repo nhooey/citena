@@ -7,14 +7,13 @@
   (`citena.recovery`)."
   (:require
    [citena.anchor :as anchor]
-   [citena.cli-scope :as cli-scope]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
-   [citena.html :as html]
-   [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
+   [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
+   [citena.source-cache :as source-cache]
    [clojure.string :as string])
   (:import
    (com.github.difflib DiffUtils UnifiedDiffUtils)
@@ -62,6 +61,9 @@
    :html/file-too-large :invalid-anchor
    :html/invalid-utf8 :missing-file
    :html/invalid-input :invalid-anchor
+   :markdown/file-too-large :invalid-anchor
+   :markdown/invalid-utf8 :missing-file
+   :markdown/invalid-input :invalid-anchor
    :scope/missing-border :missing-span
    :scope/ambiguous-border :ambiguous-span
    :scope/border-mismatch :border-mismatch
@@ -105,65 +107,101 @@
      :diff (string/join "\n" diff-lines)
      :lines diff-lines}))
 
+(defn- resolve-check-mode
+  [cfg opts default-mode]
+  (cond
+    (true? (:full-audit opts)) :full
+    (some? (:check-mode opts)) (keyword (:check-mode opts))
+    (some? default-mode) default-mode
+    :else (keyword (or (:check_mode cfg) :layered))))
+
 (defn- resolve-drift-opts
-  [opts]
-  (let [cfg (defaults/section :drift)
-        privacy-cfg (defaults/section :privacy)
-        raw-fail-on (if (contains? opts :fail-on)
-                      (:fail-on opts)
-                      (:fail_on cfg))]
-    {:strict? (boolean (if (contains? opts :strict?)
-                         (:strict? opts)
-                         (:strict cfg)))
-     :fail-on (into #{} (map keyword) raw-fail-on)
-     :watch-gaps? (boolean (if (contains? opts :watch-gaps?)
-                             (:watch-gaps? opts)
-                             (:watch_gaps cfg)))
-     :show-private (true? (if (contains? opts :show-private)
-                            (:show-private opts)
-                            (:show_private privacy-cfg)))
-     :parser (or (:parser opts) (commonmark/parser))}))
+  ([opts]
+   (resolve-drift-opts opts nil))
+  ([opts default-check-mode]
+   (let [cfg (defaults/section :drift)
+         privacy-cfg (defaults/section :privacy)
+         raw-fail-on (if (contains? opts :fail-on)
+                       (:fail-on opts)
+                       (:fail_on cfg))
+         base-profiles (:base-profiles opts)
+         catalog-profiles (:profiles opts)
+         all-profiles (or (:all-profiles opts)
+                          (policy/combine-profiles base-profiles catalog-profiles))]
+     {:strict? (boolean (if (contains? opts :strict?)
+                          (:strict? opts)
+                          (:strict cfg)))
+      :fail-on (into #{} (map keyword) raw-fail-on)
+      :watch-gaps? (boolean (if (contains? opts :watch-gaps?)
+                              (:watch-gaps? opts)
+                              (:watch_gaps cfg)))
+      :show-private (true? (if (contains? opts :show-private)
+                             (:show-private opts)
+                             (:show_private privacy-cfg)))
+      :check-mode (resolve-check-mode cfg opts default-check-mode)
+      :profiles catalog-profiles
+      :base-profiles base-profiles
+      :all-profiles all-profiles
+      :parser (or (:parser opts) (commonmark/parser))})))
 
 (defn merge-source-overlay
   "Resolves a citation map against an optional `sources` catalog map
-  (`source_id` -> entry), merging claim-level `:path`, `:output_scope`,
-  `:container`, `:span`, and `:hashes` overlays over base source defaults."
-  [sources-map citation]
-  (let [source-id (:source_id citation)
-        entry (get sources-map source-id)]
-    (if (and (some? sources-map) (nil? entry))
-      (result/err :drift/source-missing
-                  (str "Unknown source_id: " source-id)
-                  [:source_id])
-      (let [witness (:witness entry)
-            merged-path (or (:path citation)
-                            (:path entry)
-                            (:path witness))
-            merged-output-scope (cond
-                                  (contains? citation :output_scope) (:output_scope citation)
-                                  (contains? entry :output_scope) (:output_scope entry)
-                                  :else (:output_scope witness))
-            merged-container (if (contains? citation :container)
-                               (:container citation)
-                               (:container entry))
-            merged-span (if (contains? citation :span)
-                          (:span citation)
-                          (:span entry))
-            merged-hashes (if (contains? citation :hashes)
-                            (:hashes citation)
-                            (:hashes entry))]
-        (result/ok
-         (cond-> {:source_id source-id
-                  :disposition (:disposition citation)
-                  :citation_id (:citation_id citation)
-                  :pinned_text (:pinned_text citation)
-                  :pinned_container_text (:pinned_container_text citation)}
-           (some? witness) (assoc :witness witness)
-           (some? merged-path) (assoc :path merged-path)
-           (some? merged-output-scope) (assoc :output_scope merged-output-scope)
-           (some? merged-container) (assoc :container merged-container)
-           (some? merged-span) (assoc :span merged-span)
-           (some? merged-hashes) (assoc :hashes merged-hashes)))))))
+  (`source_id` -> entry) and optional volatility profile options, merging
+  claim-level `:path`, `:output_scope`, `:container`, `:span`, `:hashes`, and
+  `:check_policy` overlays over base source defaults and applying effective
+  HTML DOM exclusions."
+  ([sources-map citation]
+   (merge-source-overlay sources-map citation {}))
+  ([sources-map citation opts]
+   (let [source-id (:source_id citation)
+         entry (get sources-map source-id)]
+     (if (and (some? sources-map) (nil? entry))
+       (result/err :drift/source-missing
+                   (str "Unknown source_id: " source-id)
+                   [:source_id])
+       (let [policy-res (policy/resolve-effective-policy
+                         {:all-profiles (:all-profiles opts)
+                          :profiles (:profiles opts)
+                          :base-profiles (:base-profiles opts)
+                          :source-entry entry
+                          :citation citation})]
+         (if (result/err? policy-res)
+           policy-res
+           (let [effective-policy (:value policy-res)
+                 witness (:witness entry)
+                 merged-path (or (:path citation)
+                                 (:path entry)
+                                 (:path witness))
+                 merged-output-scope (cond
+                                       (contains? citation :output_scope) (:output_scope citation)
+                                       (contains? entry :output_scope) (:output_scope entry)
+                                       :else (:output_scope witness))
+                 declared-container (if (contains? citation :container)
+                                      (:container citation)
+                                      (:container entry))
+                 effective-container (policy/effective-container declared-container effective-policy)
+                 extraction-pol (policy/extraction-policy declared-container effective-policy)
+                 merged-span (if (contains? citation :span)
+                               (:span citation)
+                               (:span entry))
+                 merged-hashes (if (contains? citation :hashes)
+                                 (:hashes citation)
+                                 (:hashes entry))]
+             (result/ok
+              (cond-> {:source_id source-id
+                       :disposition (:disposition citation)
+                       :citation_id (:citation_id citation)
+                       :pinned_text (:pinned_text citation)
+                       :pinned_container_text (:pinned_container_text citation)
+                       :effective_policy effective-policy
+                       :extraction_policy extraction-pol}
+                (some? witness) (assoc :witness witness)
+                (some? merged-path) (assoc :path merged-path)
+                (some? merged-output-scope) (assoc :output_scope merged-output-scope)
+                (some? declared-container) (assoc :declared_container declared-container)
+                (some? effective-container) (assoc :container effective-container)
+                (some? merged-span) (assoc :span merged-span)
+                (some? merged-hashes) (assoc :hashes merged-hashes))))))))))
 
 (defn- failed-item?
   [status {:keys [strict? fail-on]}]
@@ -186,11 +224,14 @@
 
 (defn- build-drift-item
   [{:keys [citation_id source_id path disposition witness whole-file?
-           status reason rewrap-only? message pinned-hashes observed-hashes diff]}
+           status reason evaluated-to short-circuited? rewrap-only?
+           message pinned-hashes observed-hashes diff]}
    {:keys [show-private] :as opts}]
   (let [base (cond-> {:source_id source_id
                       :status status
                       :reason reason
+                      :evaluated_to (or evaluated-to :none)
+                      :short_circuited (boolean short-circuited?)
                       :failed (failed-item? status opts)}
                (some? citation_id) (assoc :citation_id citation_id)
                (some? path) (assoc :path path)
@@ -204,16 +245,6 @@
                (seq observed-hashes) (assoc :observed_hashes observed-hashes)
                (some? diff) (assoc :diff diff))]
     (maybe-redact-item base show-private)))
-
-(defn- current-container-text
-  [parser raw-bytes container]
-  (when (some? container)
-    (let [parsed (if (= :html_element (:kind container))
-                   (html/resolve-container raw-bytes container)
-                   (result/bind (markdown/parse-containers parser raw-bytes)
-                                #(anchor/locate-container % container)))]
-      (when (result/ok? parsed)
-        (:text (:value parsed))))))
 
 (defn- expected-text-for-diff
   [overlay]
@@ -235,86 +266,143 @@
   (and (not (:show-private opts))
        (privacy/private-witness? (:witness overlay))))
 
+(defn- validate-pinned-hashes
+  [hashes has-container?]
+  (cond
+    (not (map? hashes))
+    (result/err :anchor/invalid-anchor "Citation anchor :hashes must be a map" [:hashes])
+
+    (not (and (string? (:file_sha256 hashes)) (pos? (count (:file_sha256 hashes)))))
+    (result/err :anchor/invalid-anchor "Citation anchor :hashes is missing :file_sha256" [:hashes :file_sha256])
+
+    (not (and (string? (:quote_sha256 hashes)) (pos? (count (:quote_sha256 hashes)))))
+    (result/err :anchor/invalid-anchor "Citation anchor :hashes is missing :quote_sha256" [:hashes :quote_sha256])
+
+    :else
+    (let [has-exact? (contains? hashes :container_exact_sha256)
+          has-norm? (contains? hashes :container_norm_sha256)]
+      (cond
+        (not= has-exact? has-norm?)
+        (result/err :anchor/invalid-anchor
+                    "container_exact_sha256 and container_norm_sha256 must either both be present or both be omitted"
+                    [:hashes])
+
+        (and has-container? (not has-exact?))
+        (result/err :anchor/invalid-anchor
+                    "Anchors with a container must include both container_exact_sha256 and container_norm_sha256"
+                    [:hashes])
+
+        (and (not has-container?) has-exact?)
+        (result/err :anchor/invalid-anchor
+                    "Whole-file anchors without a container must omit container_exact_sha256 and container_norm_sha256"
+                    [:hashes])
+
+        :else
+        (result/ok hashes)))))
+
 (defn- evaluate-unanchored-non-local
-  [overlay common raw-source snapshot-capable? snapshot-sha redact? opts]
+  [cache overlay common source-store snapshot-capable? snapshot-sha redact? opts]
   (let [{:keys [source_id path witness]} overlay
-        witness-kind (:kind witness)]
+        witness-kind (:kind witness)
+        [cache1 src-entry] (source-cache/load-source cache source-store source_id path overlay)]
     (cond
-      (nil? raw-source)
+      (= :missing (:status src-entry))
       (let [reason (if (or snapshot-capable? (some? path) (some? snapshot-sha))
                      :no-local-snapshot
                      :unanchored-witness)]
-        (build-drift-item
-         (merge common
-                {:status :unanchored
-                 :reason reason
-                 :message (if (= reason :no-local-snapshot)
-                            (str "No local snapshot mounted for " (name witness-kind) " witness " source_id)
-                            (str "Unanchored " (name witness-kind) " witness " source_id))})
-         opts))
+        [cache1
+         (build-drift-item
+          (merge common
+                 {:status :unanchored
+                  :reason reason
+                  :evaluated-to :none
+                  :short-circuited? false
+                  :message (if (= reason :no-local-snapshot)
+                             (str "No local snapshot mounted for " (name witness-kind) " witness " source_id)
+                             (str "Unanchored " (name witness-kind) " witness " source_id))})
+          opts)])
 
       (some? snapshot-sha)
-      (let [bytes-res (markdown/->utf8-bytes raw-source)]
-        (if (result/err? bytes-res)
-          (build-drift-item
-           (merge common
-                  {:whole-file? true
-                   :status :quote-drift
-                   :reason :missing-file
-                   :message (if redact?
-                              "Source document encoding is invalid"
-                              (-> bytes-res :errors first :message))})
-           opts)
-          (let [^bytes raw-bytes (:value bytes-res)
-                observed-file-sha (hash/sha256-bytes raw-bytes)]
-            (if (= snapshot-sha observed-file-sha)
-              (build-drift-item
-               (merge common
-                      {:whole-file? true
-                       :status :fresh
-                       :reason :unchanged
-                       :rewrap-only? false
-                       :observed-hashes {:file_sha256 observed-file-sha}})
-               opts)
-              (build-drift-item
-               (merge common
-                      {:whole-file? true
-                       :status :quote-drift
-                       :reason :snapshot-mismatch
-                       :rewrap-only? false
-                       :message (if redact?
-                                  (str "Snapshot digest mismatch for " source_id)
-                                  (str "Snapshot digest mismatch for " source_id (when path (str ":" path))))
-                       :observed-hashes {:file_sha256 observed-file-sha}})
-               opts)))))
+      (if (= :invalid-input (:status src-entry))
+        [cache1
+         (build-drift-item
+          (merge common
+                 {:whole-file? true
+                  :status :quote-drift
+                  :reason :missing-file
+                  :evaluated-to :none
+                  :short-circuited? false
+                  :message (if redact?
+                             "Source document encoding is invalid"
+                             (get-in src-entry [:error :message]))})
+          opts)]
+        (let [observed-file-sha (:file-sha256 src-entry)]
+          (if (= snapshot-sha observed-file-sha)
+            [cache1
+             (build-drift-item
+              (merge common
+                     {:whole-file? true
+                      :status :fresh
+                      :reason :unchanged
+                      :evaluated-to :file
+                      :short-circuited? false
+                      :rewrap-only? false
+                      :observed-hashes {:file_sha256 observed-file-sha}})
+              opts)]
+            [cache1
+             (build-drift-item
+              (merge common
+                     {:whole-file? true
+                      :status :quote-drift
+                      :reason :snapshot-mismatch
+                      :evaluated-to :file
+                      :short-circuited? false
+                      :rewrap-only? false
+                      :message (if redact?
+                                 (str "Snapshot digest mismatch for " source_id)
+                                 (str "Snapshot digest mismatch for " source_id (when path (str ":" path))))
+                      :observed-hashes {:file_sha256 observed-file-sha}})
+              opts)])))
 
       :else
-      (build-drift-item
-       (merge common
-              {:status :unanchored
-               :reason :unanchored-witness
-               :message (str "Mounted " (name witness-kind) " witness " source_id
-                             " has neither snapshot_sha256 nor local anchor hashes")})
-       opts))))
+      [cache1
+       (build-drift-item
+        (merge common
+               {:status :unanchored
+                :reason :unanchored-witness
+                :evaluated-to :none
+                :short-circuited? false
+                :message (str "Mounted " (name witness-kind) " witness " source_id
+                              " has neither snapshot_sha256 nor local anchor hashes")})
+        opts)])))
 
-(defn- actual-text-for-failed-anchor
-  [parser ^bytes raw-bytes output-scope container]
-  (let [scoped-res (when (some? output-scope)
-                     (cli-scope/project-bytes raw-bytes output-scope))
-        scoped-text (when (and scoped-res (result/ok? scoped-res))
-                      (:text (:value scoped-res)))
+(defn- actual-text-for-level2-failure
+  [cache source_id path ^bytes raw-bytes decoded-res output-scope container]
+  (let [[cache1 scope-res] (if (some? output-scope)
+                             (source-cache/project-scope cache source_id path raw-bytes output-scope)
+                             [cache (result/ok nil)])
+        scoped-text (when (result/ok? scope-res) (:text (:value scope-res)))
         ^bytes effective-bytes (if (some? scoped-text)
                                  (.getBytes ^String scoped-text StandardCharsets/UTF_8)
                                  raw-bytes)]
-    (or (current-container-text parser effective-bytes container)
-        scoped-text
-        (when (= :html_element (:kind container))
-          (result/unwrap-or (html/render-document-text effective-bytes) nil))
-        (result/unwrap-or (markdown/decode-utf8 raw-bytes) ""))))
+    (if (= :html_element (:kind container))
+      (let [[cache2 html-text] (source-cache/render-html-doc-text cache1 source_id path effective-bytes output-scope)]
+        [cache2 (or html-text scoped-text (result/unwrap-or decoded-res ""))])
+      [cache1 (or scoped-text (result/unwrap-or decoded-res ""))])))
+
+(defn- level2-exact-short-circuit-sound?
+  [container output-scope span match-mode]
+  (let [has-container? (some? container)
+        html-container? (and (map? container) (= :html_element (:kind container)))]
+    (cond
+      html-container? true
+      has-container? (= :raw_markdown match-mode)
+      (and (some? output-scope) (nil? span)) true
+      :else false)))
 
 (defn- evaluate-resolved-overlay
-  [overlay source-store opts]
-  (let [{:keys [source_id path output_scope container span hashes witness]} overlay
+  [cache overlay source-store opts]
+  (let [{:keys [source_id path output_scope container span hashes witness extraction_policy]} overlay
         witness-kind (:kind witness)
         non-local? (contains? non-local-witness-kinds witness-kind)
         snapshot-capable? (contains? snapshot-witness-kinds witness-kind)
@@ -330,159 +418,369 @@
         whole-file? (nil? container)
         common (select-keys overlay [:citation_id :source_id :path :disposition :witness])
         redact? (private-redacted? overlay opts)
-        raw-source (when source-store (source-store source_id path overlay))]
+        layered? (= :layered (:check-mode opts))]
     (cond
       (and non-local? (not has-anchor?) (not partial-anchor?))
-      (evaluate-unanchored-non-local overlay common raw-source snapshot-capable? snapshot-sha redact? opts)
+      (evaluate-unanchored-non-local cache overlay common source-store snapshot-capable? snapshot-sha redact? opts)
 
       (and non-local? partial-anchor?)
-      (build-drift-item
-       (merge common
-              {:whole-file? whole-file?
-               :status :quote-drift
-               :reason :invalid-anchor
-               :message (cond
-                          (and (nil? span) (nil? output_scope))
-                          "Citation anchor is missing required :span selector"
-                          (nil? hashes) "Citation anchor is missing required :hashes"
-                          :else "Citation anchor specification is incomplete")
-               :pinned-hashes hashes})
-       opts)
-
-      (nil? raw-source)
-      (build-drift-item
-       (merge common
-              {:whole-file? whole-file?
-               :status :quote-drift
-               :reason :missing-file
-               :message (if redact?
-                          (str "Source document unavailable for " source_id)
-                          (str "Source document unavailable for " source_id (when path (str ":" path))))
-               :pinned-hashes hashes})
-       opts)
-
-      (and (nil? span) (nil? output_scope))
-      (build-drift-item
-       (merge common
-              {:whole-file? whole-file?
-               :status :quote-drift
-               :reason :invalid-anchor
-               :message "Citation anchor is missing required :span selector"
-               :pinned-hashes hashes})
-       opts)
-
-      (nil? hashes)
-      (build-drift-item
-       (merge common
-              {:whole-file? whole-file?
-               :status :quote-drift
-               :reason :invalid-anchor
-               :message "Citation anchor is missing required :hashes"
-               :pinned-hashes hashes})
-       opts)
+      [cache
+       (build-drift-item
+        (merge common
+               {:whole-file? whole-file?
+                :status :quote-drift
+                :reason :invalid-anchor
+                :evaluated-to :none
+                :short-circuited? false
+                :message (cond
+                           (and (nil? span) (nil? output_scope))
+                           "Citation anchor is missing required :span selector"
+                           (nil? hashes) "Citation anchor is missing required :hashes"
+                           :else "Citation anchor specification is incomplete")
+                :pinned-hashes hashes})
+        opts)]
 
       :else
-      (let [bytes-res (markdown/->utf8-bytes raw-source)]
-        (if (result/err? bytes-res)
-          (build-drift-item
-           (merge common
-                  {:whole-file? whole-file?
-                   :status :quote-drift
-                   :reason :missing-file
-                   :message (if redact?
-                              "Source document encoding is invalid"
-                              (-> bytes-res :errors first :message))
-                   :pinned-hashes hashes})
-           opts)
-          (let [^bytes raw-bytes (:value bytes-res)
-                observed-file-sha (hash/sha256-bytes raw-bytes)
-                anchor-res (anchor/resolve-anchor raw-bytes
-                                                  {:output_scope output_scope
-                                                   :container container
-                                                   :span span}
-                                                  {:parser (:parser opts)})]
-            (if (result/err? anchor-res)
-              (let [err-info (first (:errors anchor-res))
-                    reason (get anchor-error->reason (:code err-info) :invalid-anchor)
-                    actual-text (actual-text-for-failed-anchor (:parser opts) raw-bytes output_scope container)
-                    diff (unified-diff (or path source_id)
-                                       (expected-text-for-diff overlay)
-                                       actual-text)]
-                (build-drift-item
-                 (merge common
-                        {:whole-file? whole-file?
-                         :status :quote-drift
-                         :reason reason
-                         :message (if redact?
-                                    (get redacted-anchor-messages reason "Anchor resolution failed")
-                                    (:message err-info))
-                         :pinned-hashes hashes
-                         :observed-hashes {:file_sha256 observed-file-sha}
-                         :diff diff})
-                 opts))
-              (let [{:keys [hashes container quote] :as resolved} (:value anchor-res)
-                    observed-hashes hashes
-                    pinned-hashes (:hashes overlay)
-                    file-match? (and (= (:file_sha256 pinned-hashes)
-                                        (:file_sha256 observed-hashes))
-                                     (or (nil? snapshot-sha)
-                                         (= snapshot-sha (:file_sha256 observed-hashes))))
-                    quote-match? (= (:quote_sha256 pinned-hashes)
-                                    (:quote_sha256 observed-hashes))
-                    container-exact-match? (if whole-file?
-                                             true
-                                             (= (:container_exact_sha256 pinned-hashes)
-                                                (:container_exact_sha256 observed-hashes)))
-                    container-norm-match? (if whole-file?
-                                            true
-                                            (= (:container_norm_sha256 pinned-hashes)
-                                               (:container_norm_sha256 observed-hashes)))
-                    {:keys [status reason rewrap_only]}
-                    (classify-hashes file-match?
-                                     container-exact-match?
-                                     container-norm-match?
-                                     quote-match?)
-                    diff (when (= status :quote-drift)
-                           (let [expected (or (:pinned_container_text overlay)
-                                              (:pinned_text overlay)
-                                              (get-in overlay [:span :exact])
-                                              "")
-                                 actual (if (some? (:pinned_container_text overlay))
-                                          (or (:text container) (:target_text resolved))
-                                          quote)]
-                             (unified-diff (or path source_id) expected actual)))]
-                (build-drift-item
-                 (merge common
-                        {:whole-file? whole-file?
-                         :status status
-                         :reason reason
-                         :rewrap-only? rewrap_only
-                         :pinned-hashes pinned-hashes
-                         :observed-hashes observed-hashes
-                         :diff diff})
-                 opts)))))))))
+      (let [[cache1 src-entry] (source-cache/load-source cache source-store source_id path overlay)]
+        (cond
+          (= :missing (:status src-entry))
+          [cache1
+           (build-drift-item
+            (merge common
+                   {:whole-file? whole-file?
+                    :status :quote-drift
+                    :reason :missing-file
+                    :evaluated-to :none
+                    :short-circuited? false
+                    :message (if redact?
+                               (str "Source document unavailable for " source_id)
+                               (str "Source document unavailable for " source_id (when path (str ":" path))))
+                    :pinned-hashes hashes})
+            opts)]
 
-(defn evaluate-citation
-  "Evaluates a single citation against `sources-map` (may be nil for
-  self-contained citations) and offline `source-store` `(fn [source-id path overlay])`."
-  ([citation sources-map source-store]
-   (evaluate-citation citation sources-map source-store {}))
-  ([citation sources-map source-store opts]
-   (let [resolved-opts (resolve-drift-opts opts)
-         overlay-res (merge-source-overlay sources-map citation)]
-     (if (result/err? overlay-res)
-       (let [err-info (first (:errors overlay-res))]
+          (= :invalid-input (:status src-entry))
+          [cache1
+           (build-drift-item
+            (merge common
+                   {:whole-file? whole-file?
+                    :status :quote-drift
+                    :reason :missing-file
+                    :evaluated-to :none
+                    :short-circuited? false
+                    :message (if redact?
+                               "Source document encoding is invalid"
+                               (get-in src-entry [:error :message]))
+                    :pinned-hashes hashes})
+            opts)]
+
+          (and (nil? span) (nil? output_scope))
+          [cache1
+           (build-drift-item
+            (merge common
+                   {:whole-file? whole-file?
+                    :status :quote-drift
+                    :reason :invalid-anchor
+                    :evaluated-to :none
+                    :short-circuited? false
+                    :message "Citation anchor is missing required :span selector"
+                    :pinned-hashes hashes})
+            opts)]
+
+          (nil? hashes)
+          [cache1
+           (build-drift-item
+            (merge common
+                   {:whole-file? whole-file?
+                    :status :quote-drift
+                    :reason :invalid-anchor
+                    :evaluated-to :none
+                    :short-circuited? false
+                    :message "Citation anchor is missing required :hashes"
+                    :pinned-hashes hashes})
+            opts)]
+
+          (result/err? (:decoded-res src-entry))
+          (let [err-info (first (:errors (:decoded-res src-entry)))
+                reason (get anchor-error->reason (:code err-info) :missing-file)]
+            [cache1
+             (build-drift-item
+              (merge common
+                     {:whole-file? whole-file?
+                      :status :quote-drift
+                      :reason reason
+                      :evaluated-to :none
+                      :short-circuited? false
+                      :message (if redact?
+                                 "Source document encoding is invalid"
+                                 (:message err-info))
+                      :pinned-hashes hashes})
+              opts)])
+
+          :else
+          (let [^bytes raw-bytes (:raw-bytes src-entry)
+                observed-file-sha (:file-sha256 src-entry)
+                decoded-res (:decoded-res src-entry)
+                anchor-spec {:output_scope output_scope
+                             :container container
+                             :span span}
+                spec-res (anchor/validate-anchor-spec anchor-spec)
+                hash-res (when (result/ok? spec-res)
+                           (validate-pinned-hashes hashes has-container?))]
+            (cond
+              (result/err? spec-res)
+              (let [err-info (first (:errors spec-res))
+                    reason (get anchor-error->reason (:code err-info) :invalid-anchor)]
+                [cache1
+                 (build-drift-item
+                  (merge common
+                         {:whole-file? whole-file?
+                          :status :quote-drift
+                          :reason reason
+                          :evaluated-to :none
+                          :short-circuited? false
+                          :message (if redact?
+                                     (get redacted-anchor-messages reason "Anchor resolution failed")
+                                     (:message err-info))
+                          :pinned-hashes hashes
+                          :observed-hashes {:file_sha256 observed-file-sha}})
+                  opts)])
+
+              (result/err? hash-res)
+              (let [err-info (first (:errors hash-res))]
+                [cache1
+                 (build-drift-item
+                  (merge common
+                         {:whole-file? whole-file?
+                          :status :quote-drift
+                          :reason :invalid-anchor
+                          :evaluated-to :none
+                          :short-circuited? false
+                          :message (if redact?
+                                     (get redacted-anchor-messages :invalid-anchor)
+                                     (:message err-info))
+                          :pinned-hashes hashes
+                          :observed-hashes {:file_sha256 observed-file-sha}})
+                  opts)])
+
+              :else
+              (let [{:keys [match-mode]} (:value spec-res)
+                    file-match? (and (= (:file_sha256 hashes) observed-file-sha)
+                                     (or (nil? snapshot-sha)
+                                         (= snapshot-sha observed-file-sha)))]
+                ;; Level 1 -> Level 2 short-circuit
+                (if (and layered? file-match?)
+                  [(source-cache/record-stat cache1 :short_circuited_file)
+                   (build-drift-item
+                    (merge common
+                           {:whole-file? whole-file?
+                            :status :fresh
+                            :reason :unchanged
+                            :evaluated-to :file
+                            :short-circuited? true
+                            :rewrap-only? false
+                            :pinned-hashes hashes
+                            :observed-hashes {:file_sha256 observed-file-sha}})
+                    opts)]
+                  ;; Level 2: resolve cached container / output_scope
+                  (let [[cache2 level2-res]
+                        (source-cache/resolve-container-level
+                         cache1 source_id path raw-bytes anchor-spec extraction_policy)]
+                    (if (result/err? level2-res)
+                      (let [err-info (first (:errors level2-res))
+                            reason (get anchor-error->reason (:code err-info) :invalid-anchor)
+                            [cache3 actual-text] (actual-text-for-level2-failure
+                                                  cache2 source_id path raw-bytes decoded-res
+                                                  output_scope container)
+                            diff (unified-diff (or path source_id)
+                                               (expected-text-for-diff overlay)
+                                               actual-text)]
+                        [cache3
+                         (build-drift-item
+                          (merge common
+                                 {:whole-file? whole-file?
+                                  :status :quote-drift
+                                  :reason reason
+                                  :evaluated-to :container
+                                  :short-circuited? false
+                                  :message (if redact?
+                                             (get redacted-anchor-messages reason "Anchor resolution failed")
+                                             (:message err-info))
+                                  :pinned-hashes hashes
+                                  :observed-hashes {:file_sha256 observed-file-sha}
+                                  :diff diff})
+                          opts)])
+                      (let [{:keys [effective-bytes container-node scoped-text
+                                    container-exact-sha256 container-norm-sha256
+                                    scoped-exact-sha256]
+                             :as level2-val} (:value level2-res)
+                            can-l2-short-circuit?
+                            (and layered?
+                                 (level2-exact-short-circuit-sound? container output_scope span match-mode)
+                                 (if has-container?
+                                   (= container-exact-sha256 (:container_exact_sha256 hashes))
+                                   (and has-output-scope?
+                                        (not has-span?)
+                                        (= scoped-exact-sha256 (:quote_sha256 hashes)))))]
+                        (if can-l2-short-circuit?
+                          (let [{:keys [status reason rewrap_only]}
+                                (classify-hashes file-match? true true true)
+                                partial-observed (if has-container?
+                                                   {:file_sha256 observed-file-sha
+                                                    :container_exact_sha256 container-exact-sha256}
+                                                   {:file_sha256 observed-file-sha
+                                                    :quote_sha256 scoped-exact-sha256})]
+                            [(source-cache/record-stat cache2 :short_circuited_container)
+                             (build-drift-item
+                              (merge common
+                                     {:whole-file? whole-file?
+                                      :status status
+                                      :reason reason
+                                      :evaluated-to :container
+                                      :short-circuited? true
+                                      :rewrap-only? rewrap_only
+                                      :pinned-hashes hashes
+                                      :observed-hashes partial-observed})
+                              opts)])
+                          ;; Level 3: full span resolution
+                          (let [cache3 (source-cache/record-stat cache2 :full_span_evaluations)
+                                [cache4 rendered-doc-res]
+                                (if (and (nil? container-node) (= :rendered_text match-mode))
+                                  (source-cache/render-markdown-plain-text
+                                   cache3 source_id path effective-bytes output_scope)
+                                  [cache3 nil])]
+                            (if (and (some? rendered-doc-res) (result/err? rendered-doc-res))
+                              (let [err-info (first (:errors rendered-doc-res))
+                                    reason (get anchor-error->reason (:code err-info) :invalid-anchor)]
+                                [cache4
+                                 (build-drift-item
+                                  (merge common
+                                         {:whole-file? whole-file?
+                                          :status :quote-drift
+                                          :reason reason
+                                          :evaluated-to :span
+                                          :short-circuited? false
+                                          :message (if redact?
+                                                     (get redacted-anchor-messages reason "Anchor resolution failed")
+                                                     (:message err-info))
+                                          :pinned-hashes hashes
+                                          :observed-hashes {:file_sha256 observed-file-sha}})
+                                  opts)])
+                              (let [span-opts (cond-> {:parser (:parser opts)}
+                                                (and (nil? container-node) (not has-output-scope?) (= :raw_markdown match-mode))
+                                                (assoc :decoded-text (:value decoded-res))
+                                                (some? rendered-doc-res)
+                                                (assoc :rendered-doc-text (:value rendered-doc-res)))
+                                    span-res (anchor/resolve-span-level
+                                              observed-file-sha
+                                              level2-val
+                                              anchor-spec
+                                              span-opts)]
+                                (if (result/err? span-res)
+                                  (let [err-info (first (:errors span-res))
+                                        reason (get anchor-error->reason (:code err-info) :invalid-anchor)
+                                        actual-text (or (:text container-node)
+                                                        scoped-text
+                                                        (result/unwrap-or decoded-res ""))
+                                        diff (unified-diff (or path source_id)
+                                                           (expected-text-for-diff overlay)
+                                                           actual-text)
+                                        observed-partial (cond-> {:file_sha256 observed-file-sha}
+                                                           (some? container-node)
+                                                           (assoc :container_exact_sha256 container-exact-sha256
+                                                                  :container_norm_sha256 container-norm-sha256))]
+                                    [cache4
+                                     (build-drift-item
+                                      (merge common
+                                             {:whole-file? whole-file?
+                                              :status :quote-drift
+                                              :reason reason
+                                              :evaluated-to :span
+                                              :short-circuited? false
+                                              :message (if redact?
+                                                         (get redacted-anchor-messages reason "Anchor resolution failed")
+                                                         (:message err-info))
+                                              :pinned-hashes hashes
+                                              :observed-hashes observed-partial
+                                              :diff diff})
+                                      opts)])
+                                  (let [{:keys [hashes container quote] :as resolved} (:value span-res)
+                                        observed-hashes hashes
+                                        pinned-hashes (:hashes overlay)
+                                        quote-match? (= (:quote_sha256 pinned-hashes)
+                                                        (:quote_sha256 observed-hashes))
+                                        container-exact-match? (if whole-file?
+                                                                 true
+                                                                 (= (:container_exact_sha256 pinned-hashes)
+                                                                    (:container_exact_sha256 observed-hashes)))
+                                        container-norm-match? (if whole-file?
+                                                                true
+                                                                (= (:container_norm_sha256 pinned-hashes)
+                                                                   (:container_norm_sha256 observed-hashes)))
+                                        {:keys [status reason rewrap_only]}
+                                        (classify-hashes file-match?
+                                                         container-exact-match?
+                                                         container-norm-match?
+                                                         quote-match?)
+                                        diff (when (= status :quote-drift)
+                                               (let [expected (or (:pinned_container_text overlay)
+                                                                  (:pinned_text overlay)
+                                                                  (get-in overlay [:span :exact])
+                                                                  "")
+                                                     actual (if (some? (:pinned_container_text overlay))
+                                                              (or (:text container) (:target_text resolved))
+                                                              quote)]
+                                                 (unified-diff (or path source_id) expected actual)))]
+                                    [cache4
+                                     (build-drift-item
+                                      (merge common
+                                             {:whole-file? whole-file?
+                                              :status status
+                                              :reason reason
+                                              :evaluated-to :span
+                                              :short-circuited? false
+                                              :rewrap-only? rewrap_only
+                                              :pinned-hashes pinned-hashes
+                                              :observed-hashes observed-hashes
+                                              :diff diff})
+                                      opts)]))))))))))))))))))
+
+(defn- evaluate-citation-with-cache
+  [cache citation sources-map source-store resolved-opts]
+  (let [overlay-res (merge-source-overlay sources-map citation resolved-opts)]
+    (if (result/err? overlay-res)
+      (let [err-info (first (:errors overlay-res))
+            reason (if (= :drift/source-missing (:code err-info))
+                     :source-missing
+                     :invalid-anchor)]
+        [cache
          (build-drift-item
           (cond-> {:source_id (:source_id citation)
                    :status :quote-drift
-                   :reason :source-missing
+                   :reason reason
+                   :evaluated-to :none
+                   :short-circuited? false
                    :message (:message err-info)}
             (some? (:citation_id citation)) (assoc :citation_id (:citation_id citation))
             (some? (:path citation)) (assoc :path (:path citation))
             (some? (:disposition citation)) (assoc :disposition (:disposition citation))
             (some? (:hashes citation)) (assoc :pinned_hashes (:hashes citation)))
-          resolved-opts))
-       (evaluate-resolved-overlay (:value overlay-res) source-store resolved-opts)))))
+          resolved-opts)])
+      (evaluate-resolved-overlay cache (:value overlay-res) source-store resolved-opts))))
+
+(defn evaluate-citation
+  "Evaluates a single citation against `sources-map` (may be nil for
+  self-contained citations) and offline `source-store` `(fn [source-id path overlay])`.
+
+  Defaults `:check-mode` to `:full` when omitted so single-citation callers
+  (including `citena.pin` round-trip verification) remain exhaustive unless
+  explicitly opting into `:layered`."
+  ([citation sources-map source-store]
+   (evaluate-citation citation sources-map source-store {}))
+  ([citation sources-map source-store opts]
+   (let [resolved-opts (resolve-drift-opts opts :full)
+         cache (source-cache/new-cache (select-keys resolved-opts [:parser]))
+         [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
+     item)))
 
 (defn- normalize-glob-path
   ^Path [^String p]
@@ -697,13 +995,20 @@
 (defn evaluate-drift
   "Evaluates a collection of citations against an optional `sources` catalog,
   an offline `:source-store` function, and optional `:watch` gap rules,
-  returning a DriftReport map conforming to `:citena/DriftReport`."
+  threading an immutable per-run `citena.source-cache` and returning a
+  DriftReport map conforming to `:citena/DriftReport`."
   ([citations opts]
    (let [resolved-opts (resolve-drift-opts opts)
          sources-map (:sources opts)
          source-store (:source-store opts)
-         items (mapv #(evaluate-citation % sources-map source-store resolved-opts)
-                     citations)
+         init-cache (source-cache/new-cache (select-keys resolved-opts [:parser]))
+         [final-cache items]
+         (reduce (fn [[cache acc] citation]
+                   (let [[cache' item] (evaluate-citation-with-cache
+                                        cache citation sources-map source-store resolved-opts)]
+                     [cache' (conj acc item)]))
+                 [init-cache []]
+                 citations)
          watch-gaps (if (:watch-gaps? resolved-opts)
                       (detect-watch-gaps (or (:watch opts) [])
                                          (or (:source-inventory opts) {}))
@@ -711,5 +1016,6 @@
      {:schema_version 1
       :strict (:strict? resolved-opts)
       :summary (build-summary items watch-gaps)
+      :stats (source-cache/stats final-cache)
       :results items
       :watch_gaps watch-gaps})))

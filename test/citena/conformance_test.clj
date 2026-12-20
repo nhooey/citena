@@ -162,6 +162,9 @@
       (when (contains? case-spec :expected_unanchored_count)
         (is (= (:expected_unanchored_count case-spec) (get-in v [:drift :summary :unanchored]))
             (str label " unanchored count")))
+      (when-let [exp-stats (:expected_stats case-spec)]
+        (is (= exp-stats (get-in v [:drift :stats]))
+            (str label " drift stats")))
       (when-let [exp-results (:expected_results case-spec)]
         (is (= (count exp-results) (count (get-in v [:drift :results])))
             (str label " drift result count"))
@@ -171,6 +174,11 @@
               (is (= (keyword st) (:status actual)) (str label " result[" idx "] status")))
             (when-let [rsn (:reason exp)]
               (is (= (keyword rsn) (:reason actual)) (str label " result[" idx "] reason")))
+            (when-let [et (:evaluated_to exp)]
+              (is (= (keyword et) (:evaluated_to actual)) (str label " result[" idx "] evaluated_to")))
+            (when (contains? exp :short_circuited)
+              (is (= (:short_circuited exp) (:short_circuited actual))
+                  (str label " result[" idx "] short_circuited")))
             (when (contains? exp :failed)
               (is (= (:failed exp) (:failed actual)) (str label " result[" idx "] failed"))))))
       (when-let [sst (:expected_synth_status case-spec)]
@@ -203,6 +211,7 @@
                                  :show-private (boolean (:show_private case-spec))
                                  :source-store source-store
                                  :source-inventory source-inventory}
+                          (:full_audit case-spec) (assoc :full-audit true)
                           (some? (:as_of case-spec)) (assoc :as-of (:as_of case-spec)))
               res (api/verify raw-project base-opts)]
           (check-verify-result label case-spec res)
@@ -210,7 +219,12 @@
             (let [strict-res (api/verify raw-project (assoc base-opts :strict? true))]
               (is (result/ok? strict-res) label)
               (is (= (:strict_expected_exit case-spec) (get-in strict-res [:value :exit_code]))
-                  (str label " strict exit_code")))))
+                  (str label " strict exit_code"))))
+          (when (contains? case-spec :full_audit_expected_exit)
+            (let [full-res (api/verify raw-project (assoc base-opts :full-audit true))]
+              (is (result/ok? full-res) label)
+              (is (= (:full_audit_expected_exit case-spec) (get-in full-res [:value :exit_code]))
+                  (str label " full-audit exit_code")))))
 
         "build"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
@@ -290,6 +304,12 @@
         (let [sources-dir (.getPath (io/file dir (:sources_dir case-spec)))
               src-file (io/file sources-dir (:path case-spec))
               raw-bytes (Files/readAllBytes (.toPath src-file))
+              sources-catalog (when-let [sf (:sources_file case-spec)]
+                                (let [parsed (yaml/parse-string (slurp (io/file dir sf) :encoding "UTF-8"))
+                                      decoded (schema/decode :citena/SourcesCatalog (:value parsed))]
+                                  (:value (schema/validate :citena/SourcesCatalog decoded))))
+              pin-opts (cond-> {}
+                         (some? sources-catalog) (assoc :sources-catalog sources-catalog))
               container (when-let [sel (:html_selector case-spec)]
                           (cond-> {:kind :html_element :selector sel}
                             (seq (:exclude case-spec)) (assoc :exclude (vec (:exclude case-spec)))
@@ -316,13 +336,14 @@
             (let [amb-res (api/pin raw-bytes
                                    (-> pin-spec
                                        (assoc :auto-borders false)
-                                       (update :span dissoc :occurrence)))]
+                                       (update :span dissoc :occurrence))
+                                   pin-opts)]
               (is (result/err? amb-res) (str label " expected ambiguous span error"))
               (is (= :anchor/ambiguous-span (-> amb-res :errors first :code)) label)
               (is (= (:expected_candidate_count case-spec)
                      (count (-> amb-res :errors first :candidates)))
                   label)))
-          (let [res (api/pin raw-bytes pin-spec)]
+          (let [res (api/pin raw-bytes pin-spec pin-opts)]
             (is (result/ok? res) (str label " pin error: " (pr-str (:errors res))))
             (when (result/ok? res)
               (let [{:keys [citation resolved inspect]} (:value res)
@@ -338,7 +359,11 @@
                 (when-let [evs (:expected_verified_status case-spec)]
                   (is (= (keyword evs) (:verified_status resolved)) (str label " verified_status")))
                 (when-let [eec (:expected_exclude_counts case-spec)]
-                  (is (= eec (:exclude_counts inspect)) (str label " exclude_counts")))))))
+                  (is (= eec (:exclude_counts inspect)) (str label " exclude_counts")))
+                (when-let [eee (:expected_effective_exclude case-spec)]
+                  (is (= eee (:effective_exclude inspect)) (str label " effective_exclude")))
+                (when-let [ece (:expected_citation_exclude case-spec)]
+                  (is (= ece (get-in citation [:container :exclude])) (str label " citation exclude")))))))
 
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
@@ -387,7 +412,8 @@
       (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
                               source-args
                               (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
-                              (when (:strict case-spec) ["--strict"]))
+                              (when (:strict case-spec) ["--strict"])
+                              (when (:full_audit case-spec) ["--full-audit"]))
             res (exec-bin base-args)
             parsed (json/parse-string (:out res) true)]
         (assert-eq! (str "CLI verify exit mismatch in " label)
@@ -427,6 +453,10 @@
               (assert-eq! (str "CLI verify unanchored count mismatch in " label)
                           (:expected_unanchored_count case-spec)
                           (get-in parsed [:drift :summary :unanchored])))
+            (when-let [exp-stats (:expected_stats case-spec)]
+              (assert-eq! (str "CLI verify drift stats mismatch in " label)
+                          exp-stats
+                          (get-in parsed [:drift :stats])))
             (when-let [exp-results (:expected_results case-spec)]
               (assert-eq! (str "CLI verify drift result count mismatch in " label)
                           (count exp-results)
@@ -441,6 +471,14 @@
                     (assert-eq! (str "CLI verify result[" idx "] reason mismatch in " label)
                                 (:reason exp)
                                 (:reason actual)))
+                  (when (contains? exp :evaluated_to)
+                    (assert-eq! (str "CLI verify result[" idx "] evaluated_to mismatch in " label)
+                                (:evaluated_to exp)
+                                (:evaluated_to actual)))
+                  (when (contains? exp :short_circuited)
+                    (assert-eq! (str "CLI verify result[" idx "] short_circuited mismatch in " label)
+                                (:short_circuited exp)
+                                (:short_circuited actual)))
                   (when (contains? exp :failed)
                     (assert-eq! (str "CLI verify result[" idx "] failed mismatch in " label)
                                 (:failed exp)
@@ -464,7 +502,16 @@
                 s-res (exec-bin strict-args)]
             (assert-eq! (str "CLI verify --strict exit mismatch in " label)
                         (:strict_expected_exit case-spec)
-                        (:exit s-res)))))
+                        (:exit s-res))))
+        (when (contains? case-spec :full_audit_expected_exit)
+          (let [fa-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json" "--full-audit"]
+                                source-args
+                                (when (:strict case-spec) ["--strict"])
+                                (when (:as_of case-spec) ["--as-of" (:as_of case-spec)]))
+                fa-res (exec-bin fa-args)]
+            (assert-eq! (str "CLI verify --full-audit exit mismatch in " label)
+                        (:full_audit_expected_exit case-spec)
+                        (:exit fa-res)))))
 
       "build"
       (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-out-" (into-array FileAttribute [])))]
@@ -581,6 +628,8 @@
       "pin"
       (let [base-args (concat [bin-path "pin"]
                               source-args
+                              (when-let [sf (:sources_file case-spec)]
+                                ["--sources" (.getPath (io/file dir sf))])
                               ["--source-id" (:source_id case-spec)
                                "--path" (:path case-spec)]
                               (when-let [cm (:citation_mode case-spec)]
@@ -655,7 +704,15 @@
           (when-let [eec (:expected_exclude_counts case-spec)]
             (assert-eq! (str "CLI pin exclude_counts mismatch in " label)
                         eec
-                        (get-in parsed-json [:inspect :exclude_counts])))))
+                        (get-in parsed-json [:inspect :exclude_counts])))
+          (when-let [eee (:expected_effective_exclude case-spec)]
+            (assert-eq! (str "CLI pin effective_exclude mismatch in " label)
+                        eee
+                        (get-in parsed-json [:inspect :effective_exclude])))
+          (when-let [ece (:expected_citation_exclude case-spec)]
+            (assert-eq! (str "CLI pin citation exclude mismatch in " label)
+                        ece
+                        (get-in parsed-json [:citation :container :exclude])))))
 
       nil)))
 

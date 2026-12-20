@@ -1,7 +1,7 @@
 # Decisions — Adaptive drift checks and volatility policies
 
-This document records the architectural soundness invariants, settled posture, and open design trade-offs for [Adaptive drift checks and volatility policies](_0-overview.md), building directly on [Registry ergonomics and schema composition](../Registry%20ergonomics%20and%20schema%20composition/_0-overview.md).
-Each open decision states a reversible recommended default alongside the serious engineering alternatives evaluated and the concrete constraints rejecting each alternative.
+This document records the architectural soundness invariants, settled posture, and settled design trade-offs for [Adaptive drift checks and volatility policies](_0-overview.md), building directly on [Registry ergonomics and schema composition](../Registry%20ergonomics%20and%20schema%20composition/_0-overview.md).
+Each decision states the chosen design alongside the serious engineering alternatives evaluated and the concrete constraints rejecting each alternative.
 
 ## Pure per-run caching and pre-1.0 parity posture
 
@@ -17,8 +17,8 @@ Each open decision states a reversible recommended default alongside the serious
 
 ## Layered short-circuiting and audit boundary
 
-- **Status:** Open (blocks `parse-once-source-cache-and-layered-short-circuit-evaluation`).
-- **Recommended default:** Execute `:layered` outer-to-inner short-circuiting by default (`drift.check_mode: layered` in `resources/citena/defaults.yaml`), paired with an explicit `--full-audit` flag (`drift.check_mode: full`, always forced inside `citena pin`'s round-trip verification) that disables short-circuits while preserving parse-once caching:
+- **Status:** Settled.
+- **Decision:** Execute `:layered` outer-to-inner short-circuiting by default (`drift.check_mode: layered` in `resources/citena/defaults.yaml`), paired with an explicit `--full-audit` flag (`drift.check_mode: full`, always forced inside `citena pin`'s round-trip verification) that disables short-circuits while preserving parse-once caching:
   - **Pre-short-circuit guards:** Evaluate `:unanchored` witnesses, snapshot-only witnesses, missing source files, invalid UTF-8, missing or malformed `:span`/`:match_mode` (including `html_element` with `raw_markdown`), missing `:hashes`, and incomplete container-hash pairs before attempting any short-circuit so malformed anchors still fail deterministically as `quote-drift` / `:invalid-anchor` even on direct `citena.drift` calls.
   - **Level 1 → Level 2 short-circuit:** Keep `hashes.file_sha256` on every anchored citation as an `O(bytes)` pre-filter (even for volatile-outer sources, because unchanged vendored snapshots on disk skip DOM/AST parsing completely in steady-state CI).
     When observed `file_sha256` equals `hashes.file_sha256` and also equals `witness.snapshot_sha256` whenever `snapshot_sha256` is declared, short-circuit immediately to `:fresh` (`:reason :unchanged`, `:evaluated_to :file`, `:short_circuited true`) with zero AST/DOM parsing.
@@ -38,8 +38,8 @@ Each open decision states a reversible recommended default alongside the serious
 
 ## Per-source volatility profiles and additive exclusion
 
-- **Status:** Open (blocks `per-source-check-policies-and-reusable-volatility-profiles`).
-- **Recommended default:** Model per-source check behavior using `design-hygiene`'s definitions-and-uses pattern rather than ad-hoc per-source booleans:
+- **Status:** Settled.
+- **Decision:** Model per-source check behavior using `design-hygiene`'s definitions-and-uses pattern rather than ad-hoc per-source booleans:
   - Ship baseline reusable profiles in `resources/citena/defaults.yaml` under `drift.profiles` (`static-file` with `outer_churn: report`, `volatile-web` with `outer_churn: suppress`, `volatile-cli` with `outer_churn: suppress`) with zero defaults hardcoded in Clojure.
   - Allow optional catalog-local `profiles:` in `sources.yaml` (closed `:citena/SourceProfile` maps supporting optional single-parent acyclic `extends` referencing shipped or catalog-local profiles) so a project citing 20 pages from one documentation host declares that site's shared `outer_churn` and `html_exclude` list once.
   - Attach optional `profile` and sparse `check_policy` (`outer_churn: report | suppress`, `html_exclude`, `html_exclude_extra`) on `:citena/SourceEntry` and optional sparse `check_policy` on `:citena/Citation`, resolving in strict precedence order (`static-file` default → profile chain → `SourceEntry.check_policy` → `Citation.check_policy`).
@@ -58,8 +58,8 @@ Each open decision states a reversible recommended default alongside the serious
 
 ## Volatile inline text inside relevant containers
 
-- **Status:** Open (blocks `bounded-inline-volatility-normalization-for-un-selectable-text`).
-- **Recommended default:** Treat structural DOM `html_element` + `exclude` and `local_cli` `output_scope` as the primary mechanism for removing dynamic noise (handling the vast majority of dynamic widgets cleanly at the structural layer), and provide an explicit, opt-in, strictly regex-free `ignore_spans` list (`[{:start non-empty-string :end non-empty-string :max_chars pos-int?}]`) on `:citena/CheckPolicy` isolated in its own independently droppable leaf:
+- **Status:** Settled.
+- **Decision:** Treat structural DOM `html_element` + `exclude` and `local_cli` `output_scope` as the primary mechanism for removing dynamic noise (handling the vast majority of dynamic widgets cleanly at the structural layer), and provide an explicit, opt-in, strictly regex-free `ignore_spans` list (`[{:start non-empty-string :end non-empty-string :max_chars pos-int?}]`) on `:citena/CheckPolicy` isolated in its own independently droppable leaf:
   - Runs deterministically in linear time over the extracted Level 2 text kernel prior to computing `container_exact_sha256`, `container_norm_sha256`, and Level 3 spans, matching literal `start` and `end` delimiters strictly within a single paragraph (never crossing `\n\n`) and strictly within `max_chars` (defaulting to and capped by `limits.max_ignore_span_chars` in `resources/citena/defaults.yaml`).
   - Replaces each matched volatile fragment with the fixed canonical visible sentinel `"[citena:volatile]"` (never `""`, preventing accidental word concatenation) so both `citena pin --preview` and `citena drift` diffs display scrubbed regions transparently alongside per-rule match counts.
   - Leaves an unclosed `start` (or match exceeding `max_chars` or crossing `\n\n`) untouched so upstream format shifts surface cleanly as `context-drift`, and fails closed with `:anchor/invalid-container` if scrubbing yields an empty/whitespace-only kernel.
@@ -75,8 +75,8 @@ Each open decision states a reversible recommended default alongside the serious
 
 ## Suppressed outer-churn status and quiet reporting
 
-- **Status:** Open (blocks `quiet-outer-churn-reporting-and-audit-observability`).
-- **Recommended default:** When a citation has effective `outer_churn: suppress`, Level 1 bytes differ, and Level 2 `container_exact_sha256` matches, classify the item as `:status :fresh` with `:reason :outer-churn-suppressed`, `:outer_churn_suppressed true`, and `:failed false`, and record a dedicated `summary.suppressed_outer_churn` count on `:citena/DriftSummary`:
+- **Status:** Settled.
+- **Decision:** When a citation has effective `outer_churn: suppress`, Level 1 bytes differ, and Level 2 `container_exact_sha256` matches, classify the item as `:status :fresh` with `:reason :outer-churn-suppressed`, `:outer_churn_suppressed true`, and `:failed false`, and record a dedicated `summary.suppressed_outer_churn` count on `:citena/DriftSummary`:
   - **Human CLI output (`citena verify`, `citena drift`):** Append `(suppressed-outer=N)` to the summary line only when `N > 0` and omit suppressed-outer citation lines from default per-item listings so logs highlight only actionable drift (`quote-drift`, `context-drift`, unexpected `ambient-update`).
   - **Audit escape hatches:** Pass `--show-suppressed` (or configure `drift.show_suppressed: true` in `defaults.yaml`) to display suppressed-outer items in human output, and pass `--no-suppress` to disable `outer_churn: suppress` globally for a full raw-ambient audit run.
   - **Machine JSON output (`--format json`):** Always emit `:reason :outer-churn-suppressed`, `:outer_churn_suppressed true`, `:evaluated_to`, `:short_circuited`, `:observed_hashes`, `summary.suppressed_outer_churn`, and `:stats` regardless of human verbosity flags.
@@ -91,8 +91,8 @@ Each open decision states a reversible recommended default alongside the serious
 
 ## Offline snapshot refresh gating
 
-- **Status:** Open (blocks `offline-snapshot-refresh-gating-via-kernel-digest-comparison`).
-- **Recommended default:** Add a dedicated offline read-only `citena snapshot check` subcommand (backed by pure `citena.snapshot/check-snapshot` and `citena.api/check-snapshot`, with closed `:citena/SnapshotCheckReport` exported as `snapshot-check.schema.json` in `packages.<system>.schemas`) that evaluates a local `--candidate <file>` against all citations referencing `(source_id, path)` (or the source's default `container`/`output_scope` when zero citations yet reference that file) under the source's effective volatility policy:
+- **Status:** Settled.
+- **Decision:** Add a dedicated offline read-only `citena snapshot check` subcommand (backed by pure `citena.snapshot/check-snapshot` and `citena.api/check-snapshot`, with closed `:citena/SnapshotCheckReport` exported as `snapshot-check.schema.json` in `packages.<system>.schemas`) that evaluates a local `--candidate <file>` against all citations referencing `(source_id, path)` (or the source's default `container`/`output_scope` when zero citations yet reference that file) under the source's effective volatility policy:
   - Emit a deterministic three-way `:verdict` (`:identical`, `:outer-churn-only`, `:kernel-changed`), explicit booleans (`:raw_changed`, `:kernel_changed`, `:should_update`), per-citation drift results with `citena.privacy`-redacted diffs, and deterministic `DriftStats`.
   - Use `citena`'s standard `--check` exit-code contract: exit `0` when `:should_update` is `false` (`:identical`, or `:outer-churn-only` under `outer_churn: suppress` or `--kernel-only`), exit `1` when `:should_update` is `true` (`:kernel-changed`, `:outer-churn-only` under `outer_churn: report` without `--kernel-only`, or raw byte change on an unanchored snapshot-only witness), and exit `2` on CLI usage, schema, missing file, `max_file_bytes`, or path containment errors.
 - **Drivers:** Stopping meaningless daily Git diffs on date-stamped or nonce-rotated webpages solves the upstream half of volatility noise: external fetchers discard outer-churn-only downloads automatically, keeping vendored snapshots byte-stable in Git so day-to-day `citena verify` stays on the zero-parse Level 1 fast path.

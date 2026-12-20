@@ -35,11 +35,15 @@ nodes:
           - source_id: src-web-html
             mode: cite
             verification_status: verified
+            check_policy:
+              html_exclude_extra:
+                - .live-counter
             container:
               kind: html_element
               selector: article#spec
               exclude:
                 - .copy-button
+              inherit_exclude: true
             span:
               exact: quoted html text
               match_mode: rendered_text

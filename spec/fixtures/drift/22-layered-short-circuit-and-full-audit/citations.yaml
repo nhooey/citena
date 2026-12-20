@@ -1,0 +1,39 @@
+schema_version: 1
+verification_status: verified
+citations:
+  - source_id: web-spec
+    mode: cite
+    container:
+      kind: html_element
+      selector: article#spec
+      exclude:
+        - nav.toc
+        - .copy-button
+        - .currency-toggle
+        - time
+    span:
+      exact: First clause holds deterministically.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:5e701a93efa38c8263a6d2b5e805d5ba68d5fa6be601b69bf943ddadc589c0e7
+      container_exact_sha256: sha256:fcadb7998aff78087ff0076360eb85cd2c4da302a29760008b085b8176e317bd
+      container_norm_sha256: sha256:fcadb7998aff78087ff0076360eb85cd2c4da302a29760008b085b8176e317bd
+      quote_sha256: sha256:5f056fc9f765029761129127e81051ec631eb58bfb68399f1fc975bc2ce05bd6
+  - source_id: web-spec
+    mode: cite
+    container:
+      kind: html_element
+      selector: article#spec
+      exclude:
+        - nav.toc
+        - .copy-button
+        - .currency-toggle
+        - time
+    span:
+      exact: Second clause stays pinned.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:5e701a93efa38c8263a6d2b5e805d5ba68d5fa6be601b69bf943ddadc589c0e7
+      container_exact_sha256: sha256:fcadb7998aff78087ff0076360eb85cd2c4da302a29760008b085b8176e317bd
+      container_norm_sha256: sha256:fcadb7998aff78087ff0076360eb85cd2c4da302a29760008b085b8176e317bd
+      quote_sha256: sha256:0000000000000000000000000000000000000000000000000000000000000000

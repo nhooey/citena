@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - parse-once-source-cache-and-layered-short-circuit-evaluation
   - Registry ergonomics and schema composition/citation-pinning-and-minimal-kernel-inspection

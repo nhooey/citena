@@ -66,6 +66,13 @@
              (:strict? opts)
              (get-in config [:drift :strict] true))))
 
+(defn- resolve-check-mode
+  [config opts]
+  (cond
+    (true? (:full-audit opts)) :full
+    (some? (:check-mode opts)) (keyword (:check-mode opts))
+    :else (keyword (get-in config [:drift :check_mode] :layered))))
+
 (defn- resolve-registry
   [opts]
   (or (:registry opts) (schema/base-registry)))
@@ -348,9 +355,11 @@
         (assoc :rejected_alternatives (:rejected_alternatives manifest))))))
 
 (defn- build-project-graph
-  [raw-project sources-catalog manifest ir-doc synth-lock]
+  [raw-project config sources-catalog manifest ir-doc synth-lock]
   (let [works (merge (or (:works raw-project) {})
                      (or (:works sources-catalog) {}))
+        profiles (or (:profiles sources-catalog) {})
+        base-profiles (get-in config [:drift :profiles])
         sources (or (:sources sources-catalog) {})
         witnesses (or (:witnesses raw-project) {})
         ir-nodes (when ir-doc
@@ -376,6 +385,8 @@
                   [:ir :nodes])
       (result/ok
        (cond-> {:works works
+                :profiles profiles
+                :base-profiles base-profiles
                 :sources sources
                 :witnesses witnesses
                 :nodes nodes}
@@ -452,7 +463,7 @@
                synth-lock (:value lock-res)
                watch (:value watch-res)
                strict? (resolve-strict? config opts)
-               graph-map-res (build-project-graph raw-project sources-catalog manifest ir-doc synth-lock)]
+               graph-map-res (build-project-graph raw-project config sources-catalog manifest ir-doc synth-lock)]
            (result/bind
             graph-map-res
             (fn [graph-map]
@@ -466,6 +477,7 @@
                       ::project-defaults (:defaults raw-project)
                       :config config
                       :sources-catalog sources-catalog
+                      :profiles (:profiles validated-graph)
                       :works (:works validated-graph)
                       :sources (:sources validated-graph)
                       :witnesses (:witnesses validated-graph)
@@ -542,12 +554,15 @@
                report (drift/evaluate-drift
                        (:all-citations proj)
                        {:sources (when (seq (:sources proj)) (:sources proj))
+                        :profiles (:profiles proj)
+                        :base-profiles (get-in config [:drift :profiles])
                         :source-store (adapt-source-store (:source-store opts))
                         :watch (or (:watch opts) (:watch proj))
                         :source-inventory (adapt-source-inventory opts)
                         :strict? strict?
                         :fail-on fail-on
                         :watch-gaps? watch-gaps?
+                        :check-mode (resolve-check-mode config opts)
                         :show-private show-private
                         :parser (resolve-parser opts)})]
            (result/map-ok
@@ -571,14 +586,18 @@
                parser (resolve-parser opts)
                store (adapt-source-store (:source-store opts))
                sources (:sources proj)
+               policy-opts {:profiles (:profiles proj)
+                            :base-profiles (get-in config [:drift :profiles])}
                drift-report (drift/evaluate-drift
                              (:all-citations proj)
-                             {:sources (when (seq sources) sources)
-                              :source-store store
-                              :strict? false
-                              :watch-gaps? false
-                              :show-private true
-                              :parser parser})
+                             (merge policy-opts
+                                    {:sources (when (seq sources) sources)
+                                     :source-store store
+                                     :strict? false
+                                     :watch-gaps? false
+                                     :check-mode (resolve-check-mode config opts)
+                                     :show-private true
+                                     :parser parser}))
                include-all? (true? (:all? opts))
                target-source (:source-id opts)
                target-citation (:citation-id opts)
@@ -605,7 +624,7 @@
                proposals-res
                (result/collect
                 (map (fn [[cit item]]
-                       (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit)]
+                       (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
                          (if (result/err? overlay-res)
                            (result/ok (empty-proposal cit item nil (:reason item)))
                            (let [overlay (:value overlay-res)
@@ -636,7 +655,8 @@
                                         (some? (:pinned_text cit))
                                         (assoc :pinned_quote (:pinned_text cit)))
                                       (cond-> {:parser parser
-                                               :show-private show-private}
+                                               :show-private show-private
+                                               :effective-policy (:effective_policy overlay)}
                                         (some? (:max-candidates opts))
                                         (assoc :max-candidates (:max-candidates opts))
                                         (some? (:match-threshold opts))
@@ -691,7 +711,11 @@
                    (let [primary-key (or (:id cit) (:citation_id cit) (:source_id cit))]
                      (if (and (some? primary-key) (contains? excerpts primary-key))
                        (result/ok excerpts)
-                       (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit)]
+                       (let [overlay-res (drift/merge-source-overlay
+                                          (when (seq sources) sources)
+                                          cit
+                                          {:profiles (:profiles proj)
+                                           :base-profiles (get-in (:config proj) [:drift :profiles])})]
                          (if (result/err? overlay-res)
                            (result/ok excerpts)
                            (let [overlay (:value overlay-res)
@@ -966,12 +990,15 @@
                    drift-report (drift/evaluate-drift
                                  (if skip-drift? [] (:all-citations proj))
                                  {:sources (when (seq (:sources proj)) (:sources proj))
+                                  :profiles (:profiles proj)
+                                  :base-profiles (get-in config [:drift :profiles])
                                   :source-store (adapt-source-store (:source-store opts))
                                   :watch (or (:watch opts) (:watch proj))
                                   :source-inventory (adapt-source-inventory opts)
                                   :strict? strict?
                                   :fail-on fail-on
                                   :watch-gaps? watch-gaps?
+                                  :check-mode (resolve-check-mode config opts)
                                   :show-private show-private
                                   :parser (resolve-parser opts)})
                    flat-ir-nodes (when-let [ir-doc (:ir proj)]

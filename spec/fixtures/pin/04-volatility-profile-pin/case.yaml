@@ -1,0 +1,30 @@
+kind: pin
+mode: both
+source_id: web-spec
+sources_dir: sources
+sources_file: sources.yaml
+path: snapshots/page.html
+html_selector: article#limits
+exclude:
+  - .currency-toggle
+exact: Context limit is 200k tokens.
+expected_exit: 0
+expected_quote: Context limit is 200k tokens.
+expected_match_mode: rendered_text
+expected_verified_status: fresh
+expected_effective_exclude:
+  - nav.toc
+  - .copy-button
+  - time
+  - .currency-toggle
+expected_citation_exclude:
+  - .currency-toggle
+expected_exclude_counts:
+  - selector: nav.toc
+    matches: 1
+  - selector: .copy-button
+    matches: 1
+  - selector: time
+    matches: 1
+  - selector: .currency-toggle
+    matches: 1

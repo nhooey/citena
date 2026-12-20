@@ -1,0 +1,5 @@
+kind: verify
+mode: both
+strict: true
+expected_exit: 1
+expected_error_code: suppress-requires-level2-boundary

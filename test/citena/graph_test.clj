@@ -676,3 +676,138 @@
         (is (= override-scope (:output_scope (:value res-with-quote))))
         (is (= {:file_sha256 sha-a :quote_sha256 sha-c}
                (:hashes (:value res-with-quote))))))))
+
+(deftest volatility-profiles-and-level2-boundary-validation-test
+  (let [profiles {"docs-site" {:extends "volatile-web"
+                               :html_exclude ["nav.toc" ".copy-button"]}
+                  "docs-pricing" {:extends "docs-site"
+                                  :html_exclude_extra [".currency-toggle"]}}
+        web-witness {:witness_id "w-web"
+                     :kind :web_doc
+                     :url "https://example.org/spec"
+                     :snapshot_sha256 sha-a}
+        cli-witness {:witness_id "w-cli"
+                     :kind :local_cli
+                     :command ["tool" "info"]
+                     :snapshot_sha256 sha-a}
+        sources {"web-volatile" {:path "snapshots/spec.html"
+                                 :profile "docs-pricing"
+                                 :witness web-witness}
+                 "web-with-default" {:path "snapshots/spec.html"
+                                     :profile "docs-site"
+                                     :container {:kind :html_element :selector "article#main"}
+                                     :span {:exact "quoted" :match_mode :rendered_text}
+                                     :hashes {:file_sha256 sha-a
+                                              :container_exact_sha256 sha-b
+                                              :container_norm_sha256 sha-c
+                                              :quote_sha256 sha-d}
+                                     :witness (assoc web-witness :witness_id "w-web-2")}
+                 "cli-volatile" {:path "snapshots/cli.txt"
+                                 :profile "volatile-cli"
+                                 :witness cli-witness}}]
+    (testing "accepts valid profile chains, container-scoped and output_scope-scoped citations, unanchored/snapshot-only witnesses, and explicit outer_churn: report override"
+      (let [res (graph/validate-graph
+                 {:profiles profiles
+                  :sources sources
+                  :nodes {"n-html" {:id "n-html"
+                                    :verification_status :verified
+                                    :citations [{:source_id "web-volatile"
+                                                 :mode :cite
+                                                 :container {:kind :html_element :selector "main"}
+                                                 :span {:exact "hello" :match_mode :rendered_text}
+                                                 :hashes {:file_sha256 sha-a
+                                                          :container_exact_sha256 sha-b
+                                                          :container_norm_sha256 sha-c
+                                                          :quote_sha256 sha-d}}]}
+                          "n-cli" {:id "n-cli"
+                                   :verification_status :verified
+                                   :citations [{:source_id "cli-volatile"
+                                                :mode :cite
+                                                :output_scope {:kind :json_pointer :pointer "/a"}
+                                                :hashes {:file_sha256 sha-a
+                                                         :quote_sha256 sha-d}}]}
+                          "n-whole-override" {:id "n-whole-override"
+                                              :verification_status :verified
+                                              :citations [{:source_id "web-volatile"
+                                                           :mode :cite
+                                                           :check_policy {:outer_churn :report}
+                                                           :span {:exact "hello" :match_mode :raw_markdown}
+                                                           :hashes {:file_sha256 sha-a
+                                                                    :quote_sha256 sha-d}}]}
+                          "n-snap-only" {:id "n-snap-only"
+                                         :verification_status :verified
+                                         :citations [{:source_id "web-volatile" :mode :cite}
+                                                     {:source_id "cli-volatile" :mode :cite}]}}})]
+        (is (result/ok? res) (pr-str res))))
+
+    (testing "rejects anchored whole-file citation under outer_churn: suppress"
+      (let [res (graph/validate-graph
+                 {:profiles profiles
+                  :sources sources
+                  :nodes {"n-bad" {:id "n-bad"
+                                   :verification_status :verified
+                                   :citations [{:source_id "web-volatile"
+                                                :mode :cite
+                                                :span {:exact "hello" :match_mode :raw_markdown}
+                                                :hashes {:file_sha256 sha-a
+                                                         :quote_sha256 sha-d}}]}}})]
+        (is (result/err? res))
+        (is (some #(= :graph/suppress-requires-level2-boundary (:code %)) (:errors res)))))
+
+    (testing "rejects unknown profile aliases and extends cycles with canonical cycle path"
+      (let [bad-src (graph/validate-graph
+                     {:sources {"s1" {:profile "no-such-profile"
+                                      :witness web-witness}}})
+            bad-ext (graph/validate-graph
+                     {:profiles {"p1" {:extends "missing"}}
+                      :sources {}})
+            self-cyc (graph/validate-graph
+                      {:profiles {"loop" {:extends "loop"}}
+                       :sources {}})
+            multi-cyc (graph/validate-graph
+                       {:profiles {"c" {:extends "a"}
+                                   "a" {:extends "b"}
+                                   "b" {:extends "c"}}
+                        :sources {}})]
+        (is (result/err? bad-src))
+        (is (some #(= :graph/unknown-profile (:code %)) (:errors bad-src)))
+        (is (result/err? bad-ext))
+        (is (some #(= :graph/unknown-profile (:code %)) (:errors bad-ext)))
+        (is (result/err? self-cyc))
+        (is (= ["loop" "loop"] (:cycle (first (:errors self-cyc)))))
+        (is (result/err? multi-cyc))
+        (is (= ["a" "b" "c" "a"] (:cycle (first (:errors multi-cyc)))))))
+
+    (testing "overlay-citation invalidates inherited Level 2/3 hashes when citation check_policy or inherit_exclude alters extraction rules, but preserves hashes on reporting-only outer_churn override"
+      (let [report-only (graph/resolve-citation
+                         {:profiles profiles :sources sources}
+                         {:source_id "web-with-default"
+                          :mode :cite
+                          :check_policy {:outer_churn :report}})
+            extra-no-hashes (graph/resolve-citation
+                             {:profiles profiles :sources sources}
+                             {:source_id "web-with-default"
+                              :mode :cite
+                              :check_policy {:html_exclude_extra [".banner"]}})
+            extra-with-hashes (graph/resolve-citation
+                               {:profiles profiles :sources sources}
+                               {:source_id "web-with-default"
+                                :mode :cite
+                                :check_policy {:html_exclude_extra [".banner"]}
+                                :hashes {:container_exact_sha256 sha-c
+                                         :container_norm_sha256 sha-d
+                                         :quote_sha256 sha-b}})
+            opt-out-no-hashes (graph/resolve-citation
+                               {:profiles profiles :sources sources}
+                               {:source_id "web-with-default"
+                                :mode :cite
+                                :container {:kind :html_element
+                                            :selector "article#main"
+                                            :inherit_exclude false}})]
+        (is (result/ok? report-only) (pr-str report-only))
+        (is (= sha-b (get-in report-only [:value :hashes :container_exact_sha256])))
+        (is (result/err? extra-no-hashes))
+        (is (result/ok? extra-with-hashes) (pr-str extra-with-hashes))
+        (is (= sha-a (get-in extra-with-hashes [:value :hashes :file_sha256])))
+        (is (= sha-c (get-in extra-with-hashes [:value :hashes :container_exact_sha256])))
+        (is (result/err? opt-out-no-hashes))))))

@@ -4,6 +4,8 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
+   [citena.markdown :as markdown]
+   [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.string :as string]
@@ -290,6 +292,7 @@
                                                          :span span
                                                          :hashes pinned}]
                                                        {:sources priv-sources
+                                                        :check-mode :full
                                                         :source-store (constantly base-doc)})
         source-missing-report (drift/evaluate-drift [{:source_id "unknown-src"
                                                       :span span
@@ -307,6 +310,7 @@
                                                     :span {:exact "absent text" :match_mode :raw_markdown}
                                                     :hashes pinned}]
                                                   {:sources priv-sources
+                                                   :check-mode :full
                                                    :source-store (constantly base-doc)})
         ambiguous-span-report (drift/evaluate-drift [{:source_id "src-copy"
                                                       :container {:kind :paragraph :heading_path ["guide"] :index 0}
@@ -319,6 +323,7 @@
                                                        :span {:exact "pinned quote" :prefix "wrong " :match_mode :raw_markdown}
                                                        :hashes pinned}]
                                                      {:sources priv-sources
+                                                      :check-mode :full
                                                       :source-store (constantly base-doc)})
         mf-item (first (:results missing-file-report))
         mc-item (first (:results missing-container-report))
@@ -728,7 +733,7 @@
             ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-reordered)})
             drifted (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-drifted)})
             bad-ptr (drift/evaluate-drift [(assoc cit :output_scope {:kind :json_pointer :pointer "/missing"})]
-                                          {:sources sources :strict? true :source-store (constantly json-orig)})]
+                                          {:sources sources :strict? true :check-mode :full :source-store (constantly json-orig)})]
         (is (= :ambient-update (get-in ambient [:results 0 :status])))
         (is (false? (get-in ambient [:results 0 :failed])))
         (is (= :quote-drift (get-in drifted [:results 0 :status])))
@@ -822,3 +827,428 @@
         (is (string/includes? (get-in item [:diff :actual]) "Pinned quote line CHANGED."))
         (is (not (string/includes? (get-in item [:diff :actual]) "<article")))
         (is (not (string/includes? (get-in item [:diff :actual]) "copy-button")))))))
+
+(defn- counting-markdown-parser
+  [parse-count-atom]
+  (let [delegate (commonmark/parser)]
+    (reify markdown/MarkdownParser
+      (parse-containers [_ input]
+        (swap! parse-count-atom inc)
+        (markdown/parse-containers delegate input))
+      (extract-headings [_ input]
+        (markdown/extract-headings delegate input))
+      (render-plain-text [_ input]
+        (swap! parse-count-atom inc)
+        (markdown/render-plain-text delegate input)))))
+
+(deftest fifty-citation-parse-once-cache-and-layered-short-circuit-test
+  (let [md-doc (str "# Spec\n\n"
+                    (string/join " " (map #(str "clause-" % " holds.") (range 50)))
+                    "\n\n## Footer\n\nInitial footer.\n")
+        md-outer-churn (string/replace md-doc "Initial footer." "Updated footer v2.")
+        md-container {:kind :paragraph :heading_path ["spec"] :index 0}
+        md-cits (mapv (fn [i]
+                        (let [span {:exact (str "clause-" i " holds.") :match_mode :raw_markdown}]
+                          {:citation_id (str "md-" i)
+                           :source_id "src-md"
+                           :path "docs/spec.md"
+                           :container md-container
+                           :span span
+                           :hashes (pin-anchor md-doc md-container span)}))
+                      (range 50))
+        html-doc (str "<!doctype html><html><body><header>Date: 2026-01-01</header>"
+                      "<article id=\"spec\"><div class=\"copy-button\">Copy</div><p>"
+                      (string/join " " (map #(str "rule-" % " ok.") (range 50)))
+                      "</p><time>1m ago</time></article></body></html>")
+        html-outer-churn (-> html-doc
+                             (string/replace "Date: 2026-01-01" "Date: 2026-12-20")
+                             (string/replace "1m ago" "99m ago"))
+        html-container {:kind :html_element
+                        :selector "article#spec"
+                        :exclude [".copy-button" "time"]}
+        html-cits (mapv (fn [i]
+                          (let [span {:exact (str "rule-" i " ok.") :match_mode :rendered_text}]
+                            {:citation_id (str "html-" i)
+                             :source_id "src-html"
+                             :path "snapshots/spec.html"
+                             :container html-container
+                             :span span
+                             :hashes (pin-anchor html-doc html-container span)}))
+                        (range 50))]
+
+    (testing "50 Markdown citations at Level 1: 1 read, 0 parses, 50 file short-circuits, truthful partial observed_hashes"
+      (let [reads (atom 0)
+            parses (atom 0)
+            report (drift/evaluate-drift md-cits
+                                         {:parser (counting-markdown-parser parses)
+                                          :source-store (fn [_ _ _]
+                                                          (swap! reads inc)
+                                                          md-doc)})]
+        (is (= 1 @reads))
+        (is (= 0 @parses))
+        (is (= {:sources_loaded 1
+                :files_parsed 0
+                :containers_evaluated 0
+                :short_circuited_file 50
+                :short_circuited_container 0
+                :full_span_evaluations 0}
+               (:stats report)))
+        (is (every? #(and (= :fresh (:status %))
+                          (= :file (:evaluated_to %))
+                          (true? (:short_circuited %))
+                          (= #{:file_sha256} (set (keys (:observed_hashes %)))))
+                    (:results report)))
+        (is (result/ok? (schema/validate :citena/DriftReport report)))))
+
+    (testing "50 Markdown citations at Level 2: 1 read, 1 parse, 1 container eval, 50 container short-circuits"
+      (let [reads (atom 0)
+            parses (atom 0)
+            report (drift/evaluate-drift md-cits
+                                         {:parser (counting-markdown-parser parses)
+                                          :source-store (fn [_ _ _]
+                                                          (swap! reads inc)
+                                                          md-outer-churn)})]
+        (is (= 1 @reads))
+        (is (= 1 @parses))
+        (is (= {:sources_loaded 1
+                :files_parsed 1
+                :containers_evaluated 1
+                :short_circuited_file 0
+                :short_circuited_container 50
+                :full_span_evaluations 0}
+               (:stats report)))
+        (is (every? #(and (= :ambient-update (:status %))
+                          (= :container (:evaluated_to %))
+                          (true? (:short_circuited %))
+                          (= #{:file_sha256 :container_exact_sha256}
+                             (set (keys (:observed_hashes %)))))
+                    (:results report)))
+        (is (result/ok? (schema/validate :citena/DriftReport report)))))
+
+    (testing "50 HTML citations at Level 1 and Level 2"
+      (let [reads-l1 (atom 0)
+            rep-l1 (drift/evaluate-drift html-cits
+                                         {:source-store (fn [_ _ _]
+                                                          (swap! reads-l1 inc)
+                                                          html-doc)})
+            reads-l2 (atom 0)
+            rep-l2 (drift/evaluate-drift html-cits
+                                         {:source-store (fn [_ _ _]
+                                                          (swap! reads-l2 inc)
+                                                          html-outer-churn)})]
+        (is (= 1 @reads-l1))
+        (is (= {:sources_loaded 1
+                :files_parsed 0
+                :containers_evaluated 0
+                :short_circuited_file 50
+                :short_circuited_container 0
+                :full_span_evaluations 0}
+               (:stats rep-l1)))
+        (is (= 1 @reads-l2))
+        (is (= {:sources_loaded 1
+                :files_parsed 1
+                :containers_evaluated 1
+                :short_circuited_file 0
+                :short_circuited_container 50
+                :full_span_evaluations 0}
+               (:stats rep-l2)))
+        (is (every? #(= :ambient-update (:status %)) (:results rep-l2)))))
+
+    (testing "--full-audit (:full) retains parse-once cache while catching hand-corrupted hashes"
+      (let [reads (atom 0)
+            parses (atom 0)
+            corrupted-cits (-> md-cits
+                               (assoc-in [0 :hashes :quote_sha256]
+                                         (str "sha256:" (apply str (repeat 64 "0"))))
+                               (assoc-in [1 :hashes :container_norm_sha256]
+                                         (str "sha256:" (apply str (repeat 64 "f")))))
+            layered-rep (drift/evaluate-drift corrupted-cits
+                                              {:parser (counting-markdown-parser (atom 0))
+                                               :source-store (constantly md-doc)})
+            full-rep (drift/evaluate-drift corrupted-cits
+                                           {:full-audit true
+                                            :strict? true
+                                            :parser (counting-markdown-parser parses)
+                                            :source-store (fn [_ _ _]
+                                                            (swap! reads inc)
+                                                            md-doc)})]
+        (is (= 50 (get-in layered-rep [:stats :short_circuited_file])))
+        (is (= 1 @reads))
+        (is (= 1 @parses))
+        (is (= {:sources_loaded 1
+                :files_parsed 1
+                :containers_evaluated 1
+                :short_circuited_file 0
+                :short_circuited_container 0
+                :full_span_evaluations 50}
+               (:stats full-rep)))
+        (is (= :quote-drift (get-in full-rep [:results 0 :status])))
+        (is (= :quote-changed (get-in full-rep [:results 0 :reason])))
+        (is (= :context-drift (get-in full-rep [:results 1 :status])))
+        (is (= :semantic-edit (get-in full-rep [:results 1 :reason])))
+        (is (= 48 (get-in full-rep [:summary :fresh])))
+        (is (every? #(and (= :span (:evaluated_to %))
+                          (false? (:short_circuited %)))
+                    (:results full-rep)))))))
+
+(deftest layered-short-circuit-soundness-guards-test
+  (testing "never short-circuits Level 2 on prose rewrap (container_exact mismatch even when container_norm matches)"
+    (let [container {:kind :paragraph :heading_path ["guide"] :index 0}
+          span {:exact "line of prose\nwith the pinned" :match_mode :raw_markdown}
+          pinned (pin-anchor base-doc container span)
+          cit {:source_id "src-doc"
+               :path "docs/guide.md"
+               :container container
+               :span span
+               :hashes pinned}
+          rewrapped (string/replace base-doc
+                                    "First line of prose\nwith the pinned quote here."
+                                    "First line of prose with the pinned quote here.")
+          rep (drift/evaluate-drift [cit] {:source-store (constantly rewrapped)})
+          item (first (:results rep))]
+      (is (= :quote-drift (:status item)))
+      (is (= :missing-span (:reason item)))
+      (is (= :span (:evaluated_to item)))
+      (is (false? (:short_circuited item)))
+      (is (= 0 (get-in rep [:stats :short_circuited_container])))
+      (is (= 1 (get-in rep [:stats :full_span_evaluations])))))
+
+  (testing "never short-circuits Level 2 for Markdown match_mode: rendered_text when outer link-ref changes rendered text"
+    (let [doc-v1 "# Guide\n\nSee [the spec][ref] for details.\n"
+          doc-v2 "# Guide\n\nSee [the spec][ref] for details.\n\n[ref]: https://example.org/spec\n"
+          container {:kind :paragraph :heading_path ["guide"] :index 0}
+          span {:exact "[the spec][ref]" :match_mode :rendered_text}
+          pinned (pin-anchor doc-v1 container span)
+          cit {:source_id "src-md"
+               :path "docs/guide.md"
+               :container container
+               :span span
+               :hashes pinned}
+          rep (drift/evaluate-drift [cit] {:source-store (constantly doc-v2)})
+          item (first (:results rep))]
+      ;; Container raw bytes are identical across doc-v1 and doc-v2, yet rendered_text changed!
+      (is (= :quote-drift (:status item)))
+      (is (= :missing-span (:reason item)))
+      (is (= :span (:evaluated_to item)))
+      (is (false? (:short_circuited item)))
+      (is (= 0 (get-in rep [:stats :short_circuited_container])))
+      (is (= 1 (get-in rep [:stats :full_span_evaluations])))))
+
+  (testing "never short-circuits Level 1 when witness.snapshot_sha256 disagrees with observed_file_sha"
+    (let [container {:kind :paragraph :heading_path ["guide"] :index 0}
+          span {:exact "pinned quote" :match_mode :raw_markdown}
+          pinned (pin-anchor base-doc container span)
+          sources {"web-1" {:path "snap.md"
+                            :witness {:witness_id "w-1"
+                                      :kind :web_doc
+                                      :url "https://example.org/doc"
+                                      :snapshot_sha256 (str "sha256:" (apply str (repeat 64 "a")))}}}
+          cit {:source_id "web-1" :container container :span span :hashes pinned}
+          rep (drift/evaluate-drift [cit] {:sources sources :source-store (constantly base-doc)})
+          item (first (:results rep))]
+      (is (= :ambient-update (:status item)))
+      (is (= :container (:evaluated_to item)))
+      (is (true? (:short_circuited item)))
+      (is (= 0 (get-in rep [:stats :short_circuited_file])))
+      (is (= 1 (get-in rep [:stats :short_circuited_container])))))
+
+  (testing "pre-short-circuit guards reject invalid UTF-8, invalid match_mode, html+raw_markdown, and incomplete container hashes even when file_sha256 matches"
+    (let [bad-utf8 (byte-array [(unchecked-byte 0xFF) (unchecked-byte 0xFE)])
+          bad-utf8-sha (hash/sha256-bytes bad-utf8)
+          bad-utf8-cit {:source_id "s"
+                        :span {:exact "x" :match_mode :raw_markdown}
+                        :hashes {:file_sha256 bad-utf8-sha :quote_sha256 bad-utf8-sha}}
+          html-raw-cit {:source_id "s"
+                        :container {:kind :html_element :selector "p"}
+                        :span {:exact "x" :match_mode :raw_markdown}
+                        :hashes (pin-anchor base-doc {:kind :paragraph :heading_path ["guide"] :index 0}
+                                            {:exact "pinned quote" :match_mode :raw_markdown})}
+          incomplete-hash-cit {:source_id "s"
+                               :container {:kind :paragraph :heading_path ["guide"] :index 0}
+                               :span {:exact "pinned quote" :match_mode :raw_markdown}
+                               :hashes (dissoc (pin-anchor base-doc {:kind :paragraph :heading_path ["guide"] :index 0}
+                                                           {:exact "pinned quote" :match_mode :raw_markdown})
+                                               :container_norm_sha256)}
+          rep-utf8 (drift/evaluate-drift [bad-utf8-cit] {:source-store (constantly bad-utf8)})
+          rep-html-raw (drift/evaluate-drift [html-raw-cit] {:source-store (constantly base-doc)})
+          rep-incomplete (drift/evaluate-drift [incomplete-hash-cit] {:source-store (constantly base-doc)})]
+      (is (= :quote-drift (get-in rep-utf8 [:results 0 :status])))
+      (is (= :missing-file (get-in rep-utf8 [:results 0 :reason])))
+      (is (= :none (get-in rep-utf8 [:results 0 :evaluated_to])))
+      (is (false? (get-in rep-utf8 [:results 0 :short_circuited])))
+      (is (= :quote-drift (get-in rep-html-raw [:results 0 :status])))
+      (is (= :invalid-anchor (get-in rep-html-raw [:results 0 :reason])))
+      (is (= :none (get-in rep-html-raw [:results 0 :evaluated_to])))
+      (is (= :quote-drift (get-in rep-incomplete [:results 0 :status])))
+      (is (= :invalid-anchor (get-in rep-incomplete [:results 0 :reason])))
+      (is (= :none (get-in rep-incomplete [:results 0 :evaluated_to])))))
+
+  (testing "pre-short-circuit guards reject malformed output_scope and malformed span optional fields even when file_sha256 matches"
+    (let [file-sha (hash/sha256-string base-doc)
+          base-hashes {:file_sha256 file-sha :quote_sha256 file-sha}
+          bad-scope-kind {:source_id "s"
+                          :output_scope {:kind :bogus}
+                          :hashes base-hashes}
+          bad-scope-str {:source_id "s"
+                         :output_scope "invalid"
+                         :hashes base-hashes}
+          bad-ptr-scope {:source_id "s"
+                         :output_scope {:kind :json_pointer :pointer "no-leading-slash"}
+                         :hashes base-hashes}
+          bad-span-occ {:source_id "s"
+                        :span {:exact "pinned quote" :match_mode :raw_markdown :occurrence 0}
+                        :hashes base-hashes}
+          bad-span-prefix {:source_id "s"
+                           :span {:exact "pinned quote" :match_mode :raw_markdown :prefix 123}
+                           :hashes base-hashes}]
+      (doseq [cit [bad-scope-kind bad-scope-str bad-ptr-scope bad-span-occ bad-span-prefix]]
+        (let [rep (drift/evaluate-drift [cit] {:source-store (constantly base-doc)})
+              item (first (:results rep))]
+          (is (= :quote-drift (:status item)) (pr-str cit))
+          (is (= :invalid-anchor (:reason item)) (pr-str cit))
+          (is (= :none (:evaluated_to item)) (pr-str cit))
+          (is (false? (:short_circuited item)) (pr-str cit))))))
+
+  (testing "single-citation evaluate-citation defaults to :full unless :check-mode :layered is passed"
+    (let [container {:kind :paragraph :heading_path ["guide"] :index 0}
+          span {:exact "pinned quote" :match_mode :raw_markdown}
+          pinned (pin-anchor base-doc container span)
+          corrupted {:source_id "src-doc"
+                     :path "docs/guide.md"
+                     :container container
+                     :span span
+                     :hashes (assoc pinned :quote_sha256 (str "sha256:" (apply str (repeat 64 "0"))))}
+          default-item (drift/evaluate-citation corrupted nil (constantly base-doc))
+          layered-item (drift/evaluate-citation corrupted nil (constantly base-doc) {:check-mode :layered})]
+      (is (= :quote-drift (:status default-item)))
+      (is (= :span (:evaluated_to default-item)))
+      (is (false? (:short_circuited default-item)))
+      (is (= :fresh (:status layered-item)))
+      (is (= :file (:evaluated_to layered-item)))
+      (is (true? (:short_circuited layered-item))))))
+
+(deftest policy-inherited-html-exclude-and-cache-isolation-test
+  (let [html-v1 (str "<!doctype html><html><body>"
+                     "<section id=\"limits\">"
+                     "<nav class=\"toc\">TOC v1</nav>"
+                     "<div class=\"currency-toggle\">USD</div>"
+                     "<p>Context limit is 200k tokens.</p>"
+                     "<time class=\"updated\">Updated 1m ago</time>"
+                     "</section></body></html>")
+        html-v2 (-> html-v1
+                    (string/replace "TOC v1" "TOC v2")
+                    (string/replace "USD" "EUR")
+                    (string/replace "Updated 1m ago" "Updated 5h ago"))
+        profiles {"docs-site" {:extends "volatile-web"
+                               :html_exclude ["nav.toc" "time.updated"]}}
+        sources {"web-limits" {:path "snapshots/limits.html"
+                               :profile "docs-site"
+                               :witness {:witness_id "w-limits"
+                                         :kind :web_doc
+                                         :url "https://example.org/limits"}}}
+        ;; Effective exclude for cit-inherited = ["nav.toc" "time.updated" ".currency-toggle"]
+        eff-container {:kind :html_element
+                       :selector "section#limits"
+                       :exclude ["nav.toc" "time.updated" ".currency-toggle"]}
+        span {:exact "Context limit is 200k tokens." :match_mode :rendered_text}
+        pinned-inherited (pin-anchor html-v1 eff-container span)
+        ;; Effective exclude for cit-opt-out = [] (inherit_exclude: false)
+        opt-out-container {:kind :html_element
+                           :selector "section#limits"
+                           :inherit_exclude false}
+        pinned-opt-out (pin-anchor html-v1 opt-out-container span)
+        cit-inherited {:citation_id "c-inh"
+                       :source_id "web-limits"
+                       :container {:kind :html_element
+                                   :selector "section#limits"
+                                   :exclude [".currency-toggle"]}
+                       :span span
+                       :hashes pinned-inherited}
+        cit-opt-out {:citation_id "c-opt-out"
+                     :source_id "web-limits"
+                     :container opt-out-container
+                     :span span
+                     :hashes pinned-opt-out}
+        rep (drift/evaluate-drift [cit-inherited cit-opt-out]
+                                  {:sources sources
+                                   :profiles profiles
+                                   :strict? true
+                                   :source-store (constantly html-v2)})
+        [r-inh r-opt] (:results rep)]
+    ;; Single file parsed once, but two distinct effective exclusion policies -> 2 container evaluations!
+    (is (= 1 (get-in rep [:stats :sources_loaded])))
+    (is (= 1 (get-in rep [:stats :files_parsed])))
+    (is (= 2 (get-in rep [:stats :containers_evaluated])))
+    (is (= :ambient-update (:status r-inh)))
+    (is (= :container (:evaluated_to r-inh)))
+    (is (true? (:short_circuited r-inh)))
+    (is (= :context-drift (:status r-opt)))
+    (is (= :span (:evaluated_to r-opt)))
+    (is (false? (:short_circuited r-opt))))
+
+  (testing "explicit inherit_exclude: true shares Level 2 container cache entry with omitted inherit_exclude"
+    (let [html-v1 "<!doctype html><html><body><header>H1</header><article id=\"a\"><nav class=\"toc\">T1</nav><p>Alpha.</p><p>Beta.</p></article></body></html>"
+          html-v2 "<!doctype html><html><body><header>H2</header><article id=\"a\"><nav class=\"toc\">T2</nav><p>Alpha.</p><p>Beta.</p></article></body></html>"
+          profiles {"site" {:extends "volatile-web" :html_exclude ["nav.toc"]}}
+          sources {"w" {:path "p.html" :profile "site" :witness {:witness_id "w1" :kind :web_doc :url "https://example.org"}}}
+          eff-container {:kind :html_element :selector "article#a" :exclude ["nav.toc"]}
+          h1 (pin-anchor html-v1 eff-container {:exact "Alpha." :match_mode :rendered_text})
+          h2 (pin-anchor html-v1 eff-container {:exact "Beta." :match_mode :rendered_text})
+          cit1 {:source_id "w" :container {:kind :html_element :selector "article#a"} :span {:exact "Alpha." :match_mode :rendered_text} :hashes h1}
+          cit2 {:source_id "w" :container {:kind :html_element :selector "article#a" :inherit_exclude true} :span {:exact "Beta." :match_mode :rendered_text} :hashes h2}
+          rep (drift/evaluate-drift [cit1 cit2] {:sources sources :profiles profiles :source-store (constantly html-v2)})]
+      (is (= 1 (get-in rep [:stats :files_parsed])))
+      (is (= 1 (get-in rep [:stats :containers_evaluated])))
+      (is (= 2 (get-in rep [:stats :short_circuited_container]))))))
+
+(defspec layered-and-full-modes-always-agree-on-valid-pinned-citations 50
+  (prop/for-all [edit-kind (gen/elements [:unchanged :outer :rewrap :semantic :quote])
+                 doc-kind (gen/elements [:markdown-raw :markdown-rendered :html])
+                 noise (gen/not-empty gen/string-alphanumeric)]
+                (let [[orig edited container span]
+                      (case doc-kind
+                        :markdown-raw
+                        (let [d "# Heading\n\nAlpha line one\nwith beta quote.\n\n## Tail\n\nEnd.\n"]
+                          [d
+                           (case edit-kind
+                             :unchanged d
+                             :outer (str d "\nExtra " noise "\n")
+                             :rewrap (string/replace d "Alpha line one\nwith beta quote." "Alpha line one with beta quote.")
+                             :semantic (string/replace d "Alpha line one" (str "Changed " noise))
+                             :quote (string/replace d "beta quote" (str "mutated " noise)))
+                           {:kind :paragraph :heading_path ["heading"] :index 0}
+                           {:exact "beta quote" :match_mode :raw_markdown}])
+
+                        :markdown-rendered
+                        (let [d "# Heading\n\nSee [beta quote][r] here.\n\n## Tail\n\nEnd.\n"]
+                          [d
+                           (case edit-kind
+                             :unchanged d
+                             :outer (str d "\n[r]: https://example.org/" noise "\n")
+                             :rewrap (string/replace d "See [beta quote][r] here." "See [beta quote][r]\nhere.")
+                             :semantic (string/replace d "here." (str noise "."))
+                             :quote (string/replace d "beta quote" (str "mutated " noise)))
+                           {:kind :paragraph :heading_path ["heading"] :index 0}
+                           {:exact "[beta quote][r]" :match_mode :rendered_text}])
+
+                        :html
+                        (let [d "<html><body><header>H1</header><article id=\"a\"><div class=\"c\">x</div><p>Lead prose.</p><p>Beta quote.</p></article></body></html>"]
+                          [d
+                           (case edit-kind
+                             :unchanged d
+                             :outer (string/replace d "H1" (str "H-" noise))
+                             :rewrap (string/replace d "Lead prose." "Lead\nprose.")
+                             :semantic (string/replace d "Lead prose." (str "Edited " noise "."))
+                             :quote (string/replace d "Beta quote." (str "Mutated " noise ".")))
+                           {:kind :html_element :selector "article#a" :exclude [".c"]}
+                           {:exact "Beta quote." :match_mode :rendered_text}]))
+                      pinned (pin-anchor orig container span)
+                      cit {:source_id "s" :path "p" :container container :span span :hashes pinned}
+                      layered (drift/evaluate-drift [cit] {:check-mode :layered :source-store (constantly edited)})
+                      full (drift/evaluate-drift [cit] {:check-mode :full :source-store (constantly edited)})
+                      l-item (first (:results layered))
+                      f-item (first (:results full))]
+                  (and (= (select-keys l-item [:status :reason :rewrap_only :failed])
+                          (select-keys f-item [:status :reason :rewrap_only :failed]))
+                       (result/ok? (schema/validate :citena/DriftReport layered))
+                       (result/ok? (schema/validate :citena/DriftReport full))))))

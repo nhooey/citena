@@ -1,0 +1,44 @@
+schema_version: 1
+source_id: src-web-html
+path: snapshots/spec.html
+verdict: outer-churn-only
+raw_changed: true
+kernel_changed: false
+should_update: false
+outer_churn: suppress
+kernel_only: false
+observed_file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+baseline_file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+citations_checked: 1
+affected_citation_ids: []
+message: Outer bytes changed while all scoped Level 2 kernels remained identical
+stats:
+  sources_loaded: 1
+  files_parsed: 1
+  containers_evaluated: 1
+  short_circuited_file: 0
+  short_circuited_container: 1
+  full_span_evaluations: 0
+results:
+  - citation_id: cit-1
+    source_id: src-web-html
+    path: snapshots/spec.html
+    status: fresh
+    reason: outer-churn-suppressed
+    evaluated_to: container
+    short_circuited: true
+    outer_churn_suppressed: true
+    rewrap_only: false
+    whole_file: false
+    failed: false
+    pinned_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    observed_hashes:
+      file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+witness:
+  witness_id: w-web-html
+  kind: web_doc

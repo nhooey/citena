@@ -57,6 +57,7 @@
    :anchor/invalid-container :invalid-anchor
    :anchor/invalid-span :invalid-anchor
    :anchor/invalid-match-mode :invalid-anchor
+   :policy/ignore-span-max-chars-exceeded :invalid-anchor
    :html/ast-too-large :invalid-anchor
    :html/file-too-large :invalid-anchor
    :html/invalid-utf8 :missing-file
@@ -120,6 +121,7 @@
    (resolve-drift-opts opts nil))
   ([opts default-check-mode]
    (let [cfg (defaults/section :drift)
+         limits-cfg (defaults/section :limits)
          privacy-cfg (defaults/section :privacy)
          raw-fail-on (if (contains? opts :fail-on)
                        (:fail-on opts)
@@ -138,7 +140,10 @@
       :show-private (true? (if (contains? opts :show-private)
                              (:show-private opts)
                              (:show_private privacy-cfg)))
+      :no-suppress? (boolean (:no-suppress? opts))
       :check-mode (resolve-check-mode cfg opts default-check-mode)
+      :max-ignore-span-chars (or (:max-ignore-span-chars opts)
+                                 (:max_ignore_span_chars limits-cfg))
       :profiles catalog-profiles
       :base-profiles base-profiles
       :all-profiles all-profiles
@@ -164,7 +169,8 @@
                           :profiles (:profiles opts)
                           :base-profiles (:base-profiles opts)
                           :source-entry entry
-                          :citation citation})]
+                          :citation citation
+                          :max-ignore-span-chars (:max-ignore-span-chars opts)})]
          (if (result/err? policy-res)
            policy-res
            (let [effective-policy (:value policy-res)
@@ -203,10 +209,25 @@
                 (some? merged-span) (assoc :span merged-span)
                 (some? merged-hashes) (assoc :hashes merged-hashes))))))))))
 
+(defn- apply-outer-churn-policy
+  [{:keys [status] :as classification} {:keys [effective_policy] :as overlay} {:keys [no-suppress?]}]
+  (let [suppress? (and (= :ambient-update status)
+                       (policy/hash-verified-level2-boundary? overlay)
+                       (not no-suppress?)
+                       (= :suppress (:outer_churn effective_policy)))]
+    (if suppress?
+      {:status :fresh
+       :reason :outer-churn-suppressed
+       :rewrap_only false
+       :outer_churn_suppressed true}
+      classification)))
+
 (defn- failed-item?
-  [status {:keys [strict? fail-on]}]
-  (boolean (or (contains? fail-on status)
-               (and strict? (= status :context-drift)))))
+  [status outer-churn-suppressed? {:keys [strict? fail-on]}]
+  (if outer-churn-suppressed?
+    false
+    (boolean (or (contains? fail-on status)
+                 (and strict? (= status :context-drift))))))
 
 (defn- rejected-alert?
   [disposition status]
@@ -224,19 +245,21 @@
 
 (defn- build-drift-item
   [{:keys [citation_id source_id path disposition witness whole-file?
-           status reason evaluated-to short-circuited? rewrap-only?
+           status reason evaluated-to short-circuited? outer-churn-suppressed? rewrap-only?
            message pinned-hashes observed-hashes diff]}
    {:keys [show-private] :as opts}]
-  (let [base (cond-> {:source_id source_id
+  (let [suppressed? (true? outer-churn-suppressed?)
+        base (cond-> {:source_id source_id
                       :status status
                       :reason reason
                       :evaluated_to (or evaluated-to :none)
                       :short_circuited (boolean short-circuited?)
-                      :failed (failed-item? status opts)}
+                      :failed (failed-item? status suppressed? opts)}
                (some? citation_id) (assoc :citation_id citation_id)
                (some? path) (assoc :path path)
                (some? disposition) (assoc :disposition disposition)
                (some? witness) (assoc :witness (witness-summary witness))
+               suppressed? (assoc :outer_churn_suppressed true)
                (some? rewrap-only?) (assoc :rewrap_only rewrap-only?)
                (some? whole-file?) (assoc :whole_file whole-file?)
                (rejected-alert? disposition status) (assoc :rejected_alert true)
@@ -622,8 +645,11 @@
                                         (not has-span?)
                                         (= scoped-exact-sha256 (:quote_sha256 hashes)))))]
                         (if can-l2-short-circuit?
-                          (let [{:keys [status reason rewrap_only]}
-                                (classify-hashes file-match? true true true)
+                          (let [{:keys [status reason rewrap_only outer_churn_suppressed]}
+                                (apply-outer-churn-policy
+                                 (classify-hashes file-match? true true true)
+                                 overlay
+                                 opts)
                                 partial-observed (if has-container?
                                                    {:file_sha256 observed-file-sha
                                                     :container_exact_sha256 container-exact-sha256}
@@ -637,6 +663,7 @@
                                       :reason reason
                                       :evaluated-to :container
                                       :short-circuited? true
+                                      :outer-churn-suppressed? outer_churn_suppressed
                                       :rewrap-only? rewrap_only
                                       :pinned-hashes hashes
                                       :observed-hashes partial-observed})
@@ -716,11 +743,14 @@
                                                                 true
                                                                 (= (:container_norm_sha256 pinned-hashes)
                                                                    (:container_norm_sha256 observed-hashes)))
-                                        {:keys [status reason rewrap_only]}
-                                        (classify-hashes file-match?
-                                                         container-exact-match?
-                                                         container-norm-match?
-                                                         quote-match?)
+                                        {:keys [status reason rewrap_only outer_churn_suppressed]}
+                                        (apply-outer-churn-policy
+                                         (classify-hashes file-match?
+                                                          container-exact-match?
+                                                          container-norm-match?
+                                                          quote-match?)
+                                         overlay
+                                         opts)
                                         diff (when (= status :quote-drift)
                                                (let [expected (or (:pinned_container_text overlay)
                                                                   (:pinned_text overlay)
@@ -738,6 +768,7 @@
                                               :reason reason
                                               :evaluated-to :span
                                               :short-circuited? false
+                                              :outer-churn-suppressed? outer_churn_suppressed
                                               :rewrap-only? rewrap_only
                                               :pinned-hashes pinned-hashes
                                               :observed-hashes observed-hashes
@@ -778,7 +809,7 @@
    (evaluate-citation citation sources-map source-store {}))
   ([citation sources-map source-store opts]
    (let [resolved-opts (resolve-drift-opts opts :full)
-         cache (source-cache/new-cache (select-keys resolved-opts [:parser]))
+         cache (source-cache/new-cache (select-keys resolved-opts [:parser :max-ignore-span-chars]))
          [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
      item)))
 
@@ -984,6 +1015,7 @@
   (let [counts (frequencies (map :status items))]
     {:total (count items)
      :fresh (get counts :fresh 0)
+     :suppressed_outer_churn (count (filter :outer_churn_suppressed items))
      :ambient-update (get counts :ambient-update 0)
      :context-drift (get counts :context-drift 0)
      :quote-drift (get counts :quote-drift 0)
@@ -1001,7 +1033,7 @@
    (let [resolved-opts (resolve-drift-opts opts)
          sources-map (:sources opts)
          source-store (:source-store opts)
-         init-cache (source-cache/new-cache (select-keys resolved-opts [:parser]))
+         init-cache (source-cache/new-cache (select-keys resolved-opts [:parser :max-ignore-span-chars]))
          [final-cache items]
          (reduce (fn [[cache acc] citation]
                    (let [[cache' item] (evaluate-citation-with-cache

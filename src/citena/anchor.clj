@@ -11,7 +11,9 @@
    [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
-   [citena.result :as result])
+   [citena.policy :as policy]
+   [citena.result :as result]
+   [clojure.string :as string])
   (:import
    (java.nio.charset StandardCharsets)))
 
@@ -414,20 +416,56 @@
      (result/err :anchor/invalid-container
                  (str "Unsupported parse document kind: " (pr-str doc-kind))))))
 
+(defn- scrub-container-node
+  [container-node ignore-spans scrub-opts]
+  (if (or (nil? container-node) (empty? ignore-spans))
+    (result/ok container-node)
+    (if (= :html_element (:kind container-node))
+      (result/map-ok
+       (policy/scrub-volatile-spans (:rendered-text container-node) ignore-spans scrub-opts)
+       (fn [{:keys [text rule-counts]}]
+         (assoc container-node
+                :text text
+                :rendered-text text
+                :raw-bytes (.getBytes ^String text StandardCharsets/UTF_8)
+                :ignore-span-counts rule-counts)))
+      (result/bind
+       (policy/scrub-volatile-spans (:text container-node) ignore-spans scrub-opts)
+       (fn [{raw-text :text raw-counts :rule-counts}]
+         (let [orig-rendered (:rendered-text container-node)
+               rendered-res (if (string/blank? orig-rendered)
+                              (result/ok {:text orig-rendered :rule-counts raw-counts})
+                              (policy/scrub-volatile-spans orig-rendered ignore-spans scrub-opts))]
+           (result/map-ok
+            rendered-res
+            (fn [{rendered-text :text rendered-counts :rule-counts}]
+              (assoc container-node
+                     :text raw-text
+                     :rendered-text rendered-text
+                     :raw-bytes (.getBytes ^String raw-text StandardCharsets/UTF_8)
+                     :ignore-span-counts raw-counts
+                     :rendered-ignore-span-counts rendered-counts)))))))))
+
 (defn resolve-container-level
   "Resolves Level 2 projection (`:output_scope`) and/or container
   (`:container`) against `raw-bytes`, reusing pre-projected `:scoped` and/or
-  pre-parsed `:parsed-doc` from `opts` when provided.
+  pre-parsed `:parsed-doc` from `opts` when provided, and applying bounded
+  `:ignore-spans` scrubbing to the extracted Level 2 text kernel prior to
+  computing `container_exact_sha256`, `container_norm_sha256`, and Level 3
+  spans.
 
   Returns `{:ok true :value {:scoped-text ... :effective-bytes ...
   :container-node ... :container-exact-sha256 ... :container-norm-sha256 ...
-  :scoped-exact-sha256 ...}}`."
+  :scoped-exact-sha256 ... :ignore-span-counts ...}}`."
   ([^bytes raw-bytes spec]
    (resolve-container-level raw-bytes spec {}))
   ([^bytes raw-bytes {:keys [output_scope container]}
-    {:keys [parser parsed-doc scoped] :or {parser (commonmark/parser)} :as opts}]
+    {:keys [parser parsed-doc scoped ignore-spans max-ignore-span-chars]
+     :or {parser (commonmark/parser)} :as opts}]
    (let [has-scope? (some? output_scope)
          html-container? (and (map? container) (= :html_element (:kind container)))
+         scrub-opts (when (some? max-ignore-span-chars)
+                      {:max-ignore-span-chars max-ignore-span-chars})
          scope-res (cond
                      (not has-scope?) (result/ok nil)
                      (some? scoped) (result/ok scoped)
@@ -435,9 +473,9 @@
      (result/bind
       scope-res
       (fn [scoped-val]
-        (let [^String scoped-text (:text scoped-val)
+        (let [^String raw-scoped-text (:text scoped-val)
               ^bytes effective-bytes (if has-scope?
-                                       (.getBytes scoped-text StandardCharsets/UTF_8)
+                                       (.getBytes raw-scoped-text StandardCharsets/UTF_8)
                                        raw-bytes)
               container-res (cond
                               html-container?
@@ -455,19 +493,43 @@
 
                               :else
                               (result/ok nil))]
-          (result/map-ok
+          (result/bind
            container-res
-           (fn [container-node]
-             (cond-> {:effective-bytes effective-bytes
-                      :container-node container-node}
-               has-scope?
-               (assoc :scoped-text scoped-text
-                      :scoped-exact-sha256 (hash/sha256-string scoped-text))
-               (some? container-node)
-               (assoc :container-exact-sha256 (hash/sha256-bytes (:raw-bytes container-node))
-                      :container-norm-sha256 (hash/container-norm-sha256
-                                              (:kind container-node)
-                                              (:text container-node))))))))))))
+           (fn [raw-container-node]
+             (cond
+               (some? raw-container-node)
+               (result/map-ok
+                (scrub-container-node raw-container-node ignore-spans scrub-opts)
+                (fn [container-node]
+                  (cond-> {:effective-bytes effective-bytes
+                           :container-node container-node
+                           :container-exact-sha256 (hash/sha256-bytes (:raw-bytes container-node))
+                           :container-norm-sha256 (hash/container-norm-sha256
+                                                   (:kind container-node)
+                                                   (:text container-node))}
+                    has-scope?
+                    (assoc :scoped-text raw-scoped-text
+                           :scoped-exact-sha256 (hash/sha256-string raw-scoped-text))
+                    (seq (:ignore-span-counts container-node))
+                    (assoc :ignore-span-counts (:ignore-span-counts container-node)))))
+
+               (and has-scope? (seq ignore-spans))
+               (result/map-ok
+                (policy/scrub-volatile-spans raw-scoped-text ignore-spans scrub-opts)
+                (fn [{:keys [text rule-counts]}]
+                  {:effective-bytes (.getBytes ^String text StandardCharsets/UTF_8)
+                   :container-node nil
+                   :scoped-text text
+                   :scoped-exact-sha256 (hash/sha256-string text)
+                   :ignore-span-counts rule-counts}))
+
+               :else
+               (result/ok
+                (cond-> {:effective-bytes effective-bytes
+                         :container-node nil}
+                  has-scope?
+                  (assoc :scoped-text raw-scoped-text
+                         :scoped-exact-sha256 (hash/sha256-string raw-scoped-text)))))))))))))
 
 (defn resolve-span-level
   "Resolves Level 3 span extraction against a resolved Level 2 map from
@@ -483,7 +545,8 @@
                       (:match_mode span)
                       (if html-container? :rendered_text :raw_markdown))
          {:keys [effective-bytes container-node scoped-text
-                 container-exact-sha256 container-norm-sha256]} container-level
+                 container-exact-sha256 container-norm-sha256
+                 ignore-span-counts]} container-level
          target-res (cond
                       (and has-scope? (nil? container-node) (= :raw_markdown match-mode))
                       (result/ok scoped-text)
@@ -513,7 +576,16 @@
                                    :quote_sha256 quote-sha}
                             (some? container-node)
                             (assoc :container_exact_sha256 container-exact-sha256
-                                   :container_norm_sha256 container-norm-sha256))]
+                                   :container_norm_sha256 container-norm-sha256))
+                   counts (cond
+                            (and (some? container-node) (= :rendered_text match-mode)
+                                 (seq (:rendered-ignore-span-counts container-node)))
+                            (:rendered-ignore-span-counts container-node)
+
+                            (seq ignore-span-counts)
+                            ignore-span-counts
+
+                            :else nil)]
                (cond-> {:quote quote
                         :match_mode match-mode
                         :target_text target-text
@@ -521,7 +593,8 @@
                         :occurrence occurrence
                         :hashes hashes}
                  has-scope? (assoc :scoped_text scoped-text)
-                 (some? container-node) (assoc :container container-node)))))))))))
+                 (some? container-node) (assoc :container container-node)
+                 (seq counts) (assoc :ignore_span_counts counts)))))))))))
 
 (defn resolve-anchor
   "Resolves a 3-level nested-envelope anchor against raw UTF-8 document bytes.

@@ -1,0 +1,391 @@
+(ns citena.snapshot-test
+  (:require
+   [citena.anchor :as anchor]
+   [citena.api :as api]
+   [citena.hash :as hash]
+   [citena.result :as result]
+   [citena.schema :as schema]
+   [citena.snapshot :as snapshot]
+   [clojure.string :as string]
+   [clojure.test :refer [deftest is testing]]
+   [clojure.test.check.clojure-test :refer [defspec]]
+   [clojure.test.check.generators :as gen]
+   [clojure.test.check.properties :as prop]))
+
+(defn- pin-hashes
+  ([doc container span]
+   (pin-hashes doc container span {}))
+  ([doc container span opts]
+   (let [res (anchor/resolve-anchor doc (cond-> {}
+                                          (some? container) (assoc :container container)
+                                          (some? span) (assoc :span span))
+                                    opts)]
+     (assert (result/ok? res) (pr-str res))
+     (get-in res [:value :hashes]))))
+
+(deftest snapshot-check-three-way-verdicts-test
+  (let [html-v1 (str "<!doctype html><html><body>"
+                     "<header data-nonce=\"n1\">Banner 2026-12-20</header>"
+                     "<article id=\"limits\">"
+                     "<nav class=\"toc\">TOC v1</nav>"
+                     "<p>Context limit is 200k tokens (page rendered 2026-12-20 15:04 UTC).</p>"
+                     "<time>2026-12-20</time>"
+                     "</article></body></html>")
+        html-outer (str "<!doctype html><html><body>"
+                        "<header data-nonce=\"n2\">Banner 2026-12-21</header>"
+                        "<article id=\"limits\">"
+                        "<nav class=\"toc\">TOC v2</nav>"
+                        "<p>Context limit is 200k tokens (page rendered 2026-12-21 08:30 UTC).</p>"
+                        "<time>2026-12-21</time>"
+                        "</article></body></html>")
+        html-prose (str "<!doctype html><html><body>"
+                        "<header data-nonce=\"n2\">Banner 2026-12-21</header>"
+                        "<article id=\"limits\">"
+                        "<nav class=\"toc\">TOC v2</nav>"
+                        "<p>Context limit is 200k tokens (page rendered 2026-12-21 08:30 UTC).</p>"
+                        "<p>New enterprise tier adds 1M tokens.</p>"
+                        "<time>2026-12-21</time>"
+                        "</article></body></html>")
+        html-quote (string/replace html-outer "200k tokens" "256k tokens")
+        html-missing-sel "<!doctype html><html><body><main><p>Different page.</p></main></body></html>"
+        ignore-spans [{:start "(page rendered " :end " UTC)" :max_chars 48}]
+        eff-cont {:kind :html_element :selector "article#limits" :exclude ["nav.toc" "time"]}
+        span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}
+        hashes (pin-hashes html-v1 eff-cont span {:ignore-spans ignore-spans})
+        v1-sha (:file_sha256 hashes)
+        base-project {:sources {:schema_version 1
+                                :profiles {"docs-site" {:extends "volatile-web"
+                                                        :html_exclude ["nav.toc" "time"]
+                                                        :ignore_spans ignore-spans}}
+                                :sources {"web-limits" {:path "snapshots/limits.html"
+                                                        :profile "docs-site"
+                                                        :witness {:witness_id "w-limits"
+                                                                  :kind :web_doc
+                                                                  :url "https://example.org/limits"
+                                                                  :snapshot_sha256 v1-sha}}}}
+                      :citations {:schema_version 1
+                                  :citations [{:source_id "web-limits"
+                                               :mode :cite
+                                               :verification_status :verified
+                                               :container {:kind :html_element :selector "article#limits"}
+                                               :span span
+                                               :hashes hashes}]}}]
+
+    (testing ":identical short-circuits Level 1 with files_parsed == 0 and should_update false"
+      (let [res (api/check-snapshot base-project html-v1 {:source-id "web-limits"})
+            rep (:value res)]
+        (is (result/ok? res) (pr-str res))
+        (is (result/ok? (schema/validate :citena/SnapshotCheckReport rep)))
+        (is (= :identical (:verdict rep)))
+        (is (false? (:raw_changed rep)))
+        (is (false? (:kernel_changed rep)))
+        (is (false? (:should_update rep)))
+        (is (= 0 (get-in rep [:stats :files_parsed])))
+        (is (= 1 (get-in rep [:stats :short_circuited_file])))
+        (is (= [] (:affected_citation_ids rep)))))
+
+    (testing ":outer-churn-only suppresses update on outer_churn: suppress with files_parsed == 1"
+      (let [res (api/check-snapshot base-project html-outer {:source-id "web-limits"})
+            rep (:value res)]
+        (is (result/ok? res) (pr-str res))
+        (is (= :outer-churn-only (:verdict rep)))
+        (is (true? (:raw_changed rep)))
+        (is (false? (:kernel_changed rep)))
+        (is (false? (:should_update rep)))
+        (is (= 1 (get-in rep [:stats :files_parsed])))
+        (is (= 1 (get-in rep [:stats :short_circuited_container])))
+        (is (= [] (:affected_citation_ids rep)))))
+
+    (testing ":outer-churn-only on outer_churn: report returns should_update true unless :kernel-only? true"
+      (let [static-proj (assoc-in base-project [:sources :profiles "docs-site" :outer_churn] :report)
+            res-default (api/check-snapshot static-proj html-outer {:source-id "web-limits"})
+            res-kernel (api/check-snapshot static-proj html-outer {:source-id "web-limits"
+                                                                   :kernel-only? true})]
+        (is (result/ok? res-default) (pr-str res-default))
+        (is (= :outer-churn-only (get-in res-default [:value :verdict])))
+        (is (true? (get-in res-default [:value :should_update])))
+        (is (result/ok? res-kernel) (pr-str res-kernel))
+        (is (= :outer-churn-only (get-in res-kernel [:value :verdict])))
+        (is (false? (get-in res-kernel [:value :should_update])))))
+
+    (testing ":kernel-changed on visible container prose edit attaches unified diff and affected citation ID"
+      (let [res (api/check-snapshot base-project html-prose
+                                    {:source-id "web-limits"
+                                     :source-store {"web-limits" {"snapshots/limits.html" html-v1}}})
+            rep (:value res)]
+        (is (result/ok? res) (pr-str res))
+        (is (= :kernel-changed (:verdict rep)))
+        (is (true? (:raw_changed rep)))
+        (is (true? (:kernel_changed rep)))
+        (is (true? (:should_update rep)))
+        (is (= ["manifest#0"] (:affected_citation_ids rep)))
+        (is (= :context-drift (get-in rep [:results 0 :status])))
+        (is (string/includes? (get-in rep [:results 0 :diff :diff] "") "enterprise tier"))))
+
+    (testing ":kernel-changed on quote edit and missing selector"
+      (let [r-quote (api/check-snapshot base-project html-quote {:source-id "web-limits"})
+            r-miss (api/check-snapshot base-project html-missing-sel {:source-id "web-limits"})]
+        (is (= :kernel-changed (get-in r-quote [:value :verdict])))
+        (is (true? (get-in r-quote [:value :should_update])))
+        (is (= :quote-drift (get-in r-quote [:value :results 0 :status])))
+        (is (= :kernel-changed (get-in r-miss [:value :verdict])))
+        (is (true? (get-in r-miss [:value :should_update])))
+        (is (= :missing-container (get-in r-miss [:value :results 0 :reason])))))))
+
+(deftest snapshot-check-fail-safe-whole-file-unanchored-and-zero-citation-test
+  (testing "whole-file anchored citation lacking Level 2 boundary fails safe to :kernel-changed even under --kernel-only"
+    (let [md-v1 "# Title\n\nStable quote.\n\nFooter v1.\n"
+          md-outer "# Title\n\nStable quote.\n\nFooter v2.\n"
+          span {:exact "Stable quote." :match_mode :raw_markdown}
+          hashes (pin-hashes md-v1 nil span)
+          proj {:sources {:schema_version 1
+                          :sources {"doc" {:path "docs/spec.md"
+                                           :witness {:witness_id "w-doc"
+                                                     :kind :web_doc
+                                                     :url "https://example.org/spec"
+                                                     :snapshot_sha256 (:file_sha256 hashes)}}}}
+                :citations {:schema_version 1
+                            :citations [{:source_id "doc"
+                                         :mode :cite
+                                         :span span
+                                         :hashes hashes}]}}
+          res (api/check-snapshot proj md-outer {:source-id "doc" :kernel-only? true})]
+      (is (result/ok? res) (pr-str res))
+      (is (= :kernel-changed (get-in res [:value :verdict])))
+      (is (true? (get-in res [:value :kernel_changed])))
+      (is (true? (get-in res [:value :should_update])))
+      (is (= ["manifest#0"] (get-in res [:value :affected_citation_ids])))))
+
+  (testing "unanchored snapshot-only witness returns :identical on match and :kernel-changed on byte change"
+    (let [v1 "version=1.0.0\n"
+          v2 "version=1.0.1\n"
+          v1-sha (hash/sha256-string v1)
+          proj {:sources {:schema_version 1
+                          :sources {"cli" {:path "snapshots/cli.txt"
+                                           :profile "volatile-cli"
+                                           :witness {:witness_id "w-cli"
+                                                     :kind :local_cli
+                                                     :command ["tool" "--version"]
+                                                     :snapshot_sha256 v1-sha}}}}
+                :citations {:schema_version 1
+                            :citations [{:source_id "cli" :mode :cite}]}}
+          r-id (api/check-snapshot proj v1 {:source-id "cli"})
+          r-ch (api/check-snapshot proj v2 {:source-id "cli" :kernel-only? true})]
+      (is (= :identical (get-in r-id [:value :verdict])))
+      (is (false? (get-in r-id [:value :should_update])))
+      (is (= :kernel-changed (get-in r-ch [:value :verdict])))
+      (is (true? (get-in r-ch [:value :should_update])))))
+
+  (testing "zero-citation source with default container compares against mounted baseline and fails safe without baseline or boundary"
+    (let [html-v1 "<html><body><header>H1</header><article id=\"a\"><p>Stable.</p></article></body></html>"
+          html-outer "<html><body><header>H2</header><article id=\"a\"><p>Stable.</p></article></body></html>"
+          html-inner "<html><body><header>H2</header><article id=\"a\"><p>Changed.</p></article></body></html>"
+          proj-with-cont {:sources {:schema_version 1
+                                    :sources {"web" {:path "page.html"
+                                                     :profile "volatile-web"
+                                                     :container {:kind :html_element :selector "article#a"}
+                                                     :witness {:witness_id "w-web"
+                                                               :kind :web_doc
+                                                               :url "https://example.org/p"}}}}}
+          proj-no-cont {:sources {:schema_version 1
+                                  :sources {"web" {:path "page.html"
+                                                   :profile "volatile-web"
+                                                   :witness {:witness_id "w-web"
+                                                             :kind :web_doc
+                                                             :url "https://example.org/p"}}}}}
+          baseline-store {"web" {"page.html" html-v1}}
+          r-id (api/check-snapshot proj-with-cont html-v1 {:source-id "web" :source-store baseline-store})
+          r-outer (api/check-snapshot proj-with-cont html-outer {:source-id "web" :source-store baseline-store})
+          r-inner (api/check-snapshot proj-with-cont html-inner {:source-id "web" :source-store baseline-store})
+          r-no-base (api/check-snapshot proj-with-cont html-outer {:source-id "web" :kernel-only? true})
+          r-no-bound (api/check-snapshot proj-no-cont html-outer {:source-id "web"
+                                                                  :source-store baseline-store
+                                                                  :kernel-only? true})]
+      (is (= :identical (get-in r-id [:value :verdict])))
+      (is (= 0 (get-in r-id [:value :stats :files_parsed])))
+      (is (false? (get-in r-id [:value :should_update])))
+      (is (= :outer-churn-only (get-in r-outer [:value :verdict])))
+      (is (= 1 (get-in r-outer [:value :stats :files_parsed])))
+      (is (false? (get-in r-outer [:value :should_update])))
+      (is (= :kernel-changed (get-in r-inner [:value :verdict])))
+      (is (true? (get-in r-inner [:value :should_update])))
+      (is (= :kernel-changed (get-in r-no-base [:value :verdict])))
+      (is (true? (get-in r-no-base [:value :should_update])))
+      (is (= :kernel-changed (get-in r-no-bound [:value :verdict])))
+      (is (true? (get-in r-no-bound [:value :should_update])))))
+
+  (testing "output_scope + span without container fails safe to :kernel-changed even under --kernel-only, and zero-citation fallback never uses sub-span quote_sha256"
+    (let [cli-v1 "Header v1\nFlags:\n  --strict: enabled\nEndFlags\nFooter v1\n"
+          cli-inner-adj "Header v1\nFlags:\n  --strict: disabled\nEndFlags\nFooter v1\n"
+          scope {:kind :border_section :start "Flags:\n" :end "\nEndFlags"}
+          span {:exact "--strict" :match_mode :raw_markdown}
+          hashes (get-in (anchor/resolve-anchor cli-v1 {:output_scope scope :span span}) [:value :hashes])
+          proj-cited {:sources {:schema_version 1
+                                :sources {"cli" {:path "cli.txt"
+                                                 :profile "volatile-cli"
+                                                 :witness {:witness_id "w-cli"
+                                                           :kind :local_cli
+                                                           :command ["tool" "--help"]
+                                                           :snapshot_sha256 (:file_sha256 hashes)}}}}
+                      :citations {:schema_version 1
+                                  :citations [{:source_id "cli"
+                                               :mode :cite
+                                               :output_scope scope
+                                               :span span
+                                               :check_policy {:outer_churn :report}
+                                               :hashes hashes}]}}
+          proj-zero {:sources {:schema_version 1
+                               :sources {"cli" {:path "cli.txt"
+                                                :profile "volatile-cli"
+                                                :output_scope scope
+                                                :span span
+                                                :hashes hashes
+                                                :witness {:witness_id "w-cli"
+                                                          :kind :local_cli
+                                                          :command ["tool" "--help"]}}}}}
+          res-cited (api/check-snapshot proj-cited cli-inner-adj {:source-id "cli" :kernel-only? true})
+          res-zero (api/check-snapshot proj-zero cli-inner-adj {:source-id "cli" :kernel-only? true})]
+      (is (result/ok? res-cited) (pr-str res-cited))
+      (is (= :kernel-changed (get-in res-cited [:value :verdict])))
+      (is (true? (get-in res-cited [:value :kernel_changed])))
+      (is (true? (get-in res-cited [:value :should_update])))
+      (is (= ["manifest#0"] (get-in res-cited [:value :affected_citation_ids])))
+      (is (result/ok? res-zero) (pr-str res-zero))
+      (is (= :kernel-changed (get-in res-zero [:value :verdict])))
+      (is (true? (get-in res-zero [:value :should_update])))))
+
+  (testing "mixed citation outer_churn overrides report self-consistent :outer_churn matching :should_update"
+    (let [html-v1 "<html><body><header>H1</header><article id=\"a\"><p>Alpha.</p><p>Beta.</p></article></body></html>"
+          html-outer "<html><body><header>H2</header><article id=\"a\"><p>Alpha.</p><p>Beta.</p></article></body></html>"
+          cont {:kind :html_element :selector "article#a"}
+          h1 (pin-hashes html-v1 cont {:exact "Alpha." :match_mode :rendered_text})
+          h2 (pin-hashes html-v1 cont {:exact "Beta." :match_mode :rendered_text})
+          ;; Volatile source with one citation overriding outer_churn: report -> :outer_churn :report, :should_update true
+          proj-vol-mixed {:sources {:schema_version 1
+                                    :sources {"web" {:path "p.html"
+                                                     :profile "volatile-web"
+                                                     :witness {:witness_id "w1"
+                                                               :kind :web_doc
+                                                               :url "https://example.org"
+                                                               :snapshot_sha256 (:file_sha256 h1)}}}}
+                          :citations {:schema_version 1
+                                      :citations [{:source_id "web"
+                                                   :mode :cite
+                                                   :container cont
+                                                   :span {:exact "Alpha." :match_mode :rendered_text}
+                                                   :hashes h1}
+                                                  {:source_id "web"
+                                                   :mode :cite
+                                                   :container cont
+                                                   :span {:exact "Beta." :match_mode :rendered_text}
+                                                   :check_policy {:outer_churn :report}
+                                                   :hashes h2}]}}
+          ;; Static source with all citations overriding outer_churn: suppress -> :outer_churn :suppress, :should_update false
+          proj-stat-suppressed {:sources {:schema_version 1
+                                          :sources {"web" {:path "p.html"
+                                                           :profile "static-file"
+                                                           :witness {:witness_id "w1"
+                                                                     :kind :web_doc
+                                                                     :url "https://example.org"
+                                                                     :snapshot_sha256 (:file_sha256 h1)}}}}
+                                :citations {:schema_version 1
+                                            :citations [{:source_id "web"
+                                                         :mode :cite
+                                                         :container cont
+                                                         :span {:exact "Alpha." :match_mode :rendered_text}
+                                                         :check_policy {:outer_churn :suppress}
+                                                         :hashes h1}]}}
+          r-mixed (api/check-snapshot proj-vol-mixed html-outer {:source-id "web"})
+          r-mixed-ko (api/check-snapshot proj-vol-mixed html-outer {:source-id "web" :kernel-only? true})
+          r-sup (api/check-snapshot proj-stat-suppressed html-outer {:source-id "web"})]
+      (is (result/ok? r-mixed) (pr-str r-mixed))
+      (is (= :outer-churn-only (get-in r-mixed [:value :verdict])))
+      (is (= :report (get-in r-mixed [:value :outer_churn])))
+      (is (true? (get-in r-mixed [:value :should_update])))
+      (is (= :report (get-in r-mixed-ko [:value :outer_churn])))
+      (is (false? (get-in r-mixed-ko [:value :should_update])))
+      (is (result/ok? r-sup) (pr-str r-sup))
+      (is (= :outer-churn-only (get-in r-sup [:value :verdict])))
+      (is (= :suppress (get-in r-sup [:value :outer_churn])))
+      (is (false? (get-in r-sup [:value :should_update]))))))
+
+(deftest snapshot-check-privacy-redaction-and-errors-test
+  (let [html-v1 "<html><body><article id=\"a\"><p>Top secret launch code 9999.</p></article></body></html>"
+        html-v2 "<html><body><article id=\"a\"><p>Top secret launch code 8888.</p></article></body></html>"
+        cont {:kind :html_element :selector "article#a"}
+        span {:exact "Top secret launch code 9999." :match_mode :rendered_text}
+        hashes (pin-hashes html-v1 cont span)
+        priv-proj {:sources {:schema_version 1
+                             :sources {"priv" {:path "private/secret-notes.html"
+                                               :profile "volatile-web"
+                                               :witness {:witness_id "w-priv"
+                                                         :kind :web_doc
+                                                         :url "https://internal.example.org/s"
+                                                         :private true}}}}
+                   :citations {:schema_version 1
+                               :citations [{:source_id "priv"
+                                            :mode :cite
+                                            :container cont
+                                            :span span
+                                            :hashes hashes}]}}]
+    (testing "redacts private paths and diffs by default and reveals them with :show-private true"
+      (let [redacted (api/check-snapshot priv-proj html-v2 {:source-id "priv"})
+            unredacted (api/check-snapshot priv-proj html-v2 {:source-id "priv" :show-private true})
+            s-redacted (pr-str (:value redacted))]
+        (is (result/ok? redacted) (pr-str redacted))
+        (is (= "[redacted-local-file]" (get-in redacted [:value :path])))
+        (is (= "[redacted-excerpt]" (get-in redacted [:value :results 0 :diff :diff])))
+        (is (not (string/includes? s-redacted "secret-notes.html")))
+        (is (not (string/includes? s-redacted "launch code")))
+        (is (= "private/secret-notes.html" (get-in unredacted [:value :path])))
+        (is (string/includes? (get-in unredacted [:value :results 0 :diff :diff]) "8888"))))
+
+    (testing "returns structured error on unknown source_id"
+      (let [res (snapshot/check-snapshot {:sources {} :citations []} html-v1 {:source-id "nope"})]
+        (is (result/err? res))
+        (is (= :snapshot/unknown-source (-> res :errors first :code)))))))
+
+(defspec snapshot-check-verdict-soundness-property 50
+  (prop/for-all [edit-kind (gen/elements [:identical :outer :inner])
+                 outer-churn (gen/elements [:report :suppress])
+                 kernel-only? gen/boolean
+                 noise (gen/not-empty gen/string-alphanumeric)]
+                (let [html-v1 "<html><body><header>H1</header><article id=\"a\"><p>Stable prose.</p><p>Quote.</p></article></body></html>"
+                      cand (case edit-kind
+                             :identical html-v1
+                             :outer (string/replace html-v1 "H1" (str "H-" noise))
+                             :inner (string/replace html-v1 "Stable prose." (str "Edited " noise ".")))
+                      cont {:kind :html_element :selector "article#a"}
+                      span {:exact "Quote." :match_mode :rendered_text}
+                      hashes (pin-hashes html-v1 cont span)
+                      proj {:sources {:schema_version 1
+                                      :sources {"web" {:path "p.html"
+                                                       :check_policy {:outer_churn outer-churn}
+                                                       :witness {:witness_id "w1"
+                                                                 :kind :web_doc
+                                                                 :url "https://example.org"
+                                                                 :snapshot_sha256 (:file_sha256 hashes)}}}}
+                            :citations {:schema_version 1
+                                        :citations [{:source_id "web"
+                                                     :mode :cite
+                                                     :container cont
+                                                     :span span
+                                                     :hashes hashes}]}}
+                      res (api/check-snapshot proj cand {:source-id "web" :kernel-only? kernel-only?})
+                      rep (:value res)]
+                  (and (result/ok? res)
+                       (result/ok? (schema/validate :citena/SnapshotCheckReport rep))
+                       (case edit-kind
+                         :identical (and (= :identical (:verdict rep))
+                                         (false? (:should_update rep))
+                                         (= 0 (get-in rep [:stats :files_parsed])))
+                         :outer (and (= :outer-churn-only (:verdict rep))
+                                     (true? (:raw_changed rep))
+                                     (false? (:kernel_changed rep))
+                                     (= (and (not kernel-only?) (= :report outer-churn))
+                                        (:should_update rep))
+                                     (= 1 (get-in rep [:stats :files_parsed])))
+                         :inner (and (= :kernel-changed (:verdict rep))
+                                     (true? (:raw_changed rep))
+                                     (true? (:kernel_changed rep))
+                                     (true? (:should_update rep))))))))

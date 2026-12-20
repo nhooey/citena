@@ -419,3 +419,50 @@
         (is (= [1 2] (mapv :occurrence cands)))
         (is (= "Alpha " (:prefix (first cands))))
         (is (= " one.\n\nBeta target two." (:suffix (first cands))))))))
+
+(deftest bounded-inline-ignore-spans-anchor-test
+  (testing "html_element, markdown paragraph, and output_scope scrub bounded inline spans before hashing"
+    (let [rules [{:start "(page rendered " :end " UTC)" :max_chars 48}]
+          html-v1 "<html><body><article id=\"a\"><p>Limit is 200k (page rendered 2026-12-20 15:04 UTC).</p></article></body></html>"
+          html-v2 "<html><body><article id=\"a\"><p>Limit is 200k (page rendered 2026-12-21 09:00 UTC).</p></article></body></html>"
+          html-prose "<html><body><article id=\"a\"><p>Limit is 200k! (page rendered 2026-12-21 09:00 UTC).</p></article></body></html>"
+          spec {:container {:kind :html_element :selector "article#a"}
+                :span {:exact "Limit is 200k" :match_mode :rendered_text}}
+          r1 (anchor/resolve-anchor html-v1 spec {:ignore-spans rules})
+          r2 (anchor/resolve-anchor html-v2 spec {:ignore-spans rules})
+          r-prose (anchor/resolve-anchor html-prose spec {:ignore-spans rules})
+          md-v1 "# Spec\n\nLimit is 200k (page rendered 2026-12-20 15:04 UTC).\n"
+          md-v2 "# Spec\n\nLimit is 200k (page rendered 2026-12-21 09:00 UTC).\n"
+          md-spec {:container {:kind :paragraph :heading_path ["Spec"] :index 0}
+                   :span {:exact "Limit is 200k" :match_mode :raw_markdown}}
+          m1 (anchor/resolve-anchor md-v1 md-spec {:ignore-spans rules})
+          m2 (anchor/resolve-anchor md-v2 md-spec {:ignore-spans rules})
+          cli-v1 "Flags:\n  --strict (page rendered 2026-12-20 15:04 UTC)\nEndFlags\n"
+          cli-v2 "Flags:\n  --strict (page rendered 2026-12-21 09:00 UTC)\nEndFlags\n"
+          cli-spec {:output_scope {:kind :border_section :start "Flags:\n" :end "\nEndFlags"}}
+          c1 (anchor/resolve-anchor cli-v1 cli-spec {:ignore-spans rules})
+          c2 (anchor/resolve-anchor cli-v2 cli-spec {:ignore-spans rules})
+          empty-html "<html><body><article id=\"a\"><p>(page rendered 2026-12-20 15:04 UTC)</p></article></body></html>"
+          r-empty (anchor/resolve-anchor empty-html spec {:ignore-spans rules})]
+      (is (result/ok? r1))
+      (is (result/ok? r2))
+      (is (= "Limit is 200k [citena:volatile]." (get-in r1 [:value :target_text])))
+      (is (= (get-in r1 [:value :hashes :container_exact_sha256])
+             (get-in r2 [:value :hashes :container_exact_sha256])))
+      (is (= (get-in r1 [:value :hashes :container_norm_sha256])
+             (get-in r2 [:value :hashes :container_norm_sha256])))
+      (is (= (get-in r1 [:value :hashes :quote_sha256])
+             (get-in r2 [:value :hashes :quote_sha256])))
+      (is (not= (get-in r1 [:value :hashes :container_exact_sha256])
+                (get-in r-prose [:value :hashes :container_exact_sha256])))
+      (is (= [{:start "(page rendered " :end " UTC)" :max_chars 48 :matches 1}]
+             (get-in r1 [:value :ignore_span_counts])))
+      (is (result/ok? m1))
+      (is (result/ok? m2))
+      (is (= (get-in m1 [:value :hashes :container_exact_sha256])
+             (get-in m2 [:value :hashes :container_exact_sha256])))
+      (is (result/ok? c1))
+      (is (result/ok? c2))
+      (is (= (get-in c1 [:value :hashes :quote_sha256])
+             (get-in c2 [:value :hashes :quote_sha256])))
+      (is (= :anchor/invalid-container (-> r-empty :errors first :code))))))

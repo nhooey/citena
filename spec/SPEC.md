@@ -164,10 +164,48 @@ Reusable volatility profiles and per-source/per-citation check policies decouple
 - **Deterministic precedence and list composition:** policies resolve strictly in order `static-file` baseline → acyclic `extends` profile chain (root to leaf) → `SourceEntry.check_policy` → `Citation.check_policy`.
   Setting `html_exclude` replaces inherited `html_exclude` (allowing `html_exclude: []` to clear defaults), whereas `html_exclude_extra` appends additional exclusions deduplicated in deterministic order.
 - **Additive HTML container exclusions:** for `html_element` containers, effective DOM exclusions union the resolved policy's `html_exclude` with `container.exclude` (deduplicated preserving order: policy → container) unless the container sets `inherit_exclude: false`.
-- **Fail-closed graph validation and hash invalidation:** `citena.graph` rejects unknown `profile` or `extends` aliases (`graph/unknown-profile`), `extends` inheritance cycles including self-`extends` (`graph/profile-cycle` with canonical lexicographically rotated cycle paths), and any resolved anchored citation (declaring `span` or `hashes`) whose effective `outer_churn` is `suppress` while lacking both `container` and `output_scope` (`graph/suppress-requires-level2-boundary`).
+- **Fail-closed graph validation and hash invalidation:** `citena.graph` rejects unknown `profile` or `extends` aliases (`graph/unknown-profile`), `extends` inheritance cycles including self-`extends` (`graph/profile-cycle` with canonical lexicographically rotated cycle paths), and any resolved anchored citation (declaring `span` or `hashes`) whose effective `outer_churn` is `suppress` while lacking a hash-verified Level 2 boundary (`container` or spanless `output_scope`, rejecting whole-file anchors and `output_scope` + `span` anchors without a `container` via `graph/suppress-requires-level2-boundary`).
   Unanchored and snapshot-only witnesses referencing volatile profiles remain valid, and whole-file citations on mixed sources may explicitly override `check_policy: {outer_churn: report}`.
   Overriding citation-level `check_policy` or `inherit_exclude` in a way that alters effective extraction rules invalidates inherited Level 2 and Level 3 `hashes` (preserving `file_sha256`), whereas reporting-only `outer_churn` overrides preserve inherited hashes.
 - **Cross-pipeline parity:** `citena.source-cache`, `citena.drift`, `citena.pin` (`citena pin --sources sources.yaml --source-id <id>`), and `citena.recovery` share the identical effective policy resolver so container cache keys incorporate effective exclusions and pinned digests match verification and recovery digests byte-for-byte.
+
+### Bounded inline volatility normalization (`ignore_spans`)
+
+When structural DOM `html_element.exclude` or `local_cli` `output_scope` cannot isolate a bare inline dynamic fragment inside an otherwise relevant block (such as `"(page rendered 2026-12-20 15:04 UTC)"` inside `<p>`), `CheckPolicy` and `SourceProfile` accept an optional non-empty `ignore_spans` vector of closed `IgnoreSpan` rules (`{start, end, optional max_chars}`) inheriting via list-replace semantics:
+
+- **Hard upper bound:** `limits.max_ignore_span_chars` (default `128` in `resources/citena/defaults.yaml`) caps every rule's `max_chars` (and supplies the default when `max_chars` is omitted); rules declaring `max_chars > limits.max_ignore_span_chars` fail closed with `:policy/ignore-span-max-chars-exceeded`.
+- **Level 2 boundary requirement:** `citena.graph` and `citena.policy/validate-citation-policy` reject `ignore_spans` on whole-file anchored citations lacking both `container` and `output_scope` (`graph/ignore-spans-requires-level2-boundary`), while permitting unanchored and snapshot-only witnesses.
+- **Deterministic single-paragraph linear scan:** applied rule-by-rule in declared order strictly inside the extracted Level 2 text kernel prior to computing `container_exact_sha256`, `container_norm_sha256`, and Level 3 spans (and incorporated into `extraction-policy` for inherited hash invalidation and container cache keying).
+  Matching is strictly regex-free literal `start` and `end` scanning in `O(n)` time per rule using monotonic lookahead pointers; a match is valid if and only if `end` occurs after `start` before the next paragraph break (`"\n\n"` or `"\r\n\r\n"`) and total span length inclusive of `start` and `end` is `<= effective_max_chars` Unicode scalar values (code points).
+  Unclosed, over-limit, or cross-paragraph `start` occurrences are emitted verbatim and scanning resumes immediately after `start` so upstream format shifts surface deterministically as `context-drift` rather than swallowing prose.
+- **Canonical visible sentinel and fail-closed empty kernel:** each bounded match is replaced with the fixed visible sentinel `"[citena:volatile]"` (never `""`, preventing accidental flanking-word concatenation).
+  If scrubbing leaves an empty or whitespace-only semantic text kernel (either blank text or only `"[citena:volatile]"` sentinels and whitespace after matching), extraction fails closed with `:anchor/invalid-container`.
+- **Cross-pipeline parity and auditing:** `citena.drift`, `citena.recovery`, `citena.pin` (including `citena pin --preview`), and `citena.snapshot` apply the identical scrubber, surfacing per-rule match counts (`ignore_span_counts`) and visible `"[citena:volatile]"` sentinels in previews and recovery candidates.
+
+### Quiet outer-churn reporting and audit observability
+
+When an anchored citation declares a hash-verified Level 2 boundary (`container` or spanless `output_scope`), its effective `outer_churn` policy is `suppress`, Level 1 bytes differ (`file_match == false`), Level 2 `container_exact_sha256` (or spanless `output_scope` `quote_sha256`) matches (and Level 3 holds when evaluated), and `--no-suppress` (`:no-suppress? true`) is not active:
+
+- **Classification and summary:** `citena.drift` classifies the item with `status: fresh`, `reason: outer-churn-suppressed`, `outer_churn_suppressed: true`, and `failed: false` (even when `drift.fail_on` includes `ambient-update` and even under `--strict`), and increments `summary.suppressed_outer_churn` on `DriftSummary`.
+  `context-drift` and `quote-drift` are never suppressed.
+- **Quiet default human output (`citena verify`, `citena drift`):** appends `(suppressed-outer=N)` to the summary line only when `N > 0`, and omits suppressed-outer citation lines from default per-item listings while continuing to print all actionable findings (`quote-drift`, `context-drift`, unexpected `ambient-update`, `unanchored`, and `rejected_alert`).
+- **Observability escape hatches:** passing `--show-suppressed` (or configuring `drift.show_suppressed: true` in `citena.yaml`, shipped default `false`) displays suppressed-outer items tagged `[outer-churn-suppressed]` without altering exit codes or statuses.
+  Passing `--no-suppress` disables `outer_churn: suppress` globally so every Level 1 byte change evaluates through the raw 4-state truth table as `ambient-update` (`reason: ambient-edit`, `summary.suppressed_outer_churn == 0`).
+- **Complete JSON audit trail:** `--format json` always emits `reason: outer-churn-suppressed`, `outer_churn_suppressed: true`, `evaluated_to`, `short_circuited`, truthful partial `observed_hashes`, `summary.suppressed_outer_churn`, and deterministic `stats` regardless of human verbosity flags, with universal `citena.privacy` redaction intact.
+
+### Offline snapshot refresh gating (`citena snapshot check`)
+
+`citena.snapshot/check-snapshot`, `citena.api/check-snapshot`, and the offline read-only `citena snapshot check` subcommand compare caller-supplied candidate UTF-8 bytes for `(source_id, path)` against all matching project citations (or the source's default `container` / `output_scope` when zero citations yet reference that file) under the effective volatility policy with zero filesystem mutation and zero network I/O:
+
+| Verdict | `raw_changed` | `kernel_changed` | `should_update` | Conditions |
+| --- | --- | --- | --- | --- |
+| `identical` | `false` | `false` | `false` | Candidate `file_sha256` matches every pinned `file_sha256` and declared `witness.snapshot_sha256` (or mounted baseline `file_sha256` for a zero-citation source omitting `snapshot_sha256`) with `files_parsed == 0` |
+| `outer-churn-only` | `true` | `false` | `false` when effective `outer_churn` is `suppress` (or `--kernel-only`); `true` when any matching citation has `outer_churn: report` without `--kernel-only` | Candidate bytes differ while every anchored citation on `(source_id, path)` declares a hash-verified Level 2 boundary (`container` or spanless `output_scope`) and verifies unchanged at Level 2 (or zero-citation source's Level 2 kernel matches mounted baseline kernel) |
+| `kernel-changed` | `true` | `true` | `true` | At least one citation classifies as `context-drift` or `quote-drift`, or any anchored citation lacks a hash-verified Level 2 boundary (whole-file anchor or `output_scope` + `span` without `container`) while raw bytes differ, or an unanchored snapshot-only witness's bytes differ from `witness.snapshot_sha256`, or a zero-citation source lacks a mounted baseline kernel or Level 2 boundary while raw bytes differ (fail-safe even under `--kernel-only`) |
+
+Reports conform to closed `:citena/SnapshotCheckReport` (exported as `snapshot-check.schema.json` in `packages.<system>.schemas`), attach `affected_citation_ids`, per-citation drift items with `citena.privacy`-redacted unified diffs, `observed_file_sha256`, and deterministic `DriftStats`.
+Candidate loading enforces `citena.shell.sources` path and symlink containment, `limits.max_file_bytes`, and strict UTF-8 decoding.
+`citena snapshot check` exits `0` when `should_update` is `false`, `1` when `should_update` is `true`, and `2` on CLI usage errors, unknown `source_id`, missing or oversized `--candidate`, invalid UTF-8, schema/policy errors, or path/symlink containment violations.
 
 ### Anchored vs. unanchored witness classification
 
@@ -275,12 +313,12 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 
 ## Offline JSON Schema composition and bundling
 
-`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 9 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 8 standalone manifest schemas (`citations`, `drift-report`, `ir`, `ledger`, `provenance`, `sources`, `synth-lock`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
+`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 10 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 9 standalone manifest/report schemas (`citations`, `drift-report`, `ir`, `ledger`, `provenance`, `snapshot-check`, `sources`, `synth-lock`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
 
 Downstream consumer Draft 2020-12 schemas reference reusable definitions via canonical offline URNs:
 
-- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 8 manifest schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
-- `urn:citena:schema:<name>` (for the 8 manifest schemas) referring to that manifest's root type.
+- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 9 manifest/report schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
+- `urn:citena:schema:<name>` (for the 9 manifest/report schemas) referring to that schema's root type.
 
 `citena schema bundle --input <file> [--out <file>] [--check] [--open-allof]` resolves all `urn:citena:schema:` references and their transitive `citena.*` `$defs` dependencies offline into a single self-contained, sorted-key Draft 2020-12 JSON Schema containing only local `#/$defs/citena.*` pointers and zero `/nix/store`, host filesystem, or remote HTTP/HTTPS `$id`/`$ref` URIs.
 Unknown URNs, remote HTTP/HTTPS or filesystem `$id`/`$ref` URIs, legacy Draft-07 `definitions`, unsupported `$schema` dialects, and consumer `$defs` name collisions fail closed with structured `:schema/*` errors (exit `2`).
@@ -321,11 +359,12 @@ Structured path fields are replaced with `[redacted-local-file]` on `local_file`
 
 Supported subcommands:
 
-- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--full-audit] [--show-private] [--format human|json]`
+- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json]`
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json] [--check]`
-- `citena drift [--source ID=PATH]... [--strict] [--full-audit] [--show-private] [--format human|json]`
+- `citena drift [--source ID=PATH]... [--strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json]`
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json]`
 - `citena pin [--sources FILE] [--config FILE] [--file PATH | --source ID=PATH --source-id ID [--path RELPATH]] [--container-kind KIND | --html-selector CSS [--exclude CSS]... [--no-inherit-exclude] | --scope-*] [--exact TEXT | --start A --end B] [--occurrence N] [--auto-borders] [--list-containers | --preview] [--format yaml|json|human]`
+- `citena snapshot check [--project DIR] [--config FILE] [--sources FILE] [--citations FILE] [--document FILE] [--source ID=PATH]... [--allow-store-root PATH]... --source-id ID [--path RELPATH] --candidate FILE [--kernel-only] [--show-private] [--format human|json]`
 - `citena synth [--check | --write] [--node ID]... [--cmd ARGV...]`
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json]`
 - `citena provenance [--query report|clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json]`
@@ -334,8 +373,8 @@ Supported subcommands:
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Fresh, `ambient-update`, `unanchored` (by default, even under `--strict`), unambiguous `pin` or inspection, `schema bundle --check` match, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), actionable `pin` match failures (`missing-container`, `ambiguous-container`, `missing-span`, `ambiguous-span`, `border-mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
-| `2` | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
+| `0` | Fresh (including `outer-churn-suppressed`), `ambient-update`, `unanchored` (by default, even under `--strict`), unambiguous `pin` or inspection, `snapshot check` with `should_update: false`, `schema bundle --check` match, or non-strict `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `1` | `quote-drift` (including `snapshot-mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient-update`), `snapshot check` with `should_update: true`, actionable `pin` match failures (`missing-container`, `ambiguous-container`, `missing-span`, `ambiguous-span`, `border-mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.json`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context-drift`, `:watch` gap, or `inconclusive` ledger row |
+| `2` | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.

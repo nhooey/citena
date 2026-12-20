@@ -1,0 +1,27 @@
+kind: verify
+mode: both
+source_id: web-inline
+sources_dir: sources
+strict: false
+expected_exit: 0
+strict_expected_exit: 1
+expected_suppressed_outer_churn: 1
+expected_stats:
+  sources_loaded: 1
+  files_parsed: 1
+  containers_evaluated: 2
+  short_circuited_file: 0
+  short_circuited_container: 1
+  full_span_evaluations: 1
+expected_results:
+  - status: fresh
+    reason: outer-churn-suppressed
+    outer_churn_suppressed: true
+    evaluated_to: container
+    short_circuited: true
+    failed: false
+  - status: context-drift
+    reason: semantic-edit
+    evaluated_to: span
+    short_circuited: false
+    failed: false

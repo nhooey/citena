@@ -85,18 +85,26 @@
    :citena/Visibility visibility-schema
    :citena/OuterChurnPolicy [:enum :report :suppress]
 
+   :citena/IgnoreSpan
+   [:map {:closed true}
+    [:start non-empty-string]
+    [:end non-empty-string]
+    [:max_chars {:optional true} [:int {:min 1}]]]
+
    :citena/CheckPolicy
    [:map {:closed true}
     [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
     [:html_exclude {:optional true} [:vector non-empty-string]]
-    [:html_exclude_extra {:optional true} [:vector non-empty-string]]]
+    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
+    [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]]
 
    :citena/SourceProfile
    [:map {:closed true}
     [:extends {:optional true} non-empty-string]
     [:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
     [:html_exclude {:optional true} [:vector non-empty-string]]
-    [:html_exclude_extra {:optional true} [:vector non-empty-string]]]
+    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
+    [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]]
 
    :citena/Reason
    [:map {:closed true}
@@ -393,7 +401,8 @@
     [:details {:optional true} [:map]]]
 
    :citena/DriftStatus [:enum :fresh :ambient-update :context-drift :quote-drift :unanchored]
-   :citena/DriftReason [:enum :unchanged :ambient-edit :rewrap-only :semantic-edit
+   :citena/DriftReason [:enum :unchanged :ambient-edit :outer-churn-suppressed
+                        :rewrap-only :semantic-edit
                         :quote-changed :missing-file :missing-container
                         :ambiguous-container :missing-span :ambiguous-span
                         :border-mismatch :source-missing :invalid-anchor
@@ -445,6 +454,7 @@
     [:reason [:ref :citena/DriftReason]]
     [:evaluated_to [:ref :citena/EvaluatedTo]]
     [:short_circuited :boolean]
+    [:outer_churn_suppressed {:optional true} :boolean]
     [:rewrap_only {:optional true} :boolean]
     [:whole_file {:optional true} :boolean]
     [:failed :boolean]
@@ -481,6 +491,7 @@
    [:map {:closed true}
     [:total [:int {:min 0}]]
     [:fresh [:int {:min 0}]]
+    [:suppressed_outer_churn [:int {:min 0}]]
     [:ambient-update [:int {:min 0}]]
     [:context-drift [:int {:min 0}]]
     [:quote-drift [:int {:min 0}]]
@@ -497,6 +508,32 @@
     [:stats [:ref :citena/DriftStats]]
     [:results [:vector [:ref :citena/DriftItem]]]
     [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
+
+   :citena/SnapshotVerdict
+   [:enum :identical :outer-churn-only :kernel-changed]
+
+   :citena/SnapshotCheckReport
+   [:map {:closed true}
+    [:schema_version [:= 1]]
+    [:source_id non-empty-string]
+    [:path {:optional true} non-empty-string]
+    [:verdict [:ref :citena/SnapshotVerdict]]
+    [:raw_changed :boolean]
+    [:kernel_changed :boolean]
+    [:should_update :boolean]
+    [:outer_churn [:ref :citena/OuterChurnPolicy]]
+    [:kernel_only :boolean]
+    [:observed_file_sha256 [:ref :citena/Sha256]]
+    [:baseline_file_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:observed_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:baseline_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:citations_checked [:int {:min 0}]]
+    [:affected_citation_ids [:vector non-empty-string]]
+    [:message {:optional true} :string]
+    [:stats [:ref :citena/DriftStats]]
+    [:results [:vector [:ref :citena/DriftItem]]]
+    [:witness {:optional true} [:ref :citena/DriftWitness]]
+    [:redacted {:optional true} :boolean]]
 
    :citena/Ledger
    [:map {:closed true}
@@ -712,6 +749,7 @@
    "ir" :citena/IrDocument
    "ledger" :citena/Ledger
    "provenance" :citena/ProvenanceReport
+   "snapshot-check" :citena/SnapshotCheckReport
    "sources" :citena/SourcesCatalog
    "synth-lock" :citena/SynthLock
    "watch" :citena/WatchDocument})

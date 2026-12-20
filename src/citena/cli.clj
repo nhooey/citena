@@ -151,6 +151,8 @@
                     :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
                     :strict {:coerce :boolean :desc "Escalate context-drift, watch gaps, unused witnesses, and inconclusive rows to exit 1"}
                     :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}
+                    :show-suppressed {:coerce :boolean :desc "Display suppressed outer-churn items in human output"}
+                    :no-suppress {:coerce :boolean :desc "Disable outer_churn: suppress globally and evaluate raw ambient-update"}
                     :no-drift {:coerce :boolean :desc "Skip citation drift evaluation against source checkouts (alias for --graph-only)"}
                     :graph-only {:coerce :boolean :desc "Validate schemas, graph, watch gaps, and ledgers without citation drift"}
                     :public-only {:coerce :boolean :desc "Reject local_file and non-public witnesses"}})
@@ -163,7 +165,23 @@
                    :format {:ref "<human|json>" :default "human" :desc "Output format"}})
    "drift" (merge common-spec
                   {:strict {:coerce :boolean :desc "Escalate context-drift and watch gaps to exit 1"}
-                   :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}})
+                   :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}
+                   :show-suppressed {:coerce :boolean :desc "Display suppressed outer-churn items in human output"}
+                   :no-suppress {:coerce :boolean :desc "Disable outer_churn: suppress globally and evaluate raw ambient-update"}})
+   "snapshot-check" {:project {:ref "<dir>" :desc "Project directory (default .)"}
+                     :config {:ref "<file>" :desc "Override citena.yaml configuration path"}
+                     :sources {:ref "<file>" :desc "Override sources.yaml path"}
+                     :citations {:ref "<file>" :desc "Override citations.yaml path"}
+                     :document {:ref "<file>" :desc "Override Hybrid B or IR document path"}
+                     :source {:ref "<ID=PATH>" :coerce [] :desc "Read-only baseline source directory mapping (repeatable)"}
+                     :allow-store-root {:ref "<path>" :coerce [] :desc "Declared read-only /nix/store symlink root (repeatable)"}
+                     :source-id {:ref "<ID>" :coerce :string :desc "Target source_id from sources.yaml"}
+                     :path {:ref "<rel>" :coerce :string :desc "Relative source path (optional when inherited from SourceEntry)"}
+                     :candidate {:ref "<file>" :coerce :string :desc "Offline candidate UTF-8 snapshot file to evaluate"}
+                     :kernel-only {:coerce :boolean :desc "Gate updates strictly on Level 2/3 kernel changes (ignore outer-churn-only)"}
+                     :show-private {:coerce :boolean :desc "Disable private witness redaction"}
+                     :format {:ref "<human|json>" :default "human" :desc "Output format"}
+                     :help {:coerce :boolean :alias :h :desc "Show help"}}
    "recover" common-spec
    "synth" (merge common-spec
                   {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
@@ -238,6 +256,7 @@
    "drift" "Inspect 4-state citation drift and watch gaps"
    "recover" "Propose non-mutating heuristic re-anchors"
    "pin" "Inspect minimal kernels and emit verified YAML 1.2 or JSON citation snippets"
+   "snapshot-check" "Evaluate an offline candidate snapshot against scoped source kernels"
    "synth" "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
    "pairs" "Emit claim-versus-pinned-source review pairs"
    "provenance" "Query provenance report, clusters, frontier, or blast-radius"
@@ -250,6 +269,7 @@
    ["drift" "drift"]
    ["recover" "recover"]
    ["pin" "pin"]
+   ["snapshot-check" "snapshot check"]
    ["synth" "synth"]
    ["pairs" "pairs"]
    ["provenance" "provenance"]
@@ -276,6 +296,7 @@
         display-cmd (case cmd-key
                       "schema-export" "schema export"
                       "schema-bundle" "schema bundle"
+                      "snapshot-check" "snapshot check"
                       cmd-key)
         usage-suffix (if (= "synth" cmd-key) " [options] [--cmd ARGV...]" " [options]")
         summary (get subcommand-summaries cmd-key)
@@ -295,6 +316,13 @@
        "  export  " (get subcommand-summaries "schema-export") "\n"
        "  bundle  " (get subcommand-summaries "schema-bundle") "\n\n"
        "Run 'citena schema <export|bundle> --help' for options.\n"))
+
+(defn- snapshot-usage-text
+  []
+  (str "Usage: citena snapshot <check> [options]\n\n"
+       "Subcommands:\n"
+       "  check  " (get subcommand-summaries "snapshot-check") "\n\n"
+       "Run 'citena snapshot check --help' for options.\n"))
 
 (defn- format-expected-label
   [allowed-formats]
@@ -347,6 +375,16 @@
     (boolean (get-in raw-project [:defaults "drift" "strict"]))
     :else false))
 
+(defn- resolve-cli-show-suppressed
+  [opts raw-project]
+  (cond
+    (contains? opts :show-suppressed) (boolean (:show-suppressed opts))
+    (some? (get-in raw-project [:defaults :drift :show_suppressed]))
+    (boolean (get-in raw-project [:defaults :drift :show_suppressed]))
+    (some? (get-in raw-project [:defaults "drift" "show_suppressed"]))
+    (boolean (get-in raw-project [:defaults "drift" "show_suppressed"]))
+    :else (boolean (:show_suppressed (defaults/section :drift)))))
+
 (defn- assoc-cli-show-private
   [api-opts cli-opts]
   (if (contains? cli-opts :show-private)
@@ -381,9 +419,12 @@
                       :source-inventory (:inventory (:value src-res))}))))))
 
 (defn- human-verify
-  [v]
+  [v show-suppressed?]
   (let [d-sum (get-in v [:drift :summary])
         s-sum (get-in v [:synth :summary])
+        sup-n (:suppressed_outer_churn d-sum 0)
+        suppressed-items (when (and show-suppressed? (not (:drift_skipped? v)))
+                           (filterv :outer_churn_suppressed (get-in v [:drift :results])))
         unused (:unused_witnesses v)]
     (str (if (:passed? v) "verify: OK" "verify: FAILED")
          " (strict=" (boolean (:strict? v)) ")\n"
@@ -395,7 +436,16 @@
                 " context-drift=" (:context-drift d-sum 0)
                 " quote-drift=" (:quote-drift d-sum 0)
                 " unanchored=" (:unanchored d-sum 0)
-                " watch-gaps=" (:watch_gaps d-sum 0) "\n"))
+                " watch-gaps=" (:watch_gaps d-sum 0)
+                (when (pos? sup-n) (str " (suppressed-outer=" sup-n ")"))
+                "\n"
+                (string/join
+                 ""
+                 (for [item suppressed-items]
+                   (str "  - " (:source_id item)
+                        (when-let [cid (:citation_id item)] (str " (" cid ")"))
+                        ": " (name (:status item))
+                        " [" (name (:reason item)) "]\n")))))
          "synth: total=" (:total s-sum 0)
          " fresh=" (:fresh s-sum 0) "\n"
          "ledgers: " (count (:ledgers v))
@@ -407,8 +457,12 @@
          "\n")))
 
 (defn- human-drift
-  [report]
-  (let [s (:summary report)]
+  [report show-suppressed?]
+  (let [s (:summary report)
+        sup-n (:suppressed_outer_churn s 0)
+        visible-items (if show-suppressed?
+                        (:results report)
+                        (remove :outer_churn_suppressed (:results report)))]
     (str "drift: total=" (:total s 0)
          " fresh=" (:fresh s 0)
          " ambient-update=" (:ambient-update s 0)
@@ -416,10 +470,12 @@
          " quote-drift=" (:quote-drift s 0)
          " unanchored=" (:unanchored s 0)
          " failed=" (:failed s 0)
-         " watch-gaps=" (:watch_gaps s 0) "\n"
+         " watch-gaps=" (:watch_gaps s 0)
+         (when (pos? sup-n) (str " (suppressed-outer=" sup-n ")"))
+         "\n"
          (string/join
           ""
-          (for [item (:results report)]
+          (for [item visible-items]
             (str "  - " (:source_id item)
                  (when-let [cid (:citation_id item)] (str " (" cid ")"))
                  ": " (name (:status item))
@@ -464,10 +520,13 @@
                (if (result/err? loaded-res)
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
+                       show-suppressed? (resolve-cli-show-suppressed opts raw-project)
                        res (api/verify raw-project
                                        (-> {:strict? (resolve-cli-strict opts raw-project)
                                             :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
                                             :public-only? (boolean (:public-only opts))
+                                            :show-suppressed? show-suppressed?
+                                            :no-suppress? (boolean (:no-suppress opts))
                                             :source-store source-store
                                             :source-inventory source-inventory}
                                            (assoc-cli-show-private opts)
@@ -478,7 +537,7 @@
                      (error-response fmt (:errors res))
                      (let [v (:value res)]
                        {:exit (:exit_code v)
-                        :out (if (= "json" fmt) (format-json v) (human-verify v))
+                        :out (if (= "json" fmt) (format-json v) (human-verify v show-suppressed?))
                         :err ""}))))))))))))
 
 (defn- handle-build
@@ -551,8 +610,11 @@
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
                        strict? (resolve-cli-strict opts raw-project)
+                       show-suppressed? (resolve-cli-show-suppressed opts raw-project)
                        res (api/drift raw-project
                                       (-> {:strict? strict?
+                                           :show-suppressed? show-suppressed?
+                                           :no-suppress? (boolean (:no-suppress opts))
                                            :source-store source-store
                                            :source-inventory source-inventory}
                                           (assoc-cli-show-private opts)
@@ -564,7 +626,7 @@
                                        (and (:strict report)
                                             (pos? (get-in report [:summary :watch_gaps] 0))))]
                        {:exit (if failed? exit-check-failed exit-ok)
-                        :out (if (= "json" fmt) (format-json report) (human-drift report))
+                        :out (if (= "json" fmt) (format-json report) (human-drift report show-suppressed?))
                         :err ""}))))))))))))
 
 (defn- handle-recover
@@ -1072,7 +1134,8 @@
       (result/err? sources-res) sources-res
       :else
       (result/ok {:sources-catalog (:value sources-res)
-                  :base-profiles (get-in (:value cfg-res) [:drift :profiles])}))))
+                  :base-profiles (get-in (:value cfg-res) [:drift :profiles])
+                  :max-ignore-span-chars (get-in (:value cfg-res) [:limits :max_ignore_span_chars])}))))
 
 (defn- load-pin-source-bytes
   [opts inspect-only? sources-catalog]
@@ -1131,6 +1194,14 @@
                                :source-id sid
                                :path rel-path})))))))))))
 
+(defn- format-ignore-span-counts
+  [counts]
+  (when (seq counts)
+    (string/join ", "
+                 (map #(str (pr-str (:start %)) ".." (pr-str (:end %))
+                            "(max=" (:max_chars %) "):" (:matches %))
+                      counts))))
+
 (defn- human-pin-inspect
   [insp]
   (let [mode (:mode insp)
@@ -1139,6 +1210,8 @@
                       (str "effective_policy: outer_churn=" (name oc) "\n"))
                     (when (seq (:effective_exclude insp))
                       (str "effective_exclude: " (string/join ", " (:effective_exclude insp)) "\n"))
+                    (when-let [isc (format-ignore-span-counts (:ignore_span_counts insp))]
+                      (str "ignore_spans: " isc "\n"))
                     (when (:container_exact_sha256 insp)
                       (str "container_exact_sha256: " (:container_exact_sha256 insp) "\n"))
                     (when (:container_norm_sha256 insp)
@@ -1176,6 +1249,8 @@
                             (string/join ", "
                                          (map #(str (:selector %) ":" (:matches %))
                                               (:exclude_counts occ)))))
+                     (when-let [isc (format-ignore-span-counts (:ignore_span_counts occ))]
+                       (str " ignore_spans=" isc))
                      "\n"
                      (if (:valid occ)
                        (str "    kernel: " (pr-str (:rendered_text occ)) "\n")
@@ -1216,6 +1291,8 @@
                              (map #(str (:selector %) ":" (:matches %))
                                   (:exclude_counts insp)))
                 "\n"))
+         (when-let [isc (format-ignore-span-counts (:ignore_span_counts insp))]
+           (str "ignore_spans: " isc "\n"))
          "--- kernel ---\n"
          (:kernel_text insp) "\n"
          "--- citation ---\n"
@@ -1246,7 +1323,7 @@
                    pol-res (load-pin-policy-inputs opts)]
                (if (result/err? pol-res)
                  (pin-error-response fmt (:errors pol-res))
-                 (let [{:keys [sources-catalog base-profiles]} (:value pol-res)
+                 (let [{:keys [sources-catalog base-profiles max-ignore-span-chars]} (:value pol-res)
                        src-res (load-pin-source-bytes opts inspect-only? sources-catalog)]
                    (if (result/err? src-res)
                      (pin-error-response fmt (:errors src-res))
@@ -1262,7 +1339,8 @@
                                policy-opts (cond-> {}
                                              (some? sources-catalog) (assoc :sources-catalog sources-catalog)
                                              (some? source-id) (assoc :source-id source-id)
-                                             (some? base-profiles) (assoc :base-profiles base-profiles))]
+                                             (some? base-profiles) (assoc :base-profiles base-profiles)
+                                             (some? max-ignore-span-chars) (assoc :max-ignore-span-chars max-ignore-span-chars))]
                            (if inspect-only?
                              (let [insp-opts (merge policy-opts
                                                     (cond-> {:list-containers? (boolean (:list-containers opts))
@@ -1304,12 +1382,119 @@
                                                  (:value emitted))
                                           :err ""})))))))))))))))))))))
 
+(defn- snapshot-error-response
+  [fmt errors]
+  (merge {:exit exit-usage-or-io}
+         (format-error-output fmt errors)))
+
+(defn- human-snapshot-check
+  [report]
+  (str "snapshot check: " (name (:verdict report))
+       " (should_update=" (boolean (:should_update report))
+       ", raw_changed=" (boolean (:raw_changed report))
+       ", kernel_changed=" (boolean (:kernel_changed report)) ")\n"
+       "source: " (:source_id report)
+       (when-let [p (:path report)] (str " (" p ")")) "\n"
+       "observed_file_sha256: " (:observed_file_sha256 report) "\n"
+       (when-let [bf (:baseline_file_sha256 report)]
+         (str "baseline_file_sha256: " bf "\n"))
+       (when-let [ok (:observed_kernel_sha256 report)]
+         (str "observed_kernel_sha256: " ok "\n"))
+       (when-let [bk (:baseline_kernel_sha256 report)]
+         (str "baseline_kernel_sha256: " bk "\n"))
+       "citations: " (:citations_checked report) " checked, "
+       (count (:affected_citation_ids report)) " affected\n"
+       (when-let [msg (:message report)]
+         (str "message: " msg "\n"))
+       (string/join
+        ""
+        (for [item (:results report)]
+          (str "  - " (or (:citation_id item) (:source_id item))
+               ": " (name (:status item))
+               " [" (name (:reason item)) "]\n")))))
+
+(defn- handle-snapshot-check
+  [rest-args]
+  (let [opts-res (parse-subcommand-opts (get subcommand-specs "snapshot-check") rest-args)]
+    (if (result/err? opts-res)
+      (snapshot-error-response "human" (:errors opts-res))
+      (let [opts (:value opts-res)
+            fmt (:format opts)]
+        (cond
+          (:help opts)
+          {:exit exit-ok :out (subcommand-usage-text "snapshot-check") :err ""}
+
+          (string/blank? (:source-id opts))
+          (snapshot-error-response fmt [(result/error :cli/missing-source-id
+                                                      "snapshot check requires --source-id <ID>")])
+
+          (string/blank? (:candidate opts))
+          (snapshot-error-response fmt [(result/error :cli/missing-candidate
+                                                      "snapshot check requires --candidate <file>")])
+
+          :else
+          (try
+            (let [path-res (if (some? (:path opts))
+                             (sources/validate-relative-path (:path opts))
+                             (result/ok nil))]
+              (if (result/err? path-res)
+                (snapshot-error-response fmt (:errors path-res))
+                (let [loaded-res (load-project-and-sources opts false)]
+                  (if (result/err? loaded-res)
+                    (snapshot-error-response fmt (:errors loaded-res))
+                    (let [{:keys [raw-project source-store]} (:value loaded-res)
+                          cfg-res (defaults/resolve-config (:defaults raw-project))]
+                      (if (result/err? cfg-res)
+                        (snapshot-error-response fmt (:errors cfg-res))
+                        (let [max-bytes (get-in (:value cfg-res) [:limits :max_file_bytes])
+                              cand-res (sources/read-candidate-bytes
+                                        (:candidate opts)
+                                        {:allowed-store-roots (:allow-store-root opts)
+                                         :max-file-bytes max-bytes})]
+                          (if (result/err? cand-res)
+                            (snapshot-error-response fmt (:errors cand-res))
+                            (let [check-res (api/check-snapshot
+                                             raw-project
+                                             (:value cand-res)
+                                             (-> {:source-id (:source-id opts)
+                                                  :kernel-only? (boolean (:kernel-only opts))
+                                                  :source-store source-store}
+                                                 (assoc-cli-show-private opts)
+                                                 (cond-> (some? (:value path-res))
+                                                   (assoc :path (:value path-res)))))]
+                              (if (result/err? check-res)
+                                (snapshot-error-response fmt (:errors check-res))
+                                (let [report (:value check-res)]
+                                  {:exit (if (:should_update report) exit-check-failed exit-ok)
+                                   :out (if (= "json" fmt)
+                                          (format-json report)
+                                          (human-snapshot-check report))
+                                   :err ""})))))))))))
+            (catch clojure.lang.ExceptionInfo ex
+              (if-let [err (:citena/containment-error (ex-data ex))]
+                (snapshot-error-response fmt [err])
+                (snapshot-error-response fmt [(result/error :cli/error (.getMessage ex))])))))))))
+
+(defn- handle-snapshot
+  [raw-args]
+  (let [[sub & rest-args] raw-args]
+    (case sub
+      (nil "-h" "--help" "help")
+      {:exit exit-ok :out (snapshot-usage-text) :err ""}
+
+      "check" (handle-snapshot-check rest-args)
+
+      (snapshot-error-response "human" [(result/error :cli/unknown-subcommand
+                                                      (str "Expected 'citena snapshot check', got: "
+                                                           (pr-str sub)))]))))
+
 (def ^:private dispatch-table
   {"verify" handle-verify
    "build" handle-build
    "drift" handle-drift
    "recover" handle-recover
    "pin" handle-pin
+   "snapshot" handle-snapshot
    "synth" handle-synth
    "pairs" handle-pairs
    "provenance" handle-provenance

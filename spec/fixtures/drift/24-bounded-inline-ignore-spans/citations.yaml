@@ -1,0 +1,30 @@
+schema_version: 1
+citations:
+  - source_id: web-inline
+    mode: cite
+    verification_status: verified
+    container:
+      kind: html_element
+      selector: article#limits
+    span:
+      exact: Context limit is 200k tokens
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+      container_exact_sha256: sha256:cc105708f8a5cc94188a3816e8c89a2e37a4dca0213ac8a843fb8b818e2b19bb
+      container_norm_sha256: sha256:cc105708f8a5cc94188a3816e8c89a2e37a4dca0213ac8a843fb8b818e2b19bb
+      quote_sha256: sha256:46be95d88c96e4f6843e598a379c71e4b22ceba5271a0e6b90750c18324fc759
+  - source_id: web-inline
+    mode: cite
+    verification_status: verified
+    container:
+      kind: html_element
+      selector: article#notes
+    span:
+      exact: Default timeout is 60 seconds
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+      container_exact_sha256: sha256:55e2b7e97b1acecd89b8782a65bc581c0e98fec10c065d9359b0177339a64a69
+      container_norm_sha256: sha256:55e2b7e97b1acecd89b8782a65bc581c0e98fec10c065d9359b0177339a64a69
+      quote_sha256: sha256:03ea41f417f2155777e5a610156b65bd96f48a317e26aafa14837735b39fdfd2

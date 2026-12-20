@@ -1,0 +1,18 @@
+kind: pin
+mode: both
+source_id: web-inline
+sources_dir: sources
+sources_file: sources.yaml
+path: snapshots/page.html
+html_selector: article#limits
+exact: Context limit is 200k tokens
+expected_exit: 0
+expected_quote: Context limit is 200k tokens
+expected_match_mode: rendered_text
+expected_verified_status: fresh
+expected_kernel_contains: '[citena:volatile]'
+expected_ignore_span_counts:
+  - start: '(page rendered '
+    end: ' UTC)'
+    max_chars: 48
+    matches: 1

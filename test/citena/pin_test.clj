@@ -1,5 +1,6 @@
 (ns citena.pin-test
   (:require
+   [citena.anchor :as anchor]
    [citena.api :as api]
    [citena.drift :as drift]
    [citena.hash :as hash]
@@ -395,3 +396,105 @@
         (is (= :graph/suppress-requires-level2-boundary (-> bad-res :errors first :code)))
         (is (result/ok? ok-res) (pr-str ok-res))
         (is (= {:outer_churn :report} (get-in ok-res [:value :citation :check_policy])))))))
+
+(deftest pin-and-recovery-ignore-spans-parity-test
+  (let [html-v1 (str "<html><body><header>Banner v1</header>"
+                     "<article id=\"limits\"><p>Context limit is 200k tokens (page rendered 2026-12-20 15:04 UTC).</p></article>"
+                     "</body></html>")
+        html-v2 (str "<html><body><header>Banner v2</header>"
+                     "<article id=\"limits\"><p>Context limit is 200k tokens (page rendered 2026-12-21 08:15 UTC).</p></article>"
+                     "</body></html>")
+        html-drifted (str "<html><body><header>Banner v2</header>"
+                          "<article id=\"limits\"><p>Context limit is 250k tokens (page rendered 2026-12-21 08:15 UTC).</p></article>"
+                          "</body></html>")
+        catalog {:schema_version 1
+                 :profiles {"docs-inline" {:extends "volatile-web"
+                                           :ignore_spans [{:start "(page rendered "
+                                                           :end " UTC)"
+                                                           :max_chars 48}]}}
+                 :sources {"web-inline" {:path "snapshots/limits.html"
+                                         :profile "docs-inline"
+                                         :witness {:witness_id "w-inline"
+                                                   :kind :web_doc
+                                                   :url "https://example.org/limits"}}}}]
+    (testing "inspect-source --preview surfaces per-rule ignore_span_counts and [citena:volatile] sentinel"
+      (let [insp (pin/inspect-source html-v1
+                                     {:sources-catalog catalog
+                                      :source-id "web-inline"
+                                      :container {:kind :html_element :selector "article#limits"}
+                                      :preview? true})]
+        (is (result/ok? insp) (pr-str insp))
+        (is (= "Context limit is 200k tokens [citena:volatile]." (get-in insp [:value :kernel_text])))
+        (is (= [{:start "(page rendered " :end " UTC)" :max_chars 48 :matches 1}]
+               (get-in insp [:value :ignore_span_counts])))))
+
+    (testing "pin emits citation verifying immediately as :fresh and staying quiet across volatile timestamp churn"
+      (let [pinned (pin/pin html-v1
+                            {:source_id "web-inline"
+                             :container {:kind :html_element :selector "article#limits"}
+                             :span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}}
+                            {:sources-catalog catalog})]
+        (is (result/ok? pinned) (pr-str pinned))
+        (is (= :fresh (get-in pinned [:value :resolved :verified_status])))
+        (is (= [{:start "(page rendered " :end " UTC)" :max_chars 48 :matches 1}]
+               (get-in pinned [:value :inspect :ignore_span_counts])))
+        (is (= "Context limit is 200k tokens [citena:volatile]."
+               (get-in pinned [:value :inspect :kernel_text])))
+        (let [cit (get-in pinned [:value :citation])
+              rep (drift/evaluate-drift [cit]
+                                        {:sources (:sources catalog)
+                                         :profiles (:profiles catalog)
+                                         :strict? true
+                                         :fail-on [:quote-drift :ambient-update]
+                                         :source-store (constantly html-v2)})
+              item (first (:results rep))]
+          (is (= :fresh (:status item)))
+          (is (= :outer-churn-suppressed (:reason item)))
+          (is (true? (:outer_churn_suppressed item)))
+          (is (false? (:failed item))))))
+
+    (testing "recovery applies ignore_spans and emits scrubbed hashes matching pin/drift"
+      (let [rec (recovery/propose-candidates
+                 html-drifted
+                 {:path "snapshots/limits.html"
+                  :container {:kind :html_element :selector "article#limits"}
+                  :span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}}
+                 {:profiles (:profiles catalog)
+                  :source-entry (get-in catalog [:sources "web-inline"])})
+            cand (first (get-in rec [:value :candidates]))
+            expected-pin (pin/pin html-drifted
+                                  {:source_id "web-inline"
+                                   :container {:kind :html_element :selector "article#limits"}
+                                   :span {:exact "Context limit is 250k tokens" :match_mode :rendered_text}}
+                                  {:sources-catalog catalog})]
+        (is (result/ok? rec) (pr-str rec))
+        (is (= [{:start "(page rendered " :end " UTC)" :max_chars 48 :matches 1}]
+               (:ignore_span_counts cand)))
+        (is (= (get-in expected-pin [:value :citation :hashes :container_exact_sha256])
+               (get-in cand [:hashes :container_exact_sha256])))))
+
+    (testing "recovery scrubs output_scope before markdown/render-plain-text in rendered_text mode matching anchor"
+      (let [cli-doc "Begin\nLimit is **250k** tokens (rendered *2026-12-21* UTC).\nEnd\n"
+            scope {:kind :border_section :start "Begin\n" :end "\nEnd"}
+            md-ignore [{:start "(rendered *" :end "* UTC)" :max_chars 40}]
+            rec (recovery/propose-candidates
+                 cli-doc
+                 {:path "cli.txt"
+                  :output_scope scope
+                  :span {:exact "Limit is 200k tokens [citena:volatile]."
+                         :match_mode :rendered_text}
+                  :check_policy {:ignore_spans md-ignore}}
+                 {})
+            cand (first (get-in rec [:value :candidates]))
+            anchored (anchor/resolve-anchor
+                      cli-doc
+                      {:output_scope scope
+                       :span {:exact "Limit is 250k tokens [citena:volatile]."
+                              :match_mode :rendered_text}}
+                      {:ignore-spans md-ignore})]
+        (is (result/ok? rec) (pr-str rec))
+        (is (result/ok? anchored) (pr-str anchored))
+        (is (= [{:start "(rendered *" :end "* UTC)" :max_chars 40 :matches 1}]
+               (:ignore_span_counts cand)))
+        (is (= (get-in anchored [:value :hashes :quote_sha256])
+               (get-in cand [:hashes :quote_sha256])))))))

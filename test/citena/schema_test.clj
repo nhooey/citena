@@ -213,8 +213,8 @@
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
       (is (= ["citations.schema.json" "defs.schema.json" "drift-report.schema.json" "ir.schema.json"
-              "ledger.schema.json" "provenance.schema.json" "sources.schema.json"
-              "synth-lock.schema.json" "watch.schema.json"]
+              "ledger.schema.json" "provenance.schema.json" "snapshot-check.schema.json"
+              "sources.schema.json" "synth-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -238,7 +238,8 @@
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
 
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "sources" "synth-lock" "watch"]]
+      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "snapshot-check"
+                    "sources" "synth-lock" "watch"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (yaml-fixture->json (str base ".valid.yaml"))
               invalid-str (yaml-fixture->json (str base ".invalid.yaml"))]
@@ -385,11 +386,13 @@
     (is (result/ok? (schema/validate :citena/Mode :absence)))
     (is (result/err? (schema/validate :citena/Mode :unknown_mode)))
     (is (result/ok? (schema/validate :citena/DriftSummary
-                                     {:total 1 :fresh 0 :ambient-update 0 :context-drift 0
+                                     {:total 1 :fresh 0 :suppressed_outer_churn 0
+                                      :ambient-update 0 :context-drift 0
                                       :quote-drift 0 :unanchored 1 :failed 0 :rejected_alerts 0
                                       :watch_gaps 0})))
     (is (result/err? (schema/validate :citena/DriftSummary
-                                      {:total 1 :fresh 1 :ambient-update 0 :context-drift 0
+                                      {:total 1 :fresh 1 :suppressed_outer_churn 0
+                                       :ambient-update 0 :context-drift 0
                                        :quote-drift 0 :failed 0 :rejected_alerts 0
                                        :watch_gaps 0})))))
 
@@ -716,14 +719,15 @@
         ir-schema (get exported "ir.schema.json")
         drift-schema (get exported "drift-report.schema.json")
         defs-map (get (json/parse-string (get exported "defs.schema.json")) "$defs")
-        valid-summary {:total 0 :fresh 0 :ambient-update 0 :context-drift 0
+        valid-summary {:total 0 :fresh 0 :suppressed_outer_churn 0 :ambient-update 0 :context-drift 0
                        :quote-drift 0 :unanchored 0 :failed 0 :rejected_alerts 0 :watch_gaps 0}
         valid-stats {:sources_loaded 0 :files_parsed 0 :containers_evaluated 0
                      :short_circuited_file 0 :short_circuited_container 0
                      :full_span_evaluations 0}]
-    (testing "defs.schema.json exports policy and drift-stats definitions"
-      (doseq [d ["citena.OuterChurnPolicy" "citena.CheckPolicy" "citena.SourceProfile"
-                 "citena.EvaluatedTo" "citena.DriftStats"]]
+    (testing "defs.schema.json exports policy, ignore-span, drift-stats, and snapshot-check definitions"
+      (doseq [d ["citena.OuterChurnPolicy" "citena.IgnoreSpan" "citena.CheckPolicy"
+                 "citena.SourceProfile" "citena.EvaluatedTo" "citena.DriftStats"
+                 "citena.SnapshotVerdict" "citena.SnapshotCheckReport"]]
         (is (contains? defs-map d) d)))
 
     (testing "accepts valid profiles, check_policy, inherit_exclude, and rejects unknown keys, invalid outer_churn, and invalid CSS selectors"
@@ -826,4 +830,71 @@
                              :evaluated_to "line"
                              :short_circuited false
                              :failed false}]
-                  :watch_gaps []})))))))
+                  :watch_gaps []}))))
+
+      (testing "ignore_spans, quiet suppression, and snapshot-check schemas enforce closed constraints"
+        (let [snapshot-schema (get exported "snapshot-check.schema.json")]
+          (is (result/ok? (schema/validate :citena/IgnoreSpan {:start "(a" :end ")" :max_chars 32})))
+          (is (result/ok? (schema/validate :citena/IgnoreSpan {:start "(a" :end ")"})))
+          (doseq [bad-span [{:start "" :end ")"}
+                            {:start "(" :end ""}
+                            {:start "(" :end ")" :max_chars 0}
+                            {:start "(" :end ")" :max_chars -5}
+                            {:start "(" :end ")" :regex ".*"}]]
+            (is (result/err? (schema/validate :citena/IgnoreSpan bad-span))
+                (str "Expected Malli rejection for " (pr-str bad-span)))
+            (is (seq (validate-draft-2020-12
+                      sources-schema
+                      (json/generate-string
+                       {:schema_version 1
+                        :profiles {"p" {:ignore_spans [bad-span]}}
+                        :sources {}})))
+                (str "Expected JSON Schema rejection for " (pr-str bad-span))))
+          (is (seq (validate-draft-2020-12
+                    citations-schema
+                    (json/generate-string
+                     {:schema_version 1
+                      :citations [{:source_id "s"
+                                   :mode "cite"
+                                   :check_policy {:ignore_spans []}}]}))))
+          (is (empty? (validate-draft-2020-12
+                       drift-schema
+                       (json/generate-string
+                        {:schema_version 1
+                         :strict true
+                         :summary (assoc valid-summary :total 1 :fresh 1 :suppressed_outer_churn 1)
+                         :stats valid-stats
+                         :results [{:source_id "s"
+                                    :status "fresh"
+                                    :reason "outer-churn-suppressed"
+                                    :outer_churn_suppressed true
+                                    :evaluated_to "container"
+                                    :short_circuited true
+                                    :failed false}]
+                         :watch_gaps []}))))
+          (is (seq (validate-draft-2020-12
+                    drift-schema
+                    (json/generate-string
+                     {:schema_version 1
+                      :strict true
+                      :summary (dissoc valid-summary :suppressed_outer_churn)
+                      :stats valid-stats
+                      :results []
+                      :watch_gaps []}))))
+          (is (seq (validate-draft-2020-12
+                    snapshot-schema
+                    (json/generate-string
+                     {:schema_version 1
+                      :source_id "s"
+                      :verdict "identical"
+                      :raw_changed false
+                      :kernel_changed false
+                      :should_update false
+                      :outer_churn "suppress"
+                      :kernel_only false
+                      :observed_file_sha256 sha-a
+                      :citations_checked 0
+                      :affected_citation_ids []
+                      :stats valid-stats
+                      :results []
+                      :extra_field true})))))))))

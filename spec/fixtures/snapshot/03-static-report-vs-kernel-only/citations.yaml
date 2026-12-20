@@ -1,0 +1,16 @@
+schema_version: 1
+citations:
+  - source_id: web-static
+    mode: cite
+    verification_status: verified
+    container:
+      kind: html_element
+      selector: article#limits
+    span:
+      exact: Context limit is 200k tokens.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:c47260b9f0fc5a3d0f3f4776b11d2d4f5e831b6b938d90a5303a1a92a78f19a7
+      container_exact_sha256: sha256:08ab1f61a4626d1c26c463276fd6fbb20ea7daab5437c0de613d0e74ec7fd60d
+      container_norm_sha256: sha256:08ab1f61a4626d1c26c463276fd6fbb20ea7daab5437c0de613d0e74ec7fd60d
+      quote_sha256: sha256:08ab1f61a4626d1c26c463276fd6fbb20ea7daab5437c0de613d0e74ec7fd60d

@@ -290,9 +290,9 @@
     map and its sanitized `:node`.
   - `:rationale`: maintainer rationale (including citation-level reasons),
     non-included nodes and citations, and `rejected_alternatives` for
-    `RATIONALE.md` (redacted via `citena.privacy/redact-provenance` unless
+    `rationale.md` (redacted via `citena.privacy/redact-provenance` unless
     `:show-private true`).
-  - `:provenance`: full classified records for `PROVENANCE.json` (redacted via
+  - `:provenance`: full classified records for `provenance.json` (redacted via
     `citena.privacy/redact-provenance` unless `:show-private true`).
   - `:dispositions`: internal map of effective disposition keyword to raw
     classified entries (carrying unredacted `:node` maps for composition, not

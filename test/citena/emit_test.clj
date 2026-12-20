@@ -7,7 +7,9 @@
    [citena.emit.provenance :as emit-prov]
    [citena.emit.rationale :as emit-rat]
    [citena.hash :as hash]
+   [citena.path :as path]
    [citena.result :as result]
+   [citena.utf8 :as utf8]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]))
 
@@ -93,11 +95,11 @@
     (is (result/ok? out-a) (pr-str out-a))
     (is (= (:value out-a) (:value out-b)))
     (let [files (:value out-a)
-          md (get files "OUTPUT.md")
-          rat (get files "RATIONALE.md")
-          prov-str (get files "PROVENANCE.json")
+          md (get files "output.md")
+          rat (get files "rationale.md")
+          prov-str (get files "provenance.json")
           prov (json/parse-string prov-str true)]
-      (is (= ["OUTPUT.md" "PROVENANCE.json" "RATIONALE.md"] (vec (keys files))))
+      (is (= ["output.md" "provenance.json" "rationale.md"] (vec (keys files))))
 
       (testing "primary Markdown contains clean ATX headings and zero maintainer leakage"
         (is (string/includes? md "# Core Rules"))
@@ -106,7 +108,7 @@
         (is (not (string/includes? md "private/internal-handbook.md")))
         (is (not (string/includes? md "Dropped rule."))))
 
-      (testing "RATIONALE.md documents maintainer rationale, omissions, alternatives, and diverge notes redacted"
+      (testing "rationale.md documents maintainer rationale, omissions, alternatives, and diverge notes redacted"
         (is (string/includes? rat "Core invariant for maintainability."))
         (is (string/includes? rat "Pruned for compact target."))
         (is (string/includes? rat "Global mutable state"))
@@ -116,7 +118,7 @@
         (is (not (string/includes? rat "private/internal-handbook.md")))
         (is (not (string/includes? rat "Secret verbatim passage."))))
 
-      (testing "PROVENANCE.json is valid RFC 8785 JCS and redacts private paths and excerpts"
+      (testing "provenance.json is valid RFC 8785 JCS and redacts private paths and excerpts"
         (is (= (str (hash/canonical-json prov) "\n") prov-str))
         (is (result/ok? (emit-prov/validate-report (emit-prov/build-report ctx))))
         (is (not (string/includes? prov-str "private/internal-handbook.md")))
@@ -134,7 +136,7 @@
                                                               (str "---\nname: demo\n---\n\n" md))}})]
         (is (result/ok? res) (pr-str res))
         (let [files (:value res)]
-          (is (= ["PROVENANCE.json" "RATIONALE.md" "SKILL.md"] (vec (keys files))))
+          (is (= ["SKILL.md" "provenance.json" "rationale.md"] (vec (keys files))))
           (is (string/starts-with? (get files "SKILL.md") "---\nname: demo\n---\n\n# Core Rules")))))
 
     (testing ":emit-primary? false allows multi-profile projectors without path collisions"
@@ -144,9 +146,34 @@
             res (emit/emit ctx {:emit-primary? false
                                 :projectors [projector]})]
         (is (result/ok? res) (pr-str res))
-        (is (= ["PROVENANCE.json" "RATIONALE.md"
-                "profiles/compact/SKILL.md" "profiles/full/SKILL.md"]
+        (is (= ["profiles/compact/SKILL.md" "profiles/full/SKILL.md"
+                "provenance.json" "rationale.md"]
                (vec (keys (:value res)))))))))
+
+(deftest shared-path-and-utf8-helpers-test
+  (testing "citena.path/normalize-relative-path respects :reject-directory-suffix? and :nul-code"
+    (is (= "docs/a.md" (:value (path/normalize-relative-path "docs\\./a.md"))))
+    (is (= "docs" (:value (path/normalize-relative-path "docs/" {:reject-directory-suffix? false}))))
+    (is (= :emit/invalid-path
+           (-> (path/normalize-relative-path "docs/" {:invalid-code :emit/invalid-path
+                                                      :reject-directory-suffix? true})
+               :errors first :code)))
+    (is (= :sources/path-escape
+           (-> (path/normalize-relative-path "a\u0000b" {:escape-code :sources/path-escape})
+               :errors first :code)))
+    (is (= :emit/invalid-path
+           (-> (path/normalize-relative-path "a\u0000b" {:escape-code :emit/escaping-path
+                                                         :nul-code :emit/invalid-path})
+               :errors first :code))))
+
+  (testing "citena.utf8/decode-strict decodes valid UTF-8 and rejects malformed sequences"
+    (let [ok-res (utf8/decode-strict (.getBytes "hello — citena" "UTF-8"))
+          bad-bytes (byte-array [(unchecked-byte 0xC3) (unchecked-byte 0x28)])
+          bad-res (utf8/decode-strict bad-bytes {:error-code :custom/bad-utf8
+                                                 :error-prefix "Bad UTF-8"})]
+      (is (= {:ok true :value "hello — citena"} ok-res))
+      (is (result/err? bad-res))
+      (is (= :custom/bad-utf8 (-> bad-res :errors first :code))))))
 
 (deftest duplicate-and-escaping-path-rejection-test
   (let [ctx (build-sample-ctx)]

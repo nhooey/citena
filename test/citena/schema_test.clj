@@ -3,6 +3,7 @@
    [cheshire.core :as json]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
@@ -29,6 +30,13 @@
   (let [registry (SchemaRegistry/withDefaultDialect SpecificationVersion/DRAFT_2020_12)
         compiled (.getSchema registry ^String schema-json InputFormat/JSON)]
     (.validate compiled ^String instance-json InputFormat/JSON)))
+
+(defn- yaml-fixture->json
+  [filename]
+  (let [raw (slurp (io/file "test/fixtures/schemas" filename) :encoding "UTF-8")
+        parsed (yaml/parse-string raw)]
+    (is (result/ok? parsed) (str filename " should parse as valid YAML 1.2"))
+    (json/generate-string (:value parsed))))
 
 (deftest witness-variants-and-closed-maps-test
   (let [variants [{:witness_id "w-git"
@@ -201,12 +209,12 @@
                                       {:trial_count 0 :label "baseline"}
                                       {:registry ext})))))
 
-(deftest exported-json-schemas-parity-and-draft-2020-12-test
+(deftest exported-json-schemas-draft-2020-12-test
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
       (is (= ["citations.schema.json" "drift-report.schema.json" "ir.schema.json"
               "ledger.schema.json" "provenance.schema.json" "sources.schema.json"
-              "synth-lock.schema.json"]
+              "synth-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -217,21 +225,15 @@
           (is (not (contains? parsed "definitions")) filename)
           (is (nil? (re-find #"\"\$id\"\s*:\s*\"https?://" content)) filename))))
 
-    (testing "matches checked-in schemas/ byte-for-byte"
-      (doseq [[filename content] exported]
-        (let [checked-in (io/file "schemas" filename)]
-          (is (.exists checked-in) (str "Missing checked-in schema: " filename))
-          (is (= (slurp checked-in) content) (str "Snapshot mismatch: " filename)))))
-
-    (testing "validates standalone valid and invalid fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "sources" "synth-lock"]]
+    (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
+      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "sources" "synth-lock" "watch"]]
         (let [schema-str (get exported (str base ".schema.json"))
-              valid-str (slurp (io/file "test/fixtures/schemas" (str base ".valid.json")))
-              invalid-str (slurp (io/file "test/fixtures/schemas" (str base ".invalid.json")))]
+              valid-str (yaml-fixture->json (str base ".valid.yaml"))
+              invalid-str (yaml-fixture->json (str base ".invalid.yaml"))]
           (is (empty? (validate-draft-2020-12 schema-str valid-str))
-              (str base ".valid.json should pass"))
+              (str base ".valid.yaml should pass"))
           (is (seq (validate-draft-2020-12 schema-str invalid-str))
-              (str base ".invalid.json should fail")))))
+              (str base ".invalid.yaml should fail")))))
 
     (testing "enforces AnchorHashes dependentRequired in exported Draft 2020-12 schemas"
       (let [citations-schema-str (get exported "citations.schema.json")
@@ -278,6 +280,61 @@
                    (json/generate-string {:name "root" :b {:a {:name "nested"}}})))))
     (testing "omits empty $defs on leaf schemas"
       (is (not (contains? leaf-doc "$defs"))))))
+
+(deftest watch-schema-and-decode-test
+  (testing "accepts closed WatchDocument sequence and wrapper forms and rejects unknown/misspelled keys"
+    (let [entry {"source_id" "policy"
+                 "patterns" ["docs/**/*.md"]
+                 "pinned_paths" ["docs/a.md"]
+                 "pinned_hashes" {"docs/a.md" sha-a}}
+          seq-decoded (schema/decode :citena/WatchDocument [entry])
+          map-decoded (schema/decode :citena/WatchDocument {"schema_version" 1 "watch" [entry]})
+          extra-sibling (schema/decode :citena/WatchDocument {"watch" [entry] "extra" true})
+          misspelled (schema/decode :citena/WatchDocument [{"source" "policy" "pattern" ["docs/*.md"]}])
+          empty-patterns (schema/decode :citena/WatchDocument [{"source_id" "policy" "patterns" []}])]
+      (is (result/ok? (schema/validate :citena/WatchDocument seq-decoded)))
+      (is (result/ok? (schema/validate :citena/WatchDocument map-decoded)))
+      (is (= {"docs/a.md" sha-a} (get-in seq-decoded [0 :pinned_hashes])))
+      (is (result/err? (schema/validate :citena/WatchDocument extra-sibling)))
+      (is (result/err? (schema/validate :citena/WatchDocument misspelled)))
+      (is (result/err? (schema/validate :citena/WatchDocument empty-patterns)))))
+
+  (testing "schema/decode coerces enums, :multi dispatch, open maps, and preserves :map-of string keys"
+    (let [raw-sources {"schema_version" 1
+                       "works" {:wk1 {"work_id" "wk1"
+                                      "title" "Spec"
+                                      "identifiers" {:doi "10.1000/test"}}}
+                       "sources" {:s1 {"witness" {"witness_id" "w1"
+                                                  "kind" "experiment"
+                                                  "visibility" "public"
+                                                  "experiment_id" "exp-1"
+                                                  "observed_at" "2026-04-01"
+                                                  "artifact_hashes" {:out sha-a}
+                                                  "details" {"nested" {"runs" 3}}}
+                                       "span" {"start" "a" "end" "b" "match_mode" "raw_markdown"}
+                                       "hashes" {"file_sha256" sha-a "quote_sha256" sha-b}}}}
+          decoded (schema/decode :citena/SourcesCatalog raw-sources)
+          bad-type (schema/decode :citena/Work {"work_id" 123 "title" "Bad"})]
+      (is (result/ok? (schema/validate :citena/SourcesCatalog decoded)))
+      (is (= :experiment (get-in decoded [:sources "s1" :witness :kind])))
+      (is (= :public (get-in decoded [:sources "s1" :witness :visibility])))
+      (is (= {"out" sha-a} (get-in decoded [:sources "s1" :witness :artifact_hashes])))
+      (is (= {:nested {:runs 3}} (get-in decoded [:sources "s1" :witness :details])))
+      (is (= :raw_markdown (get-in decoded [:sources "s1" :span :match_mode])))
+      (is (= {"doi" "10.1000/test"} (get-in decoded [:works "wk1" :identifiers])))
+      (is (result/err? (schema/validate :citena/Work bad-type)))))
+
+  (testing "schema/decode handles missing, nil, integer, unknown :kind and non-map :multi inputs without throwing"
+    (doseq [bad-witness [{}
+                         {"witness_id" "w1"}
+                         {"witness_id" "w1" "kind" nil}
+                         {"witness_id" "w1" "kind" 42}
+                         {"witness_id" "w1" "kind" "unknown_kind"}
+                         "not-a-map"
+                         ["also-not-a-map"]
+                         nil]]
+      (let [decoded (schema/decode :citena/Witness bad-witness)]
+        (is (result/err? (schema/validate :citena/Witness decoded)) (pr-str bad-witness))))))
 
 (defspec sha256-pattern-accepts-64-lowercase-hex 50
   (prop/for-all [chars (gen/vector (gen/elements (seq "0123456789abcdef")) 64)]

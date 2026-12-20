@@ -1,5 +1,0 @@
-{
-  "kind": "markdown",
-  "mode": "api",
-  "description": "Setext H1/H2, duplicate ATX headings with collision-avoiding suffixes, Unicode Nl/No slugging, and 2-space indented paragraph."
-}

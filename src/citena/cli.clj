@@ -13,6 +13,7 @@
    [babashka.cli :as cli]
    [cheshire.core :as json]
    [citena.api :as api]
+   [citena.defaults :as defaults]
    [citena.hash :as hash]
    [citena.result :as result]
    [citena.shell.fs :as fs]
@@ -32,13 +33,15 @@
          (contains? #{:api/invalid-json :schema/invalid :fs/json-parse-error} code))))
 
 (defn exit-code-for-error
-  "Maps a structured `citena.result` error map to CLI exit code `1` (graph or
-  corrupt `synth.lock.json`) or `2` (usage, schema, I/O, or containment)."
+  "Maps a structured `citena.result` error map to CLI exit code `1` (graph,
+  policy gate, or corrupt `synth.lock.json`) or `2` (usage, schema, I/O, or
+  containment)."
   [err]
   (let [code (:code err)
         ns-part (when (keyword? code) (namespace code))]
     (cond
       (= "graph" ns-part) exit-check-failed
+      (= "policy" ns-part) exit-check-failed
       (corrupt-synth-lock-error? err) exit-check-failed
       :else exit-usage-or-io)))
 
@@ -53,6 +56,15 @@
   [data]
   (str (hash/canonical-json data) "\n"))
 
+(defn- format-error-code
+  [code]
+  (cond
+    (keyword? code) (if-let [ns-part (namespace code)]
+                      (str ns-part "/" (name code))
+                      (name code))
+    (some? code) (str code)
+    :else ""))
+
 (defn- format-error-output
   [fmt errors]
   (if (= "json" fmt)
@@ -61,7 +73,7 @@
     {:out ""
      :err (str (string/join "\n"
                             (map (fn [{:keys [code message path]}]
-                                   (str "error [" (when code (name code)) "]"
+                                   (str "error [" (format-error-code code) "]"
                                         (when (seq path) (str " " (string/join "." (map str path))))
                                         ": " message))
                                  errors))
@@ -97,6 +109,7 @@
 
 (def ^:private common-spec
   {:project {:ref "<dir>" :desc "Project directory (default .)"}
+   :config {:ref "<file>" :desc "Override citena.yaml configuration path"}
    :source {:ref "<ID=PATH>" :coerce [] :desc "Read-only source directory mapping (repeatable)"}
    :document {:ref "<file>" :desc "Override Hybrid B or IR document path"}
    :sources {:ref "<file>" :desc "Override sources.yaml path"}
@@ -113,7 +126,10 @@
   {"verify" (merge common-spec
                    {:as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
                     :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
-                    :strict {:coerce :boolean :desc "Escalate context-drift, watch gaps, and inconclusive rows to exit 1"}})
+                    :strict {:coerce :boolean :desc "Escalate context-drift, watch gaps, unused witnesses, and inconclusive rows to exit 1"}
+                    :no-drift {:coerce :boolean :desc "Skip citation drift evaluation against source checkouts (alias for --graph-only)"}
+                    :graph-only {:coerce :boolean :desc "Validate schemas, graph, watch gaps, and ledgers without citation drift"}
+                    :public-only {:coerce :boolean :desc "Reject local_file and non-public witnesses"}})
    "build" (merge (dissoc common-spec :format)
                   {:out {:ref "<dir>" :default "out" :desc "Output directory"}
                    :as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
@@ -138,18 +154,54 @@
    "schema-export" {:out {:ref "<dir>" :desc "Write exported schemas to directory"}
                     :help {:coerce :boolean :alias :h :desc "Show help"}}})
 
+(def ^:private subcommand-summaries
+  {"verify" "Verify graph, drift, watch gaps, synth.lock.json, and ledgers offline"
+   "build" "Compose and atomically emit output artifacts (or --check)"
+   "drift" "Inspect 4-state citation drift and watch gaps"
+   "recover" "Propose non-mutating heuristic re-anchors"
+   "synth" "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
+   "pairs" "Emit claim-versus-pinned-source review pairs"
+   "provenance" "Query provenance report, clusters, frontier, or blast-radius"
+   "schema-export" "Export authoritative offline Draft 2020-12 JSON Schemas"})
+
+(def ^:private subcommand-order
+  [["verify" "verify"]
+   ["build" "build"]
+   ["drift" "drift"]
+   ["recover" "recover"]
+   ["synth" "synth"]
+   ["pairs" "pairs"]
+   ["provenance" "provenance"]
+   ["schema-export" "schema export"]])
+
 (defn- usage-text
   []
-  (str "Usage: citena <subcommand> [options]\n\n"
-       "Subcommands:\n"
-       "  verify        Verify graph, drift, watch gaps, synth.lock.json, and ledgers offline\n"
-       "  build         Compose and atomically emit output artifacts (or --check)\n"
-       "  drift         Inspect 4-state citation drift and watch gaps\n"
-       "  recover       Propose non-mutating heuristic re-anchors\n"
-       "  synth         Plan/check synthesis lock or run explicit --cmd argv synthesizer\n"
-       "  pairs         Emit claim-versus-pinned-source review pairs\n"
-       "  provenance    Query provenance report, clusters, frontier, or blast-radius\n"
-       "  schema export Export authoritative offline Draft 2020-12 JSON Schemas\n"))
+  (let [width (apply max (map (comp count second) subcommand-order))
+        rows (map (fn [[k label]]
+                    (format (str "  %-" width "s %s\n")
+                            label
+                            (get subcommand-summaries k)))
+                  subcommand-order)]
+    (str "Usage: citena <subcommand> [options]\n\n"
+         "Subcommands:\n"
+         (apply str rows)
+         "\n"
+         "Run 'citena <subcommand> --help' for subcommand options.\n")))
+
+(defn- subcommand-usage-text
+  [cmd-key]
+  (let [spec (get subcommand-specs cmd-key)
+        display-cmd (if (= "schema-export" cmd-key) "schema export" cmd-key)
+        usage-suffix (if (= "synth" cmd-key) " [options] [--cmd ARGV...]" " [options]")
+        summary (get subcommand-summaries cmd-key)
+        opt-order (let [non-help (sort-by name (remove #{:help} (keys spec)))]
+                    (cond-> (vec non-help)
+                      (contains? spec :help) (conj :help)))]
+    (str "Usage: citena " display-cmd usage-suffix "\n\n"
+         (when summary (str summary "\n\n"))
+         "Options:\n"
+         (cli/format-opts {:spec spec :order opt-order})
+         "\n")))
 
 (defn- parse-subcommand-opts
   [spec raw-args]
@@ -181,9 +233,26 @@
         (error-response fmt [err])
         (error-response fmt [(result/error :cli/error (.getMessage ex))])))))
 
+(defn- resolve-cli-strict
+  [opts raw-project]
+  (cond
+    (contains? opts :strict) (boolean (:strict opts))
+    (some? (get-in raw-project [:defaults :drift :strict]))
+    (boolean (get-in raw-project [:defaults :drift :strict]))
+    (some? (get-in raw-project [:defaults "drift" "strict"]))
+    (boolean (get-in raw-project [:defaults "drift" "strict"]))
+    :else false))
+
+(defn- assoc-cli-show-private
+  [api-opts cli-opts]
+  (if (contains? cli-opts :show-private)
+    (assoc api-opts :show-private (boolean (:show-private cli-opts)))
+    api-opts))
+
 (defn- load-project-and-sources
   [opts need-inventory?]
-  (let [file-opts {:sources (:sources opts)
+  (let [file-opts {:config (:config opts)
+                   :sources (:sources opts)
                    :citations (:citations opts)
                    :document (:document opts)
                    :ledgers (:ledger opts)
@@ -193,7 +262,9 @@
     (if (result/err? proj-res)
       proj-res
       (let [raw-project (:value proj-res)
-            include-inventory? (and need-inventory? (boolean (seq (:watch raw-project))))
+            include-inventory? (and need-inventory?
+                                    (or (some? (:watch-yaml raw-project))
+                                        (boolean (seq (:watch raw-project)))))
             src-res (if (seq (:source opts))
                       (sources/open-source-store (:source opts)
                                                  {:allowed-store-roots (:allow-store-root opts)
@@ -208,20 +279,26 @@
 (defn- human-verify
   [v]
   (let [d-sum (get-in v [:drift :summary])
-        s-sum (get-in v [:synth :summary])]
+        s-sum (get-in v [:synth :summary])
+        unused (:unused_witnesses v)]
     (str (if (:passed? v) "verify: OK" "verify: FAILED")
          " (strict=" (boolean (:strict? v)) ")\n"
-         "drift: total=" (:total d-sum 0)
-         " fresh=" (:fresh d-sum 0)
-         " ambient-update=" (:ambient-update d-sum 0)
-         " context-drift=" (:context-drift d-sum 0)
-         " quote-drift=" (:quote-drift d-sum 0)
-         " watch-gaps=" (:watch_gaps d-sum 0) "\n"
+         (if (:drift_skipped? v)
+           (str "drift: skipped watch-gaps=" (:watch_gaps d-sum 0) "\n")
+           (str "drift: total=" (:total d-sum 0)
+                " fresh=" (:fresh d-sum 0)
+                " ambient-update=" (:ambient-update d-sum 0)
+                " context-drift=" (:context-drift d-sum 0)
+                " quote-drift=" (:quote-drift d-sum 0)
+                " watch-gaps=" (:watch_gaps d-sum 0) "\n"))
          "synth: total=" (:total s-sum 0)
          " fresh=" (:fresh s-sum 0) "\n"
          "ledgers: " (count (:ledgers v))
+         (when (seq unused)
+           (str "\nwarnings: " (count unused) " unused witness(es): "
+                (string/join ", " (map :source_id unused))))
          (when (seq (:failures v))
-           (str "\nfailures: " (string/join ", " (map name (:failures v)))))
+           (str "\nfailures: " (string/join ", " (map format-error-code (:failures v)))))
          "\n")))
 
 (defn- human-drift
@@ -273,7 +350,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "verify") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -282,12 +359,14 @@
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
                        res (api/verify raw-project
-                                       (cond-> {:strict? (boolean (:strict opts))
-                                                :show-private (boolean (:show-private opts))
-                                                :source-store source-store
-                                                :source-inventory source-inventory}
-                                         (some? (:as-of opts)) (assoc :as-of (:as-of opts))
-                                         (some? (:target-release opts)) (assoc :target-release (:target-release opts))))]
+                                       (-> {:strict? (resolve-cli-strict opts raw-project)
+                                            :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
+                                            :public-only? (boolean (:public-only opts))
+                                            :source-store source-store
+                                            :source-inventory source-inventory}
+                                           (assoc-cli-show-private opts)
+                                           (cond-> (some? (:as-of opts)) (assoc :as-of (:as-of opts))
+                                                   (some? (:target-release opts)) (assoc :target-release (:target-release opts)))))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [v (:value res)]
@@ -303,7 +382,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "build") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -312,11 +391,12 @@
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store]} (:value loaded-res)
                        build-res (api/build raw-project
-                                            (cond-> {:show-private (boolean (:show-private opts))
-                                                     :source-store source-store
-                                                     :require-synth? true}
-                                              (some? (:as-of opts)) (assoc :as-of (:as-of opts))
-                                              (some? (:target-release opts)) (assoc :target-release (:target-release opts))))]
+                                            (-> {:source-store source-store
+                                                 :require-synth? true}
+                                                (assoc-cli-show-private opts)
+                                                (cond-> (contains? opts :strict) (assoc :strict? (boolean (:strict opts)))
+                                                        (some? (:as-of opts)) (assoc :as-of (:as-of opts))
+                                                        (some? (:target-release opts)) (assoc :target-release (:target-release opts)))))]
                    (if (result/err? build-res)
                      (let [errs (:errors build-res)
                            missing-synth? (some #(= :compose/missing-synth-output (:code %)) errs)]
@@ -355,7 +435,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "drift") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -363,17 +443,18 @@
                (if (result/err? loaded-res)
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store source-inventory]} (:value loaded-res)
-                       strict? (boolean (:strict opts))
+                       strict? (resolve-cli-strict opts raw-project)
                        res (api/drift raw-project
-                                      {:strict? strict?
-                                       :show-private (boolean (:show-private opts))
-                                       :source-store source-store
-                                       :source-inventory source-inventory})]
+                                      (-> {:strict? strict?
+                                           :source-store source-store
+                                           :source-inventory source-inventory}
+                                          (assoc-cli-show-private opts)))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [report (:value res)
                            failed? (or (pos? (get-in report [:summary :failed] 0))
-                                       (and strict? (pos? (get-in report [:summary :watch_gaps] 0))))]
+                                       (and (:strict report)
+                                            (pos? (get-in report [:summary :watch_gaps] 0))))]
                        {:exit (if failed? exit-check-failed exit-ok)
                         :out (if (= "json" fmt) (format-json report) (human-drift report))
                         :err ""}))))))))))))
@@ -386,7 +467,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "recover") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -395,8 +476,8 @@
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store]} (:value loaded-res)
                        res (api/recover raw-project
-                                        {:show-private (boolean (:show-private opts))
-                                         :source-store source-store})]
+                                        (-> {:source-store source-store}
+                                            (assoc-cli-show-private opts)))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [v (:value res)]
@@ -414,7 +495,7 @@
             fmt (:format opts)]
         (cond
           (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "synth") :err ""}
 
           (and (:check opts) (:write opts))
           (error-response fmt [(result/error :cli/conflicting-flags
@@ -428,15 +509,23 @@
                (if (result/err? loaded-res)
                  (error-response fmt (:errors loaded-res))
                  (let [{:keys [raw-project source-store]} (:value loaded-res)
-                       common-opts {:show-private (boolean (:show-private opts))
-                                    :source-store source-store
-                                    :node-ids (:node opts)}]
+                       common-opts (-> {:source-store source-store
+                                        :node-ids (:node opts)}
+                                       (assoc-cli-show-private opts))]
                    (if (:write opts)
                      (let [argv (or cmd-argv (synth-cmd/load-user-synth-cmd))
                            argv-res (synth-cmd/validate-argv argv)]
                        (if (result/err? argv-res)
                          (error-response fmt (:errors argv-res))
-                         (let [runner (synth-cmd/make-runner (:value argv-res))
+                         (let [cfg-res (defaults/resolve-config (:defaults raw-project))
+                               synth-cfg (when (result/ok? cfg-res) (:synthesis (:value cfg-res)))
+                               runner (synth-cmd/make-runner
+                                       (:value argv-res)
+                                       (cond-> {}
+                                         (:timeout_seconds synth-cfg)
+                                         (assoc :timeout-seconds (:timeout_seconds synth-cfg))
+                                         (:max_stdout_bytes synth-cfg)
+                                         (assoc :max-stdout-bytes (:max_stdout_bytes synth-cfg))))
                                lock-res (api/synth-lock raw-project
                                                         (assoc common-opts
                                                                :synthesizer runner
@@ -476,7 +565,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "pairs") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -484,7 +573,7 @@
                (if (result/err? loaded-res)
                  (error-response fmt (:errors loaded-res))
                  (let [res (api/pairs (:raw-project (:value loaded-res))
-                                      {:show-private (boolean (:show-private opts))})]
+                                      (assoc-cli-show-private {} opts))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [v (:value res)]
@@ -502,7 +591,7 @@
       (let [opts (:value opts-res)
             fmt (:format opts)]
         (if (:help opts)
-          {:exit exit-ok :out (usage-text) :err ""}
+          {:exit exit-ok :out (subcommand-usage-text "provenance") :err ""}
           (run-handler-with-fmt
            fmt
            (fn []
@@ -511,9 +600,9 @@
                  (error-response fmt (:errors loaded-res))
                  (let [query-kw (keyword (:query opts))
                        res (api/provenance (:raw-project (:value loaded-res))
-                                           (cond-> {:query query-kw
-                                                    :show-private (boolean (:show-private opts))}
-                                             (some? (:target opts)) (assoc :target (:target opts))))]
+                                           (-> {:query query-kw}
+                                               (assoc-cli-show-private opts)
+                                               (cond-> (some? (:target opts)) (assoc :target (:target opts)))))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [v (:value res)]
@@ -530,7 +619,7 @@
   (let [[sub & rest-args] raw-args]
     (cond
       (or (= "-h" sub) (= "--help" sub))
-      {:exit exit-ok :out (usage-text) :err ""}
+      {:exit exit-ok :out (subcommand-usage-text "schema-export") :err ""}
 
       (not= "export" sub)
       (error-response "human" [(result/error :cli/unknown-subcommand
@@ -542,7 +631,7 @@
           (error-response "human" (:errors opts-res))
           (let [opts (:value opts-res)]
             (if (:help opts)
-              {:exit exit-ok :out (usage-text) :err ""}
+              {:exit exit-ok :out (subcommand-usage-text "schema-export") :err ""}
               (let [schemas (:value (api/export-schemas))]
                 (if-let [out-dir (:out opts)]
                   (let [write-res (fs/write-outputs-atomically! out-dir schemas)]

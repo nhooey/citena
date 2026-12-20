@@ -12,9 +12,9 @@ drift:
   watch_gaps: true
 emit:
   drift_report_filename: drift-report.json
-  primary_filename: OUTPUT.md
-  provenance_filename: PROVENANCE.json
-  rationale_filename: RATIONALE.md
+  primary_filename: output.md
+  provenance_filename: provenance.json
+  rationale_filename: rationale.md
   schemas_dir: schemas
 limits:
   max_ast_nodes: 200000
@@ -36,6 +36,7 @@ schema:
     - ir
     - synth-lock
     - provenance
+    - watch
 synthesis:
   lock_path: synth.lock.json
   max_stdout_bytes: 16777216

@@ -984,3 +984,136 @@
                                   (:citations node)))))
                      (sort (keys nodes)))]
      (privacy/redact-provenance {:pairs pairs} opts))))
+
+(defn unused-witnesses
+  "Returns a deterministic sorted vector of `{:source_id :witness_id :kind :witness}`
+  entries for `sources.yaml` entries unreferenced by any node `:citations`,
+  `:source_id`, `:witness_id`, `:traces_to`, `:witness_ids`,
+  `:rejected_alternatives`, observation ledgers, or synthesis locks, redacted
+  through `citena.privacy/redact-provenance` unless `:show-private true`.
+
+  Options:
+  - `:ledgers` — sequence of observation ledger maps whose `:entries` `:witness_ids` count as live references.
+  - `:extra-citations` — sequence of document-level citation maps whose `:source_id` values count as live references.
+  - `:extra-source-ids` — sequence of additional referenced source IDs.
+  - `:extra-witness-ids` — sequence of additional referenced witness IDs.
+  - `:show-private` — disable private witness redaction when true."
+  ([graph]
+   (unused-witnesses graph {}))
+  ([graph opts]
+   (let [{:keys [sources nodes locks]} (index-graph graph)
+         all-ledgers (concat (when (sequential? (:ledgers graph)) (:ledgers graph))
+                             (when (sequential? (:ledgers opts)) (:ledgers opts)))
+         referenced-sources
+         (into #{}
+               (concat (for [node (vals nodes)
+                             c (:citations node)
+                             :let [sid (:source_id c)]
+                             :when (some? sid)]
+                         sid)
+                       (keep :source_id (vals nodes))
+                       (keep :source_id (:extra-citations opts))
+                       (remove nil? (:extra-source-ids opts))
+                       (for [node (vals nodes)
+                             t (node-trace-targets node)]
+                         t)
+                       (for [lock (vals locks)
+                             :when (map? lock)
+                             sid (concat (:source_ids lock)
+                                         (:sources lock)
+                                         (:traces_to lock)
+                                         (keep :source_id (:citations lock)))
+                             :when (some? sid)]
+                         sid)))
+         referenced-witnesses
+         (into #{}
+               (concat (for [node (vals nodes)
+                             wid (concat (:witness_ids node)
+                                         (when-let [w (:witness_id node)] [w])
+                                         (node-trace-targets node)
+                                         (mapcat :witness_ids (:rejected_alternatives node)))
+                             :when (some? wid)]
+                         wid)
+                       (for [ledger all-ledgers
+                             :when (map? ledger)
+                             entry (:entries ledger)
+                             wid (:witness_ids entry)
+                             :when (some? wid)]
+                         wid)
+                       (remove nil? (:extra-witness-ids opts))
+                       (for [lock (vals locks)
+                             :when (map? lock)
+                             wid (concat (:witness_ids lock)
+                                         (:witnesses lock)
+                                         (:traces_to lock))
+                             :when (some? wid)]
+                         wid)))
+         unused (into []
+                      (keep (fn [sid]
+                              (let [entry (get sources sid)
+                                    w (:witness entry)
+                                    wid (:witness_id w)]
+                                (when-not (or (contains? referenced-sources sid)
+                                              (and (some? wid)
+                                                   (contains? referenced-witnesses wid)))
+                                  (cond-> {:source_id sid}
+                                    (some? wid) (assoc :witness_id wid)
+                                    (some? (:kind w)) (assoc :kind (:kind w))
+                                    (some? w) (assoc :witness w))))))
+                      (sort (keys sources)))]
+     (privacy/redact-provenance unused opts))))
+
+(defn- non-public-witness-reason
+  [witness]
+  (when (map? witness)
+    (let [vis (:visibility witness)]
+      (cond
+        (= :local_file (:kind witness))
+        "local_file witness is forbidden under --public-only"
+
+        (true? (:private witness))
+        "witness marked private: true is forbidden under --public-only"
+
+        (true? (:copyrighted witness))
+        "witness marked copyrighted: true is forbidden under --public-only"
+
+        (and (some? vis)
+             (not= :public vis))
+        (str "witness visibility "
+             (if (keyword? vis) (name vis) (str vis))
+             " is forbidden under --public-only")
+
+        :else nil))))
+
+(defn check-public-only
+  "Validates that every witness in `graph` (`:sources` and top-level `:witnesses`)
+  is public (rejecting `local_file`, `private: true`, `copyrighted: true`, and
+  non-`public` `:visibility`), returning a `citena.result` envelope."
+  [graph]
+  (let [{:keys [sources top-witnesses]} (index-graph graph)
+        source-wids (into #{}
+                          (keep #(get-in % [:witness :witness_id]))
+                          (vals sources))
+        src-errs (into []
+                       (keep (fn [sid]
+                               (let [w (get-in sources [sid :witness])]
+                                 (when-let [reason (non-public-witness-reason w)]
+                                   (result/error :policy/non-public-witness
+                                                 (str "Source " sid
+                                                      (when-let [wid (:witness_id w)] (str " (witness " wid ")"))
+                                                      ": " reason)
+                                                 [:sources sid :witness])))))
+                       (sort (keys sources)))
+        top-errs (into []
+                       (keep (fn [wid]
+                               (when-not (contains? source-wids wid)
+                                 (let [w (get top-witnesses wid)]
+                                   (when-let [reason (non-public-witness-reason w)]
+                                     (result/error :policy/non-public-witness
+                                                   (str "Witness " wid ": " reason)
+                                                   [:witnesses wid]))))))
+                       (sort (keys top-witnesses)))
+        all-errs (into src-errs top-errs)]
+    (if (seq all-errs)
+      (result/errors all-errs)
+      (result/ok graph))))

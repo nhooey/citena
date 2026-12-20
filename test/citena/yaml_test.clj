@@ -84,11 +84,30 @@
       (is (= "https://json-schema.org/draft/2020-12/schema"
              (get-in (:value base-res) [:schema :draft])))
       (let [merged (defaults/resolve-config {:anchor {:match_mode "rendered_text"}
-                                             :drift {:fail_on ["quote_drift"]}})]
+                                             :drift {:fail_on ["context-drift"]}})]
         (is (result/ok? merged))
         (is (= "rendered_text" (get-in (:value merged) [:anchor :match_mode])))
         (is (= 0 (get-in (:value merged) [:anchor :max_aliases])))
-        (is (= ["quote_drift"] (get-in (:value merged) [:drift :fail_on])))))))
+        (is (= ["context-drift"] (get-in (:value merged) [:drift :fail_on]))))))
+
+  (testing "accepts string-keyed YAML overrides and fails closed on unknown or malformed config keys"
+    (let [ok-res (defaults/resolve-config {"drift" {"strict" false
+                                                    "fail_on" ["ambient-update" "quote-drift"]}
+                                           "privacy" {"show_private" true}})
+          unknown-sec (defaults/resolve-config {"bogus" {"x" 1}})
+          unknown-field (defaults/resolve-config {"drift" {"strcit" false}})
+          bad-type (defaults/resolve-config {"drift" {"strict" "yes"}})
+          bad-fail-on (defaults/resolve-config {"drift" {"fail_on" ["quote_drift"]}})
+          non-map (defaults/resolve-config ["not-a-map"])]
+      (is (result/ok? ok-res))
+      (is (false? (get-in (:value ok-res) [:drift :strict])))
+      (is (true? (get-in (:value ok-res) [:privacy :show_private])))
+      (is (= :defaults/unknown-key (-> unknown-sec :errors first :code)))
+      (is (= :defaults/unknown-key (-> unknown-field :errors first :code)))
+      (is (= [:drift :strcit] (-> unknown-field :errors first :path)))
+      (is (= :defaults/invalid-value (-> bad-type :errors first :code)))
+      (is (= :defaults/invalid-value (-> bad-fail-on :errors first :code)))
+      (is (= :defaults/invalid-override (-> non-map :errors first :code))))))
 
 (deftest yaml-bootstrap-defaults-parity-test
   (testing "yaml bootstrap security defaults match resources/citena/defaults.yaml"

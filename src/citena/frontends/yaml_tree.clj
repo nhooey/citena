@@ -1,15 +1,13 @@
 (ns citena.frontends.yaml-tree
   "Hybrid B authoring frontend (YAML 1.2 rule tree + Markdown micro-template
-  bodies) lowering strictly via `citena.yaml` and `citena.markdown` into
-  canonical `citena.ir` documents."
+  bodies) lowering strictly via `citena.yaml`, `citena.schema`, and
+  `citena.markdown` into canonical `citena.ir` documents."
   (:require
    [citena.ir :as ir]
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.yaml :as yaml]))
-
-(def ^:private keyword-enum-fields
-  [:kind :disposition :origin :verification_status])
 
 (defn- coerce-keyword
   [v]
@@ -18,46 +16,14 @@
     (string? v) (keyword v)
     :else v))
 
-(defn- normalize-reason
-  [r]
-  (if (map? r)
-    (cond-> r
-      (contains? r :audience) (update :audience coerce-keyword))
-    r))
-
-(defn- normalize-rejected-alt
-  [alt]
-  (if (map? alt)
-    (cond-> alt
-      (vector? (:reasons alt)) (update :reasons #(mapv normalize-reason %)))
-    alt))
-
-(defn- normalize-container
-  [c]
-  (if (map? c)
-    (cond-> c
-      (contains? c :kind) (update :kind coerce-keyword))
-    c))
-
-(defn- normalize-span
-  [s]
-  (if (map? s)
-    (cond-> s
-      (contains? s :match_mode) (update :match_mode coerce-keyword))
-    s))
-
-(defn- normalize-citation
-  [c]
-  (if (map? c)
-    (cond-> c
-      (contains? c :mode) (update :mode coerce-keyword)
-      (contains? c :disposition) (update :disposition coerce-keyword)
-      (contains? c :origin) (update :origin coerce-keyword)
-      (contains? c :verification_status) (update :verification_status coerce-keyword)
-      (vector? (:reasons c)) (update :reasons #(mapv normalize-reason %))
-      (map? (:container c)) (update :container normalize-container)
-      (map? (:span c)) (update :span normalize-span))
-    c))
+(defn- keywordize-shallow
+  [m]
+  (if (map? m)
+    (reduce-kv (fn [acc k v]
+                 (assoc acc (if (string? k) (keyword k) k) v))
+               {}
+               m)
+    m))
 
 (defn- infer-node-kind
   [node]
@@ -77,20 +43,12 @@
   [raw-node inherited parser]
   (if-not (map? raw-node)
     (result/ok raw-node)
-    (let [kind (infer-node-kind raw-node)
-          base (cond-> (reduce (fn [acc k]
-                                 (if (contains? acc k)
-                                   (update acc k coerce-keyword)
-                                   acc))
-                               raw-node
-                               keyword-enum-fields)
+    (let [node (keywordize-shallow raw-node)
+          kind (infer-node-kind node)
+          base (cond-> node
                  (some? kind) (assoc :kind kind)
-                 (vector? (:reasons raw-node))
-                 (update :reasons #(mapv normalize-reason %))
-                 (vector? (:rejected_alternatives raw-node))
-                 (update :rejected_alternatives #(mapv normalize-rejected-alt %))
-                 (vector? (:citations raw-node))
-                 (update :citations #(mapv normalize-citation %)))
+                 (contains? node :origin) (update :origin coerce-keyword)
+                 (contains? node :verification_status) (update :verification_status coerce-keyword))
           with-inherited (cond-> base
                            (and (not (contains? base :origin))
                                 (some? (:origin inherited)))
@@ -142,11 +100,11 @@
 (defn lower
   "Lowers a parsed Hybrid B map into a validated canonical `citena.ir` document.
 
-  Applies strict keyword normalization for schema enums, minimal-boilerplate
-  defaults (`:schema_version 1`, `:kind :section`/`:prose`, empty `:children`),
-  top-down inheritance (`:origin`, `:verification_status`, `:tags`), AST-safe
-  `{{ref:id}}` slot extraction, duplicate-ID detection, dangling-slot rejection,
-  and inline hash/reason leakage checks."
+  Applies schema-driven keyword/enum decoding via `citena.schema/decode`,
+  minimal-boilerplate defaults (`:schema_version 1`, `:kind :section`/`:prose`,
+  empty `:children`), top-down inheritance (`:origin`, `:verification_status`,
+  `:tags`), AST-safe `{{ref:id}}` slot extraction, duplicate-ID detection,
+  dangling-slot rejection, and inline hash/reason leakage checks."
   ([raw-doc]
    (lower raw-doc {}))
   ([raw-doc {:keys [leaf-handlers extension-keys known-refs parser]
@@ -154,42 +112,47 @@
    (if-not (map? raw-doc)
      (result/err :yaml-tree/invalid-document
                  "Hybrid B YAML root must be a mapping")
-     (let [doc-inherited (cond-> {}
-                           (contains? raw-doc :origin)
-                           (assoc :origin (coerce-keyword (:origin raw-doc)))
-                           (contains? raw-doc :verification_status)
-                           (assoc :verification_status (coerce-keyword (:verification_status raw-doc)))
-                           (vector? (:tags raw-doc))
-                           (assoc :tags (:tags raw-doc)))
-           stripped-doc (dissoc raw-doc :origin :verification_status)
-           normalized-doc (cond-> stripped-doc
-                            (not (contains? stripped-doc :schema_version))
-                            (assoc :schema_version 1)
+     (result/bind
+      (ir/validate-leaf-handlers leaf-handlers)
+      (fn [_]
+        (let [doc (keywordize-shallow raw-doc)
+              doc-inherited (cond-> {}
+                              (contains? doc :origin)
+                              (assoc :origin (coerce-keyword (:origin doc)))
+                              (contains? doc :verification_status)
+                              (assoc :verification_status (coerce-keyword (:verification_status doc)))
+                              (vector? (:tags doc))
+                              (assoc :tags (:tags doc)))
+              stripped-doc (dissoc doc :origin :verification_status)
+              normalized-doc (cond-> stripped-doc
+                               (not (contains? stripped-doc :schema_version))
+                               (assoc :schema_version 1)
 
-                            (vector? (:citations stripped-doc))
-                            (update :citations #(mapv normalize-citation %))
-
-                            (not (contains? stripped-doc :nodes))
-                            (assoc :nodes []))]
-       (if-not (vector? (:nodes normalized-doc))
-         (result/err :yaml-tree/invalid-nodes
-                     "Hybrid B YAML :nodes must be a sequence"
-                     [:nodes])
-         (result/bind
-          (result/collect
-           (map-indexed (fn [idx node]
-                          (result/map-error-path
-                           (lower-node node doc-inherited parser)
-                           [:nodes idx]))
-                        (:nodes normalized-doc)))
-          (fn [lowered-nodes]
-            (let [ir-doc (assoc normalized-doc :nodes lowered-nodes)]
-              (ir/validate ir-doc {:leaf-handlers leaf-handlers
-                                   :extension-keys extension-keys
-                                   :known-refs known-refs
-                                   :validate-slots? true
-                                   :check-leakage? true
-                                   :parser parser})))))))))
+                               (not (contains? stripped-doc :nodes))
+                               (assoc :nodes []))]
+          (if-not (vector? (:nodes normalized-doc))
+            (result/err :yaml-tree/invalid-nodes
+                        "Hybrid B YAML :nodes must be a sequence"
+                        [:nodes])
+            (result/bind
+             (result/collect
+              (map-indexed (fn [idx node]
+                             (result/map-error-path
+                              (lower-node node doc-inherited parser)
+                              [:nodes idx]))
+                           (:nodes normalized-doc)))
+             (fn [lowered-nodes]
+               (let [reg (ir/extend-registry {:leaf-handlers leaf-handlers
+                                              :extension-keys (set (or extension-keys #{}))})
+                     ir-doc (schema/decode :citena/IrDocument
+                                           (assoc normalized-doc :nodes lowered-nodes)
+                                           {:registry reg})]
+                 (ir/validate ir-doc {:leaf-handlers leaf-handlers
+                                      :extension-keys extension-keys
+                                      :known-refs known-refs
+                                      :validate-slots? true
+                                      :check-leakage? true
+                                      :parser parser})))))))))))
 
 (defn parse-string
   "Parses a Hybrid B YAML 1.2 document string strictly via `citena.yaml` and

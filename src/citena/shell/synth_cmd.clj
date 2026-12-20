@@ -8,11 +8,12 @@
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
+   [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
    [clojure.string :as string])
   (:import
    (java.io ByteArrayOutputStream IOException InputStream)
-   (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)
+   (java.nio.charset StandardCharsets)
    (java.util List Map)
    (java.util.concurrent TimeUnit)))
 
@@ -95,18 +96,6 @@
                 (when (and (not exceeded?) on-exceed)
                   (on-exceed))
                 (recur retained true)))))))))
-
-(defn- decode-utf8-strict
-  [^bytes bs]
-  (try
-    (let [decoder (-> StandardCharsets/UTF_8
-                      (.newDecoder)
-                      (.onMalformedInput CodingErrorAction/REPORT)
-                      (.onUnmappableCharacter CodingErrorAction/REPORT))]
-      (result/ok (.toString (.decode decoder (java.nio.ByteBuffer/wrap bs)))))
-    (catch CharacterCodingException ex
-      (result/err :synth/invalid-utf8
-                  (str "Synthesizer stdout is not valid UTF-8: " (.getMessage ex))))))
 
 (defn- apply-env-allowlist!
   [^Map proc-env source-env allowlist]
@@ -226,7 +215,9 @@
                                          (when (seq err-text) (str ": " err-text)))))
 
                       :else
-                      (decode-utf8-strict (:bytes stdout-res))))))
+                      (utf8/decode-strict (:bytes stdout-res)
+                                          {:error-code :synth/invalid-utf8
+                                           :error-prefix "Synthesizer stdout is not valid UTF-8"})))))
               (catch IOException ex
                 (result/err :synth/command-failed
                             (str "Failed to start synthesizer command: " (.getMessage ex))))

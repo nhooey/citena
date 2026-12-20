@@ -209,7 +209,60 @@
                                         :watch [{:source_id "s" :patterns ["**/*.md"] :pinned-paths #{}}]
                                         :source-inventory {"s" {"new.md" "x"}}})]
       (is (= 1 (count gaps)))
-      (is (empty? (:watch_gaps report))))))
+      (is (empty? (:watch_gaps report)))))
+
+  (testing "handles multi-globstar, brace alternations, brace-nested globstars, and snake_case watch entries"
+    (let [gaps (drift/detect-watch-gaps
+                [{:source_id "s"
+                  :patterns ["docs/**/*.{md,txt}"
+                             "a/**/b/**/c/**/d/**/e/**/f/**/*.md"
+                             "{x/**/y,z}/*.md"
+                             "{**/top,alt}/*.txt"]
+                  :pinned_paths ["docs/pinned.md"]
+                  :pinned_hashes {"docs/pinned.md" (hash/sha256-string "same")}}]
+                {"s" {"docs/pinned.md" "same"
+                      "docs/root.md" "a"
+                      "docs/deep/nested/file.txt" "b"
+                      "a/b/c/d/e/f/leaf.md" "c"
+                      "a/1/b/2/c/3/d/4/e/5/f/6/leaf.md" "d"
+                      "x/y/hit.md" "e"
+                      "x/mid/y/hit.md" "f"
+                      "top/direct.txt" "g"
+                      "sub/top/nested.txt" "h"}})]
+      (is (= #{"docs/root.md"
+               "docs/deep/nested/file.txt"
+               "a/b/c/d/e/f/leaf.md"
+               "a/1/b/2/c/3/d/4/e/5/f/6/leaf.md"
+               "x/y/hit.md"
+               "x/mid/y/hit.md"
+               "top/direct.txt"
+               "sub/top/nested.txt"}
+             (set (map :path gaps))))))
+
+  (testing "combines 5+ top-level globstars with multiple brace-nested globstars without burning budget"
+    (let [pattern "a/**/b/**/c/**/d/**/e/**/{x/**/y,z}/{p/**/q,r}.md"
+          gaps (drift/detect-watch-gaps
+                [{:source_id "s"
+                  :patterns [pattern]
+                  :pinned_paths []}]
+                {"s" {"a/b/c/d/e/x/y/p/q.md" "v1"
+                      "a/1/b/2/c/3/d/4/e/5/x/mid/y/p/mid/q.md" "v2"
+                      "a/b/c/d/e/z/r.md" "v3"
+                      "a/b/c/d/e/x/y/other.txt" "skip"}})]
+      (is (= #{"a/b/c/d/e/x/y/p/q.md"
+               "a/1/b/2/c/3/d/4/e/5/x/mid/y/p/mid/q.md"
+               "a/b/c/d/e/z/r.md"}
+             (set (map :path gaps))))))
+
+  (testing "validate-glob-pattern rejects malformed globs and detect-watch-gaps stays safe"
+    (doseq [bad ["docs/[unclosed.md" "{a,b" "{a,{b,c}}"]]
+      (let [res (drift/validate-glob-pattern bad)]
+        (is (result/err? res) (pr-str bad))
+        (is (= :watch/invalid-glob (-> res :errors first :code)) (pr-str bad))))
+    (is (result/ok? (drift/validate-glob-pattern "docs/**/*.{md,txt}")))
+    (is (empty? (drift/detect-watch-gaps
+                 [{:source_id "s" :patterns ["docs/[unclosed.md"] :pinned_paths []}]
+                 {"s" {"docs/a.md" "x"}})))))
 
 (deftest drift-error-paths-and-copyrighted-redaction-test
   (let [path-placeholder (:redacted_path_placeholder (defaults/section :privacy))

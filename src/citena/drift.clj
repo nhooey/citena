@@ -16,7 +16,8 @@
    [clojure.string :as string])
   (:import
    (com.github.difflib DiffUtils UnifiedDiffUtils)
-   (java.nio.file FileSystems Path)))
+   (java.nio.file FileSystems Path PathMatcher)
+   (java.util.regex PatternSyntaxException)))
 
 (def classification-table
   "Maps `[file-match? container-exact-match? container-norm-match? quote-match?]`
@@ -346,49 +347,149 @@
   ^Path [^String p]
   (.getPath (FileSystems/getDefault) (string/replace p "\\" "/") (into-array String [])))
 
-(defn- single-step-glob-variants
-  [^String cur]
-  (let [prefix-variant (when (string/starts-with? cur "**/")
-                         [(subs cur 3)])
-        mid-variants (loop [from 0
-                            acc []]
-                       (let [idx (.indexOf cur "/**/" (int from))]
-                         (if (neg? idx)
-                           acc
-                           (recur (inc idx)
-                                  (conj acc (str (subs cur 0 idx)
-                                                 "/"
-                                                 (subs cur (+ idx 4))))))))]
-    (concat prefix-variant mid-variants)))
-
 (def ^:private max-glob-variants 32)
 
 (defn- collapse-repeated-globstars
   [^String pattern]
-  (string/replace pattern #"(/\*\*){2,}/" "/**/"))
+  (-> pattern
+      (string/replace #"^(\*\*/){2,}" "**/")
+      (string/replace #"(/\*\*){2,}/" "/**/")))
 
-(defn- glob-variants
-  "Expands `**/` segments (collapsing repeated globstars and bounding output)
-  so zero-or-more directory matching aligns with standard glob semantics under
-  Java NIO `PathMatcher`."
+(defn- rewrite-top-level-globstars
+  "Rewrites `**/` segments outside `{...}` brace groups into Java NIO `{**/,}`
+  alternations so zero-or-more directories compile to a single `PathMatcher`."
   [^String pattern]
-  (let [normalized-pattern (collapse-repeated-globstars pattern)]
-    (loop [pending [normalized-pattern]
-           seen #{normalized-pattern}]
-      (if (or (empty? pending) (>= (count seen) max-glob-variants))
-        (vec seen)
-        (let [cur (first pending)
-              budget (- max-glob-variants (count seen))
-              fresh (take budget (remove seen (single-step-glob-variants cur)))]
-          (recur (into (subvec pending 1) fresh)
-                 (into seen fresh)))))))
+  (let [len (.length pattern)
+        sb (StringBuilder. (+ len 16))]
+    (loop [idx 0
+           brace-depth 0
+           in-class? false]
+      (if (< idx len)
+        (let [ch (.charAt pattern idx)]
+          (cond
+            (and (= ch \\) (< (inc idx) len))
+            (do
+              (.append sb ch)
+              (.append sb (.charAt pattern (inc idx)))
+              (recur (+ idx 2) brace-depth in-class?))
 
-(defn- glob-matches?
-  [^String pattern ^String path]
+            in-class?
+            (do
+              (.append sb ch)
+              (recur (inc idx) brace-depth (not= ch \])))
+
+            (= ch \[)
+            (do
+              (.append sb ch)
+              (recur (inc idx) brace-depth true))
+
+            (= ch \{)
+            (do
+              (.append sb ch)
+              (recur (inc idx) (inc brace-depth) false))
+
+            (= ch \})
+            (do
+              (.append sb ch)
+              (recur (inc idx) (max 0 (dec brace-depth)) false))
+
+            (and (zero? brace-depth)
+                 (.startsWith pattern "**/" idx)
+                 (or (zero? idx)
+                     (= \/ (.charAt pattern (dec idx)))))
+            (do
+              (.append sb "{**/,}")
+              (recur (+ idx 3) brace-depth false))
+
+            :else
+            (do
+              (.append sb ch)
+              (recur (inc idx) brace-depth false))))
+        (.toString sb)))))
+
+(defn- single-step-brace-nested-globstars
+  "Emits single-step variants dropping each `**/` segment strictly inside a
+  `{...}` brace group (`brace-depth > 0`), ignoring backslash escapes, `[...]`
+  character classes, and top-level (`brace-depth == 0`) `**/` segments."
+  [^String cur]
+  (let [len (.length cur)]
+    (loop [idx 0
+           brace-depth 0
+           in-class? false
+           acc []]
+      (if (< idx len)
+        (let [ch (.charAt cur idx)]
+          (cond
+            (and (= ch \\) (< (inc idx) len))
+            (recur (+ idx 2) brace-depth in-class? acc)
+
+            in-class?
+            (recur (inc idx) brace-depth (not= ch \]) acc)
+
+            (= ch \[)
+            (recur (inc idx) brace-depth true acc)
+
+            (= ch \{)
+            (recur (inc idx) (inc brace-depth) false acc)
+
+            (= ch \})
+            (recur (inc idx) (max 0 (dec brace-depth)) false acc)
+
+            (and (pos? brace-depth)
+                 (.startsWith cur "**/" idx)
+                 (pos? idx)
+                 (#{\/ \{ \,} (.charAt cur (dec idx))))
+            (recur (+ idx 3)
+                   brace-depth
+                   false
+                   (conj acc (str (subs cur 0 idx) (subs cur (+ idx 3)))))
+
+            :else
+            (recur (inc idx) brace-depth false acc)))
+        acc))))
+
+(defn- expand-brace-nested-globstars
+  [^String pattern]
+  (loop [pending [pattern]
+         seen #{pattern}]
+    (if (or (empty? pending) (>= (count seen) max-glob-variants))
+      (vec seen)
+      (let [cur (first pending)
+            budget (- max-glob-variants (count seen))
+            fresh (take budget (remove seen (single-step-brace-nested-globstars cur)))]
+        (recur (into (subvec pending 1) fresh)
+               (into seen fresh))))))
+
+(defn- compile-glob-matchers
+  [^String pattern]
   (let [fs (FileSystems/getDefault)
-        normalized (normalize-glob-path path)]
-    (boolean (some #(.matches (.getPathMatcher fs (str "glob:" %)) normalized)
-                   (glob-variants pattern)))))
+        collapsed (collapse-repeated-globstars pattern)
+        expanded (expand-brace-nested-globstars collapsed)
+        variants (mapv rewrite-top-level-globstars expanded)]
+    (mapv #(.getPathMatcher fs (str "glob:" %)) variants)))
+
+(defn validate-glob-pattern
+  "Validates a watch glob `pattern` against Java NIO `PathMatcher` syntax,
+  returning `{:ok true :value pattern}` or a structured `:watch/invalid-glob`
+  error on malformed glob syntax."
+  [pattern]
+  (if-not (and (string? pattern) (pos? (count pattern)))
+    (result/err :watch/invalid-glob "Watch glob pattern must be a non-empty string")
+    (try
+      (compile-glob-matchers pattern)
+      (result/ok pattern)
+      (catch PatternSyntaxException ex
+        (result/err :watch/invalid-glob
+                    (str "Invalid watch glob pattern " (pr-str pattern) ": " (.getMessage ex)))))))
+
+(defn- compile-glob
+  [^String pattern]
+  (try
+    (let [matchers (compile-glob-matchers pattern)]
+      (fn [^Path normalized-path]
+        (boolean (some #(.matches ^PathMatcher % normalized-path) matchers))))
+    (catch PatternSyntaxException _
+      (constantly false))))
 
 (defn- entry-sha256
   [v]
@@ -403,18 +504,25 @@
   untriaged `:added` and `:modified` files not yet pinned.
 
   Each watch entry is `{:source_id ... :patterns [\"docs/**/*.md\"]
-  :pinned-paths #{\"docs/a.md\"} :pinned-hashes {\"docs/a.md\" \"sha256:...\"}}`.
+  :pinned_paths [\"docs/a.md\"] :pinned_hashes {\"docs/a.md\" \"sha256:...\"}}`
+  (also accepting Clojure-idiomatic `:pinned-paths` and `:pinned-hashes` keys).
   `inventories` maps `source_id` -> `{path bytes-or-string-or-sha256}`."
   [watch-entries inventories]
   (->> watch-entries
-       (mapcat (fn [{:keys [source_id patterns pinned-paths pinned-hashes]}]
-                 (let [inv (get inventories source_id {})
+       (mapcat (fn [entry]
+                 (let [source_id (:source_id entry)
+                       patterns (:patterns entry)
+                       pinned-paths (or (:pinned_paths entry) (:pinned-paths entry))
+                       pinned-hashes (or (:pinned_hashes entry) (:pinned-hashes entry))
+                       inv (get inventories source_id {})
                        pinned-set (set (if (seq pinned-paths)
                                          pinned-paths
-                                         (keys pinned-hashes)))]
+                                         (keys pinned-hashes)))
+                       compiled (mapv (fn [pat] [pat (compile-glob pat)]) patterns)]
                    (for [[path content] inv
-                         pattern patterns
-                         :when (glob-matches? pattern path)
+                         :let [norm-path (normalize-glob-path path)]
+                         [pattern matcher] compiled
+                         :when (matcher norm-path)
                          :let [current-sha (entry-sha256 content)
                                pinned-sha (get pinned-hashes path)
                                change (cond

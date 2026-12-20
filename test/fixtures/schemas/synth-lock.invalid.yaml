@@ -1,0 +1,10 @@
+schema_version: 1
+entries:
+  summary-1:
+    node_id: summary-1
+    input_hash: not-a-sha
+    prompt_hash: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    config_hash: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    output_hash: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    output: Locked output.
+    extra_field: true

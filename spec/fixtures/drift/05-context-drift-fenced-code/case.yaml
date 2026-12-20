@@ -1,0 +1,10 @@
+sources_dir: sources
+expected_rewrap_only: false
+mode: both
+expected_drift_status: context-drift
+expected_exit: 0
+strict_expected_exit: 1
+kind: verify
+strict: false
+source_id: policy
+expected_reason: semantic-edit

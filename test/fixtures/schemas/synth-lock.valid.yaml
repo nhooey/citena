@@ -1,0 +1,17 @@
+schema_version: 1
+entries:
+  summary-1:
+    output_hash: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    input_hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    prompt_hash: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    output: Locked synthesized prose.
+    model: example-model-1
+    params:
+      temperature: 0
+    node_id: summary-1
+    config_hash: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    redacted: true
+    input_ids:
+      - rule-1
+    witness_ids:
+      - w-local

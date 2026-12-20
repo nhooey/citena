@@ -6,11 +6,12 @@
    [citena.defaults :as defaults]
    [citena.emit :as emit]
    [citena.result :as result]
+   [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
    [clojure.string :as string])
   (:import
    (java.io IOException)
-   (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)
+   (java.nio.charset StandardCharsets)
    (java.nio.file AtomicMoveNotSupportedException CopyOption Files LinkOption NoSuchFileException Path StandardCopyOption)
    (java.nio.file.attribute FileAttribute)
    (java.util Arrays)))
@@ -50,14 +51,9 @@
                        (str "File exceeds max_file_bytes (" limit "): " file-path))
 
            :else
-           (let [raw-bytes (Files/readAllBytes p)
-                 decoder (-> StandardCharsets/UTF_8
-                             (.newDecoder)
-                             (.onMalformedInput CodingErrorAction/REPORT)
-                             (.onUnmappableCharacter CodingErrorAction/REPORT))]
-             (result/ok (.toString (.decode decoder (java.nio.ByteBuffer/wrap raw-bytes)))))))
-       (catch CharacterCodingException ex
-         (result/err :fs/invalid-utf8 (str "Invalid UTF-8 in " file-path ": " (.getMessage ex))))
+           (utf8/decode-strict (Files/readAllBytes p)
+                               {:error-code :fs/invalid-utf8
+                                :error-prefix (str "Invalid UTF-8 in " file-path)})))
        (catch IOException ex
          (result/err :fs/io-error (str "Failed to read " file-path ": " (.getMessage ex))))))))
 
@@ -104,86 +100,6 @@
             :content content
             :json? is-json?
             :label label}))))))
-
-(defn read-project-dir
-  "Reads project manifests from `project-dir` (or explicit flag overrides)
-  into a raw project map suitable for `citena.api/load-project`."
-  [project-dir {:keys [sources citations document ledgers lock watch]}]
-  (let [dir (or project-dir ".")
-        sources-res (load-optional-raw sources dir ["sources.yaml" "sources.yml" "sources.json"] :sources)
-        citations-res (load-optional-raw citations dir ["citations.yaml" "citations.yml" "citations.json"] :citations)
-        document-res (load-optional-raw document dir ["document.yaml" "document.yml" "ir.yaml" "ir.yml" "ir.json"] :document)
-        lock-res (load-optional-raw lock dir ["synth.lock.json"] :synth-lock)
-        watch-res (load-optional-raw watch dir ["watch.yaml" "watch.yml" "watch.json"] :watch)
-        ledger-paths (cond
-                       (seq ledgers) (vec ledgers)
-                       (existing-file dir ["ledger.yaml" "ledger.yml" "ledger.json"])
-                       [(existing-file dir ["ledger.yaml" "ledger.yml" "ledger.json"])]
-                       :else [])
-        ledgers-res (result/collect
-                     (map (fn [lp]
-                            (let [is-json? (string/ends-with? (string/lower-case lp) ".json")]
-                              (if is-json?
-                                (read-json-file lp)
-                                (read-utf8-file lp))))
-                          ledger-paths))
-        errs (vec (concat (when (result/err? sources-res) (:errors sources-res))
-                          (when (result/err? citations-res) (:errors citations-res))
-                          (when (result/err? document-res) (:errors document-res))
-                          (when (result/err? lock-res) (:errors lock-res))
-                          (when (result/err? watch-res) (:errors watch-res))
-                          (when (result/err? ledgers-res) (:errors ledgers-res))))]
-    (if (seq errs)
-      (result/errors errs)
-      (let [src (:value sources-res)
-            cit (:value citations-res)
-            doc (:value document-res)
-            lck (:value lock-res)
-            wt (:value watch-res)
-            l-vals (:value ledgers-res)
-            parsed-src (when src
-                         (if (:json? src)
-                           (read-json-file (:path src))
-                           (result/ok nil)))
-            parsed-cit (when cit
-                         (if (:json? cit)
-                           (read-json-file (:path cit))
-                           (result/ok nil)))
-            parsed-doc (when doc
-                         (if (:json? doc)
-                           (read-json-file (:path doc))
-                           (result/ok nil)))
-            parsed-watch (when wt
-                           (if (:json? wt)
-                             (read-json-file (:path wt))
-                             (yaml/parse-string (:content wt))))
-            parse-errs (vec (concat (when (and parsed-src (result/err? parsed-src)) (:errors parsed-src))
-                                    (when (and parsed-cit (result/err? parsed-cit)) (:errors parsed-cit))
-                                    (when (and parsed-doc (result/err? parsed-doc)) (:errors parsed-doc))
-                                    (when (and parsed-watch (result/err? parsed-watch)) (:errors parsed-watch))))]
-        (if (seq parse-errs)
-          (result/errors parse-errs)
-          (let [json-ledgers (filterv map? l-vals)
-                yaml-ledgers (filterv string? l-vals)
-                watch-vec (when-let [wv (when parsed-watch (:value parsed-watch))]
-                            (cond
-                              (vector? wv) wv
-                              (and (map? wv) (vector? (get wv "watch"))) (get wv "watch")
-                              (and (map? wv) (vector? (:watch wv))) (:watch wv)
-                              :else wv))]
-            (result/ok
-             (cond-> {:project-dir dir
-                      :lock-path (or lock (str (.resolve (Path/of ^String dir (into-array String [])) "synth.lock.json")))}
-               (and src (:json? src)) (assoc :sources (:value parsed-src))
-               (and src (not (:json? src))) (assoc :sources-yaml (:content src))
-               (and cit (:json? cit)) (assoc :citations (:value parsed-cit))
-               (and cit (not (:json? cit))) (assoc :citations-yaml (:content cit))
-               (and doc (:json? doc)) (assoc :ir (:value parsed-doc))
-               (and doc (not (:json? doc))) (assoc :document-yaml (:content doc))
-               (some? lck) (assoc :synth-lock-json (:content lck))
-               (some? watch-vec) (assoc :watch watch-vec)
-               (seq yaml-ledgers) (assoc :ledgers-yaml yaml-ledgers)
-               (seq json-ledgers) (assoc :ledgers json-ledgers)))))))))
 
 (defn- canonical-out-dir
   [^String out-dir create?]
@@ -244,6 +160,134 @@
                (recur nxt (rest remaining))))
            (result/ok {:rel norm-rel
                        :target cur})))))))
+
+(defn- resolve-configured-lock-rel
+  [dir cfg-map]
+  (let [raw-lock (or (get-in cfg-map [:synthesis :lock_path])
+                     (get-in cfg-map ["synthesis" "lock_path"]))]
+    (if (and (some? raw-lock) (string? raw-lock))
+      (result/bind
+       (canonical-out-dir (str dir) false)
+       (fn [^Path dir-real]
+         (result/map-ok
+          (validate-output-target dir-real raw-lock)
+          :rel)))
+      (result/ok (or (:lock_path (defaults/section :synthesis))
+                     "synth.lock.json")))))
+
+(defn read-project-dir
+  "Reads project manifests from `project-dir` (or explicit flag overrides)
+  into a raw project map suitable for `citena.api/load-project`."
+  [project-dir {:keys [config sources citations document ledgers lock watch]}]
+  (let [dir (or project-dir ".")
+        config-res (if (and (some? config) (string/blank? config))
+                     (result/err :fs/not-found "Configuration file path must not be blank")
+                     (load-optional-raw config dir ["citena.yaml" "citena.yml" "citena.json"] :config))
+        parsed-cfg-res (result/bind
+                        config-res
+                        (fn [cfg]
+                          (if (nil? cfg)
+                            (result/ok nil)
+                            (result/bind
+                             (if (:json? cfg)
+                               (read-json-file (:path cfg))
+                               (result/map-error-path (yaml/parse-string (:content cfg)) [(:path cfg)]))
+                             (fn [v]
+                               (if (map? v)
+                                 (result/ok {:path (:path cfg) :value v})
+                                 (result/err :defaults/invalid-override
+                                             (str "Configuration file must contain a mapping: " (:path cfg))
+                                             [(:path cfg)])))))))
+        lock-rel-res (if (some? lock)
+                       (result/ok nil)
+                       (result/bind
+                        parsed-cfg-res
+                        (fn [cfg-info]
+                          (resolve-configured-lock-rel dir (:value cfg-info)))))
+        sources-res (load-optional-raw sources dir ["sources.yaml" "sources.yml" "sources.json"] :sources)
+        citations-res (load-optional-raw citations dir ["citations.yaml" "citations.yml" "citations.json"] :citations)
+        document-res (load-optional-raw document dir ["document.yaml" "document.yml" "ir.yaml" "ir.yml" "ir.json"] :document)
+        lock-res (result/bind
+                  lock-rel-res
+                  (fn [lock-rel]
+                    (load-optional-raw lock dir [(or lock-rel "synth.lock.json")] :synth-lock)))
+        watch-res (load-optional-raw watch dir ["watch.yaml" "watch.yml" "watch.json"] :watch)
+        ledger-paths (cond
+                       (seq ledgers) (vec ledgers)
+                       (existing-file dir ["ledger.yaml" "ledger.yml" "ledger.json"])
+                       [(existing-file dir ["ledger.yaml" "ledger.yml" "ledger.json"])]
+                       :else [])
+        ledgers-res (result/collect
+                     (map (fn [lp]
+                            (let [is-json? (string/ends-with? (string/lower-case lp) ".json")]
+                              (if is-json?
+                                (read-json-file lp)
+                                (read-utf8-file lp))))
+                          ledger-paths))
+        errs (vec (concat (when (result/err? parsed-cfg-res) (:errors parsed-cfg-res))
+                          (when (and (result/ok? parsed-cfg-res) (result/err? lock-rel-res)) (:errors lock-rel-res))
+                          (when (result/err? sources-res) (:errors sources-res))
+                          (when (result/err? citations-res) (:errors citations-res))
+                          (when (result/err? document-res) (:errors document-res))
+                          (when (and (result/ok? lock-rel-res) (result/err? lock-res)) (:errors lock-res))
+                          (when (result/err? watch-res) (:errors watch-res))
+                          (when (result/err? ledgers-res) (:errors ledgers-res))))]
+    (if (seq errs)
+      (result/errors errs)
+      (let [cfg-info (:value parsed-cfg-res)
+            lock-rel (:value lock-rel-res)
+            src (:value sources-res)
+            cit (:value citations-res)
+            doc (:value document-res)
+            lck (:value lock-res)
+            wt (:value watch-res)
+            l-vals (:value ledgers-res)
+            parsed-src (when src
+                         (if (:json? src)
+                           (read-json-file (:path src))
+                           (result/ok nil)))
+            parsed-cit (when cit
+                         (if (:json? cit)
+                           (read-json-file (:path cit))
+                           (result/ok nil)))
+            parsed-doc (when doc
+                         (if (:json? doc)
+                           (read-json-file (:path doc))
+                           (result/ok nil)))
+            parsed-watch (when (and wt (:json? wt))
+                           (result/bind
+                            (read-json-file (:path wt))
+                            (fn [v]
+                              (if (or (vector? v) (map? v))
+                                (result/ok v)
+                                (result/err :schema/invalid
+                                            (str "Watch file must contain a sequence or mapping: " (:path wt))
+                                            [:watch])))))
+            parse-errs (vec (concat (when (and parsed-src (result/err? parsed-src)) (:errors parsed-src))
+                                    (when (and parsed-cit (result/err? parsed-cit)) (:errors parsed-cit))
+                                    (when (and parsed-doc (result/err? parsed-doc)) (:errors parsed-doc))
+                                    (when (and parsed-watch (result/err? parsed-watch)) (:errors parsed-watch))))]
+        (if (seq parse-errs)
+          (result/errors parse-errs)
+          (let [json-ledgers (filterv map? l-vals)
+                yaml-ledgers (filterv string? l-vals)]
+            (result/ok
+             (cond-> {:project-dir dir
+                      :lock-path (or lock (str (.resolve (Path/of ^String dir (into-array String []))
+                                                         ^String (or lock-rel "synth.lock.json"))))}
+               (some? cfg-info) (assoc :defaults (:value cfg-info)
+                                       :config-path (:path cfg-info))
+               (and src (:json? src)) (assoc :sources (:value parsed-src))
+               (and src (not (:json? src))) (assoc :sources-yaml (:content src))
+               (and cit (:json? cit)) (assoc :citations (:value parsed-cit))
+               (and cit (not (:json? cit))) (assoc :citations-yaml (:content cit))
+               (and doc (:json? doc)) (assoc :ir (:value parsed-doc))
+               (and doc (not (:json? doc))) (assoc :document-yaml (:content doc))
+               (some? lck) (assoc :synth-lock-json (:content lck))
+               (and wt (:json? wt)) (assoc :watch (:value parsed-watch))
+               (and wt (not (:json? wt))) (assoc :watch-yaml (:content wt))
+               (seq yaml-ledgers) (assoc :ledgers-yaml yaml-ledgers)
+               (seq json-ledgers) (assoc :ledgers json-ledgers)))))))))
 
 (defn- write-single-atomic!
   [^Path target ^bytes new-bytes]

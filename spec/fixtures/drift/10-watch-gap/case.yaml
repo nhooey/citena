@@ -1,0 +1,9 @@
+expected_watch_gaps: 1
+sources_dir: sources
+mode: both
+expected_drift_status: fresh
+expected_exit: 0
+strict_expected_exit: 1
+kind: verify
+strict: false
+source_id: policy

@@ -1,0 +1,8 @@
+kind: verify
+mode: both
+as_of: '2026-01-15'
+strict: false
+strict_expected_exit: 1
+expected_exit: 0
+expected_ledger_expired: 0
+expected_ledger_changed: 0

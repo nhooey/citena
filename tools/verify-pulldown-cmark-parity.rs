@@ -1024,13 +1024,27 @@ fn materialize_line_endings(src: &str, crlf: bool) -> String {
 }
 
 fn fixture_uses_crlf(dir: &Path) -> bool {
-    let case_path = dir.join("case.json");
-    if let Ok(case_json) = fs::read_to_string(case_path) {
-        let compact: String = case_json.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains("\"line_endings\":\"crlf\"")
-    } else {
-        false
-    }
+    let case_path = dir.join("case.yaml");
+    let Ok(case_yaml) = fs::read_to_string(case_path) else {
+        return false;
+    };
+    case_yaml.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            return false;
+        }
+        if let Some((key, val)) = trimmed.split_once(':') {
+            let val = val
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'');
+            key.trim() == "line_endings" && val == "crlf"
+        } else {
+            false
+        }
+    })
 }
 
 fn main() -> ExitCode {

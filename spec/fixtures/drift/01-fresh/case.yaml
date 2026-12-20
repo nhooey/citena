@@ -1,0 +1,9 @@
+sources_dir: sources
+expected_rewrap_only: false
+mode: both
+expected_drift_status: fresh
+expected_exit: 0
+kind: verify
+strict: true
+source_id: policy
+expected_reason: unchanged

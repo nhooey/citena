@@ -1,0 +1,33 @@
+schema_version: 1
+verification_status: verified
+citations:
+  - source_id: web-limits
+    mode: cite
+    container:
+      kind: html_element
+      selector: article#limits
+      exclude:
+        - .currency-toggle
+    span:
+      exact: Context limit is 200k tokens.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aae861566cdbab8acc2a02153c14a69264ddc61113070aa9f1f8e076799e14f5
+      container_exact_sha256: sha256:e2a6a8d6f171c04d172c032f6a04b85e8eed38adad0568dbbd0b1660c9ee8c6c
+      container_norm_sha256: sha256:e2a6a8d6f171c04d172c032f6a04b85e8eed38adad0568dbbd0b1660c9ee8c6c
+      quote_sha256: sha256:08ab1f61a4626d1c26c463276fd6fbb20ea7daab5437c0de613d0e74ec7fd60d
+  - source_id: web-limits
+    mode: cite
+    container:
+      kind: html_element
+      selector: article#limits
+      exclude:
+        - .currency-toggle
+    span:
+      exact: Output cap is 32k tokens.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aae861566cdbab8acc2a02153c14a69264ddc61113070aa9f1f8e076799e14f5
+      container_exact_sha256: sha256:e2a6a8d6f171c04d172c032f6a04b85e8eed38adad0568dbbd0b1660c9ee8c6c
+      container_norm_sha256: sha256:e2a6a8d6f171c04d172c032f6a04b85e8eed38adad0568dbbd0b1660c9ee8c6c
+      quote_sha256: sha256:29ba0e324563c8588a91581a1269a29e3003051b7f2c8621a0ab9fd1d28b4805

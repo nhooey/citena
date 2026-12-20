@@ -270,6 +270,259 @@
       :raw_markdown (markdown/decode-utf8 raw-bytes)
       :rendered_text (markdown/render-plain-text parser raw-bytes))))
 
+(defn validate-span-spec
+  "Validates the structural shape of a `:span` selector (including optional
+  `:prefix`, `:suffix`, and `:occurrence` types) before parsing or
+  short-circuiting."
+  [{:keys [exact start end prefix suffix occurrence] :as span-spec}]
+  (cond
+    (not (map? span-spec))
+    (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
+
+    (and (some? prefix) (not (string? prefix)))
+    (result/err :anchor/invalid-span "Span :prefix must be a string" [:span :prefix])
+
+    (and (some? suffix) (not (string? suffix)))
+    (result/err :anchor/invalid-span "Span :suffix must be a string" [:span :suffix])
+
+    (and (some? occurrence) (not (and (integer? occurrence) (pos? occurrence))))
+    (result/err :anchor/invalid-span
+                "Span :occurrence must be a 1-based positive integer"
+                [:span :occurrence])
+
+    (and (some? exact) (or (some? start) (some? end)))
+    (result/err :anchor/invalid-span
+                "Span selector must specify either :exact or :start/:end, not both"
+                [:span])
+
+    (some? exact)
+    (if (and (string? exact) (pos? (count exact)))
+      (result/ok span-spec)
+      (result/err :anchor/invalid-span "Span :exact must be a non-empty string" [:span :exact]))
+
+    (and (some? start) (some? end))
+    (if (and (string? start) (pos? (count start))
+             (string? end) (pos? (count end)))
+      (result/ok span-spec)
+      (result/err :anchor/invalid-span
+                  "Span :start and :end must be non-empty strings"
+                  [:span]))
+
+    :else
+    (result/err :anchor/invalid-span
+                "Span selector must provide :exact or both :start and :end"
+                [:span])))
+
+(defn validate-container-selector
+  "Validates structural container selector invariants (supported `:kind`,
+  non-empty `heading_path` for `:heading_section`, or standard CSS subset for
+  `:html_element`) without parsing the document."
+  [container]
+  (cond
+    (nil? container)
+    (result/ok nil)
+
+    (not (map? container))
+    (result/err :anchor/invalid-container "Container selector must be a map" [:container])
+
+    (= :html_element (:kind container))
+    (html/validate-container-spec container)
+
+    (not (contains? markdown/container-kinds (:kind container)))
+    (result/err :anchor/unsupported-container
+                (str "Unsupported container kind: " (pr-str (:kind container)))
+                [:container :kind])
+
+    (and (= :heading_section (:kind container)) (empty? (:heading_path container)))
+    (result/err :anchor/invalid-container
+                "heading_section container requires a non-empty heading_path"
+                [:container :heading_path])
+
+    :else
+    (result/ok container)))
+
+(defn validate-anchor-spec
+  "Validates `{:output_scope :container :span}` pre-parse invariants (required
+  `:span` or `:output_scope`, valid `:match_mode`, `:html_element` requiring
+  `:rendered_text`, valid span shape, and valid container selector)."
+  [{:keys [output_scope container span]}]
+  (let [has-scope? (some? output_scope)
+        has-span? (some? span)
+        html-container? (and (map? container) (= :html_element (:kind container)))
+        match-mode (if has-span?
+                     (when (map? span) (:match_mode span))
+                     (if html-container? :rendered_text :raw_markdown))]
+    (cond
+      (and (not has-scope?) (not (map? span)))
+      (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
+
+      (and has-span? (not (map? span)))
+      (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
+
+      (and has-span? (not (contains? valid-match-modes match-mode)))
+      (result/err :anchor/invalid-match-mode
+                  (str "Anchor :match_mode must be :raw_markdown or :rendered_text, got " (pr-str match-mode))
+                  [:span :match_mode])
+
+      (and html-container? (not= :rendered_text match-mode))
+      (result/err :anchor/invalid-match-mode
+                  "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                  [:span :match_mode])
+
+      :else
+      (result/bind
+       (if has-scope?
+         (cli-scope/validate-output-scope output_scope)
+         (result/ok nil))
+       (fn [_]
+         (result/bind
+          (if has-span?
+            (validate-span-spec span)
+            (result/ok nil))
+          (fn [_]
+            (result/map-ok
+             (validate-container-selector container)
+             (fn [_]
+               {:has-scope? has-scope?
+                :has-span? has-span?
+                :html-container? html-container?
+                :match-mode match-mode})))))))))
+
+(defn parse-document
+  "Parses raw UTF-8 document bytes into a reusable, immutable parsed
+  representation for `doc-kind` (`:html`, `:markdown`, or
+  `:markdown-plain-text`)."
+  ([doc-kind ^bytes raw-bytes]
+   (parse-document doc-kind raw-bytes {}))
+  ([doc-kind ^bytes raw-bytes {:keys [parser] :or {parser (commonmark/parser)} :as opts}]
+   (case doc-kind
+     :html
+     (result/map-ok
+      (html/parse-document raw-bytes (select-keys opts [:max-file-bytes :max-ast-nodes]))
+      (fn [parsed] {:kind :html :parsed parsed}))
+
+     :markdown
+     (result/map-ok
+      (markdown/parse-containers parser raw-bytes)
+      (fn [containers] {:kind :markdown :containers containers}))
+
+     :markdown-plain-text
+     (result/map-ok
+      (markdown/render-plain-text parser raw-bytes)
+      (fn [rendered] {:kind :markdown-plain-text :rendered-text rendered}))
+
+     (result/err :anchor/invalid-container
+                 (str "Unsupported parse document kind: " (pr-str doc-kind))))))
+
+(defn resolve-container-level
+  "Resolves Level 2 projection (`:output_scope`) and/or container
+  (`:container`) against `raw-bytes`, reusing pre-projected `:scoped` and/or
+  pre-parsed `:parsed-doc` from `opts` when provided.
+
+  Returns `{:ok true :value {:scoped-text ... :effective-bytes ...
+  :container-node ... :container-exact-sha256 ... :container-norm-sha256 ...
+  :scoped-exact-sha256 ...}}`."
+  ([^bytes raw-bytes spec]
+   (resolve-container-level raw-bytes spec {}))
+  ([^bytes raw-bytes {:keys [output_scope container]}
+    {:keys [parser parsed-doc scoped] :or {parser (commonmark/parser)} :as opts}]
+   (let [has-scope? (some? output_scope)
+         html-container? (and (map? container) (= :html_element (:kind container)))
+         scope-res (cond
+                     (not has-scope?) (result/ok nil)
+                     (some? scoped) (result/ok scoped)
+                     :else (cli-scope/project-bytes raw-bytes output_scope))]
+     (result/bind
+      scope-res
+      (fn [scoped-val]
+        (let [^String scoped-text (:text scoped-val)
+              ^bytes effective-bytes (if has-scope?
+                                       (.getBytes scoped-text StandardCharsets/UTF_8)
+                                       raw-bytes)
+              container-res (cond
+                              html-container?
+                              (if (and (= :html (:kind parsed-doc)) (some? (:parsed parsed-doc)))
+                                (html/resolve-container-from-doc (:parsed parsed-doc) container)
+                                (html/resolve-container effective-bytes
+                                                        container
+                                                        (select-keys opts [:max-file-bytes :max-ast-nodes])))
+
+                              (some? container)
+                              (if (and (= :markdown (:kind parsed-doc)) (some? (:containers parsed-doc)))
+                                (locate-container (:containers parsed-doc) container)
+                                (result/bind (markdown/parse-containers parser effective-bytes)
+                                             #(locate-container % container)))
+
+                              :else
+                              (result/ok nil))]
+          (result/map-ok
+           container-res
+           (fn [container-node]
+             (cond-> {:effective-bytes effective-bytes
+                      :container-node container-node}
+               has-scope?
+               (assoc :scoped-text scoped-text
+                      :scoped-exact-sha256 (hash/sha256-string scoped-text))
+               (some? container-node)
+               (assoc :container-exact-sha256 (hash/sha256-bytes (:raw-bytes container-node))
+                      :container-norm-sha256 (hash/container-norm-sha256
+                                              (:kind container-node)
+                                              (:text container-node))))))))))))
+
+(defn resolve-span-level
+  "Resolves Level 3 span extraction against a resolved Level 2 map from
+  `resolve-container-level`, returning the complete resolved anchor map with
+  `hashes` (`file_sha256`, optional `container_exact_sha256` and
+  `container_norm_sha256`, and `quote_sha256`)."
+  ([file-sha container-level {:keys [output_scope container span]} opts]
+   (let [parser (or (:parser opts) (commonmark/parser))
+         has-scope? (some? output_scope)
+         has-span? (some? span)
+         html-container? (and (map? container) (= :html_element (:kind container)))
+         match-mode (if has-span?
+                      (:match_mode span)
+                      (if html-container? :rendered_text :raw_markdown))
+         {:keys [effective-bytes container-node scoped-text
+                 container-exact-sha256 container-norm-sha256]} container-level
+         target-res (cond
+                      (and has-scope? (nil? container-node) (= :raw_markdown match-mode))
+                      (result/ok scoped-text)
+
+                      (and (nil? container-node) (= :raw_markdown match-mode) (some? (:decoded-text opts)))
+                      (result/ok (:decoded-text opts))
+
+                      (and (nil? container-node) (= :rendered_text match-mode) (some? (:rendered-doc-text opts)))
+                      (result/ok (:rendered-doc-text opts))
+
+                      :else
+                      (resolve-target-for-mode parser effective-bytes container-node match-mode))]
+     (result/bind
+      target-res
+      (fn [^String target-text]
+        (let [span-res (if has-span?
+                         (resolve-span target-text span)
+                         (result/ok {:quote target-text
+                                     :start 0
+                                     :end (.length target-text)
+                                     :occurrence 1}))]
+          (result/map-ok
+           span-res
+           (fn [{:keys [quote start end occurrence]}]
+             (let [quote-sha (hash/sha256-string quote)
+                   hashes (cond-> {:file_sha256 file-sha
+                                   :quote_sha256 quote-sha}
+                            (some? container-node)
+                            (assoc :container_exact_sha256 container-exact-sha256
+                                   :container_norm_sha256 container-norm-sha256))]
+               (cond-> {:quote quote
+                        :match_mode match-mode
+                        :target_text target-text
+                        :span_offsets {:start start :end end}
+                        :occurrence occurrence
+                        :hashes hashes}
+                 has-scope? (assoc :scoped_text scoped-text)
+                 (some? container-node) (assoc :container container-node)))))))))))
+
 (defn resolve-anchor
   "Resolves a 3-level nested-envelope anchor against raw UTF-8 document bytes.
 
@@ -283,87 +536,15 @@
            projection when `:output_scope` is present and `:span` is omitted."
   ([doc-input anchor-spec]
    (resolve-anchor doc-input anchor-spec {}))
-  ([doc-input {:keys [output_scope container span]} {:keys [parser] :or {parser (commonmark/parser)} :as opts}]
-   (let [has-scope? (some? output_scope)
-         has-span? (some? span)
-         html-container? (and (map? container) (= :html_element (:kind container)))
-         match-mode (if has-span?
-                      (:match_mode span)
-                      (if html-container? :rendered_text :raw_markdown))]
-     (cond
-       (and (not has-scope?) (not (map? span)))
-       (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
-
-       (and has-span? (not (map? span)))
-       (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
-
-       (and has-span? (not (contains? valid-match-modes match-mode)))
-       (result/err :anchor/invalid-match-mode
-                   (str "Anchor :match_mode must be :raw_markdown or :rendered_text, got " (pr-str match-mode))
-                   [:span :match_mode])
-
-       (and html-container? (not= :rendered_text match-mode))
-       (result/err :anchor/invalid-match-mode
-                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
-                   [:span :match_mode])
-
-       :else
-       (result/bind
-        (markdown/->utf8-bytes doc-input)
-        (fn [^bytes raw-bytes]
-          (let [file-sha (hash/sha256-bytes raw-bytes)
-                scope-res (if has-scope?
-                            (cli-scope/project-bytes raw-bytes output_scope)
-                            (result/ok nil))]
-            (result/bind
-             scope-res
-             (fn [scoped]
-               (let [^String scoped-text (:text scoped)
-                     ^bytes effective-bytes (if has-scope?
-                                              (.getBytes scoped-text StandardCharsets/UTF_8)
-                                              raw-bytes)
-                     container-res (cond
-                                     html-container?
-                                     (html/resolve-container effective-bytes
-                                                             container
-                                                             (select-keys opts [:max-file-bytes :max-ast-nodes]))
-
-                                     (some? container)
-                                     (result/bind (markdown/parse-containers parser effective-bytes)
-                                                  #(locate-container % container))
-
-                                     :else
-                                     (result/ok nil))]
-                 (result/bind
-                  container-res
-                  (fn [container-node]
-                    (result/bind
-                     (if (and has-scope? (nil? container-node) (= :raw_markdown match-mode))
-                       (result/ok scoped-text)
-                       (resolve-target-for-mode parser effective-bytes container-node match-mode))
-                     (fn [^String target-text]
-                       (let [span-res (if has-span?
-                                        (resolve-span target-text span)
-                                        (result/ok {:quote target-text
-                                                    :start 0
-                                                    :end (.length target-text)
-                                                    :occurrence 1}))]
-                         (result/map-ok
-                          span-res
-                          (fn [{:keys [quote start end occurrence]}]
-                            (let [quote-sha (hash/sha256-string quote)
-                                  hashes (cond-> {:file_sha256 file-sha
-                                                  :quote_sha256 quote-sha}
-                                           (some? container-node)
-                                           (assoc :container_exact_sha256 (hash/sha256-bytes (:raw-bytes container-node))
-                                                  :container_norm_sha256 (hash/container-norm-sha256
-                                                                          (:kind container-node)
-                                                                          (:text container-node))))]
-                              (cond-> {:quote quote
-                                       :match_mode match-mode
-                                       :target_text target-text
-                                       :span_offsets {:start start :end end}
-                                       :occurrence occurrence
-                                       :hashes hashes}
-                                has-scope? (assoc :scoped_text scoped-text)
-                                (some? container-node) (assoc :container container-node))))))))))))))))))))
+  ([doc-input anchor-spec opts]
+   (result/bind
+    (validate-anchor-spec anchor-spec)
+    (fn [_]
+      (result/bind
+       (markdown/->utf8-bytes doc-input)
+       (fn [^bytes raw-bytes]
+         (let [file-sha (hash/sha256-bytes raw-bytes)]
+           (result/bind
+            (resolve-container-level raw-bytes anchor-spec opts)
+            (fn [container-level]
+              (resolve-span-level file-sha container-level anchor-spec opts))))))))))

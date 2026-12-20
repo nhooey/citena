@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - per-source-check-policies-and-reusable-volatility-profiles
   - quiet-outer-churn-reporting-and-audit-observability

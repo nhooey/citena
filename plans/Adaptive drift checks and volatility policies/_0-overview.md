@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - Registry ergonomics and schema composition/goal
   - parse-once-source-cache-and-layered-short-circuit-evaluation
@@ -23,16 +23,6 @@ Every optimization and suppression rule remains strictly offline, deterministic,
 | External snapshot fetchers overwrite vendored HTML or CLI snapshots on every daily date or nonce rotation, producing meaningless Git diffs and invalidating Level 1 fast-path verification | Offline read-only `citena snapshot check` and `citena.api/check-snapshot` gate candidate files against effective source kernels (`:identical` \| `:outer-churn-only` \| `:kernel-changed`) before committing snapshot updates |
 
 **Scope:** Perf, reliability, and schema change · Targets `citena` drift/cache/policy/snapshot/pin/recovery engine, closed Malli schemas (`packages.<system>.schemas`), `resources/citena/defaults.yaml`, CLI, and `spec/SPEC.md` conformance fixtures · Hard constraints: builds directly on [Registry ergonomics and schema composition](../Registry%20ergonomics%20and%20schema%20composition/_0-overview.md), stays 100% offline and deterministic with zero wall-clock telemetry, preserves unweakened 4-state anchored invariants and regex-free Clojure/Rust parity, and follows pre-1.0 (`0.x`) schema iteration without legacy shims.
-
-## Decisions needed
-
-| Decision | Recommended default | Blocks | Details in `_1-decisions.md` |
-| --- | --- | --- | --- |
-| Default layered short-circuiting, Level 2 soundness guards, and `--full-audit` boundary | Run `:layered` outer-to-inner short-circuiting by default with truthful partial `observed_hashes`, skip Level 2 short-circuit on Markdown `rendered_text` and on `container_exact_sha256` mismatch, expose deterministic `DriftStats`, and provide `--full-audit` (`drift.check_mode: full`) for exhaustive audits | `parse-once-source-cache-and-layered-short-circuit-evaluation` | [Layered short-circuiting and audit boundary](_1-decisions.md#layered-short-circuiting-and-audit-boundary) |
-| Reusable volatility profiles, `check_policy` placement, and additive `html_exclude` composition | Ship built-in profiles in `resources/citena/defaults.yaml`, allow catalog-local `profiles:` in `sources.yaml` (acyclic `extends`), attach `profile` + `check_policy` to `SourceEntry` (and sparse `check_policy` to `Citation`), union inherited `html_exclude` with citation `html_element.exclude` unless `inherit_exclude: false`, and require a Level 2 boundary in `citena.graph` when `outer_churn: suppress` is active | `per-source-check-policies-and-reusable-volatility-profiles` | [Per-source volatility profiles and additive exclusion](_1-decisions.md#per-source-volatility-profiles-and-additive-exclusion) |
-| Handling bare volatile inline text without a clean DOM selector | Keep structural `exclude` and `output_scope` primary and add opt-in, strictly regex-free bounded literal `ignore_spans` (`start`, `end`, `max_chars`, single-paragraph, canonical `"[citena:volatile]"` sentinel, previewed in `citena pin`) as an orthogonal droppable leaf | `bounded-inline-volatility-normalization-for-un-selectable-text` | [Volatile inline text inside relevant containers](_1-decisions.md#volatile-inline-text-inside-relevant-containers) |
-| Classification status and CLI quietness for suppressed outer churn | Classify container-verified suppressed outer churn as `:status :fresh` with `:reason :outer-churn-suppressed`, `:outer_churn_suppressed true`, and `summary.suppressed_outer_churn`, keeping human output quiet by default while exposing `--show-suppressed`, `--no-suppress`, and full JSON audit fields | `quiet-outer-churn-reporting-and-audit-observability` | [Suppressed outer-churn status and quiet reporting](_1-decisions.md#suppressed-outer-churn-status-and-quiet-reporting) |
-| Offline snapshot refresh gating CLI surface and exit-code contract | Add read-only `citena snapshot check` (backed by `citena.snapshot/check-snapshot` and `citena.api/check-snapshot` with closed `:citena/SnapshotCheckReport` exported as `snapshot-check.schema.json`), emitting `:identical \| :outer-churn-only \| :kernel-changed` with exit `0` when no update is warranted, `1` when update is warranted, and `2` on usage/schema/I/O/containment error | `offline-snapshot-refresh-gating-via-kernel-digest-comparison` | [Offline snapshot refresh gating](_1-decisions.md#offline-snapshot-refresh-gating) |
 
 ## Desired state
 
@@ -110,4 +100,4 @@ flowchart LR
 | Quiet observability | Suppressed outer-churn classification (`:status :fresh`, `:reason :outer-churn-suppressed`, `:outer_churn_suppressed true`), `summary.suppressed_outer_churn`, quiet human CLI summaries, `--show-suppressed`, `--no-suppress`, and full JSON audit trails | [04 Quiet outer-churn reporting and audit observability](04%20Quiet%20outer-churn%20reporting%20and%20audit%20observability.md) |
 | Snapshot gating | Offline read-only `citena snapshot check`, `citena.snapshot/check-snapshot`, `citena.api/check-snapshot`, and `snapshot-check.schema.json` comparing candidate files against effective source kernels before overwriting vendored snapshots | [05 Offline snapshot refresh gating via kernel-digest comparison](05%20Offline%20snapshot%20refresh%20gating%20via%20kernel-digest%20comparison.md) |
 
-- **Design rationale, soundness proofs, and open trade-offs:** [`_1-decisions.md`](_1-decisions.md)
+- **Design rationale, soundness proofs, and settled trade-offs:** [`_1-decisions.md`](_1-decisions.md)

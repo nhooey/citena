@@ -708,3 +708,122 @@
                                  :span {:exact "hello" :match_mode "rendered_text"}
                                  :hashes base-hashes}]})))
             (str "Expected JSON Schema rejection for " (pr-str bad-container)))))))
+
+(deftest volatility-policy-and-drift-stats-schemas-test
+  (let [exported (schema/export-json-schemas)
+        sources-schema (get exported "sources.schema.json")
+        citations-schema (get exported "citations.schema.json")
+        ir-schema (get exported "ir.schema.json")
+        drift-schema (get exported "drift-report.schema.json")
+        defs-map (get (json/parse-string (get exported "defs.schema.json")) "$defs")
+        valid-summary {:total 0 :fresh 0 :ambient-update 0 :context-drift 0
+                       :quote-drift 0 :unanchored 0 :failed 0 :rejected_alerts 0 :watch_gaps 0}
+        valid-stats {:sources_loaded 0 :files_parsed 0 :containers_evaluated 0
+                     :short_circuited_file 0 :short_circuited_container 0
+                     :full_span_evaluations 0}]
+    (testing "defs.schema.json exports policy and drift-stats definitions"
+      (doseq [d ["citena.OuterChurnPolicy" "citena.CheckPolicy" "citena.SourceProfile"
+                 "citena.EvaluatedTo" "citena.DriftStats"]]
+        (is (contains? defs-map d) d)))
+
+    (testing "accepts valid profiles, check_policy, inherit_exclude, and rejects unknown keys, invalid outer_churn, and invalid CSS selectors"
+      (is (result/ok? (schema/validate :citena/CheckPolicy
+                                       {:outer_churn :suppress
+                                        :html_exclude []
+                                        :html_exclude_extra [".badge"]})))
+      (is (result/ok? (schema/validate :citena/SourceProfile
+                                       {:extends "volatile-web"
+                                        :html_exclude ["nav.toc" "time"]})))
+      (is (result/err? (schema/validate :citena/CheckPolicy {:outer_churn :ignore})))
+      (is (result/err? (schema/validate :citena/CheckPolicy {:unknown_key true})))
+      (is (= :schema/invalid-css-selector
+             (-> (schema/validate :citena/CheckPolicy {:html_exclude ["p:contains(bad)"]})
+                 :errors first :code)))
+      (is (= :schema/invalid-css-selector
+             (-> (schema/validate :citena/SourceProfile {:html_exclude_extra ["[a~=re]"]})
+                 :errors first :code)))
+      (is (seq (validate-draft-2020-12
+                sources-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :profiles {"p" {:outer_churn "bogus"}}
+                  :sources {}}))))
+      (is (seq (validate-draft-2020-12
+                sources-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :profiles {"p" {:unknown_profile_key true}}
+                  :sources {}}))))
+      (is (seq (validate-draft-2020-12
+                citations-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :citations [{:source_id "s"
+                               :mode "cite"
+                               :check_policy {:extra_field true}}]}))))
+      (is (seq (validate-draft-2020-12
+                citations-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :citations [{:source_id "s"
+                               :mode "cite"
+                               :container {:kind "html_element"
+                                           :selector "main"
+                                           :inherit_exclude "no"}
+                               :span {:exact "x" :match_mode "rendered_text"}
+                               :hashes {:file_sha256 sha-a
+                                        :container_exact_sha256 sha-b
+                                        :container_norm_sha256 sha-c
+                                        :quote_sha256 sha-d}}]}))))
+      (is (seq (validate-draft-2020-12
+                ir-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :nodes [{:id "n1"
+                           :kind "prose"
+                           :body "Claim."
+                           :citations [{:source_id "s"
+                                        :mode "cite"
+                                        :check_policy {:outer_churn "invalid"}}]}]}))))
+      (is (seq (validate-draft-2020-12
+                ir-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :nodes [{:id "n1"
+                           :kind "prose"
+                           :body "Claim."
+                           :citations [{:source_id "s"
+                                        :mode "cite"
+                                        :check_policy {:unknown_key 1}}]}]}))))
+      (is (seq (validate-draft-2020-12
+                drift-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :strict true
+                  :summary valid-summary
+                  :stats (assoc valid-stats :wall_clock_ms 12)
+                  :results []
+                  :watch_gaps []}))))
+      (is (seq (validate-draft-2020-12
+                drift-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :strict true
+                  :summary valid-summary
+                  :stats (assoc valid-stats :sources_loaded -1)
+                  :results []
+                  :watch_gaps []}))))
+      (is (seq (validate-draft-2020-12
+                drift-schema
+                (json/generate-string
+                 {:schema_version 1
+                  :strict true
+                  :summary (assoc valid-summary :total 1 :fresh 1)
+                  :stats valid-stats
+                  :results [{:source_id "s"
+                             :status "fresh"
+                             :reason "unchanged"
+                             :evaluated_to "line"
+                             :short_circuited false
+                             :failed false}]
+                  :watch_gaps []})))))))

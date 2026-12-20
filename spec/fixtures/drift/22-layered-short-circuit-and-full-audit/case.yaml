@@ -1,0 +1,25 @@
+kind: verify
+mode: both
+source_id: web-spec
+sources_dir: sources
+strict: true
+expected_exit: 0
+full_audit_expected_exit: 1
+expected_stats:
+  sources_loaded: 1
+  files_parsed: 0
+  containers_evaluated: 0
+  short_circuited_file: 2
+  short_circuited_container: 0
+  full_span_evaluations: 0
+expected_results:
+  - status: fresh
+    reason: unchanged
+    evaluated_to: file
+    short_circuited: true
+    failed: false
+  - status: fresh
+    reason: unchanged
+    evaluated_to: file
+    short_circuited: true
+    failed: false

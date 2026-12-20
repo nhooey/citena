@@ -1,0 +1,17 @@
+schema_version: 1
+profiles:
+  docs-site:
+    extends: volatile-web
+    html_exclude:
+      - nav.toc
+      - .copy-button
+      - time
+sources:
+  web-limits:
+    path: snapshots/page.html
+    profile: docs-site
+    witness:
+      witness_id: w-web-limits
+      kind: web_doc
+      url: https://example.org/limits
+      snapshot_sha256: sha256:aae861566cdbab8acc2a02153c14a69264ddc61113070aa9f1f8e076799e14f5

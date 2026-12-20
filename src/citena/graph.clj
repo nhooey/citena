@@ -6,6 +6,7 @@
   through `citena.privacy/redact-provenance` unless `:show-private true`."
   (:require
    [citena.defaults :as defaults]
+   [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -124,12 +125,18 @@
 (defn- index-graph
   [graph]
   (let [works (if (map? (:works graph)) (:works graph) {})
+        profiles (if (map? (:profiles graph)) (:profiles graph) {})
+        base-profiles (:base-profiles graph)
+        all-profiles (policy/combine-profiles base-profiles profiles)
         sources (if (map? (:sources graph)) (:sources graph) {})
         top-witnesses (if (map? (:witnesses graph)) (:witnesses graph) {})
         nodes (if (map? (:nodes graph)) (:nodes graph) {})
         locks (extract-locks graph)
         {:keys [witnesses errors]} (collect-witnesses sources top-witnesses)]
     {:works works
+     :profiles profiles
+     :base-profiles base-profiles
+     :all-profiles all-profiles
      :sources sources
      :top-witnesses top-witnesses
      :witnesses witnesses
@@ -140,66 +147,74 @@
 (defn- overlay-citation
   "Overlays claim-level `citation` fields over `source-entry` (and its
   `witness`), dropping inherited hash tiers invalidated by overridden `:path`,
-  `:output_scope`, `:container`, or `:span`, and returning a resolved map with
+  `:output_scope`, `:container`, `:span`, or extraction-affecting
+  `:check_policy` / `:inherit_exclude` rules, and returning a resolved map with
   `:anchor` when anchor fields are present."
-  [source-entry witness work citation]
-  (let [base-path (if (contains? source-entry :path)
-                    (:path source-entry)
-                    (:path witness))
-        path (if (contains? citation :path)
-               (:path citation)
-               base-path)
-        path-changed? (and (contains? citation :path)
-                           (not= (:path citation) base-path))
-        base-output-scope (if (contains? source-entry :output_scope)
-                            (:output_scope source-entry)
-                            (:output_scope witness))
-        output-scope (if (contains? citation :output_scope)
-                       (:output_scope citation)
-                       base-output-scope)
-        output-scope-changed? (and (contains? citation :output_scope)
-                                   (not= (:output_scope citation) base-output-scope))
-        container (if (contains? citation :container)
-                    (:container citation)
-                    (:container source-entry))
-        container-changed? (and (contains? citation :container)
-                                (not= (:container citation) (:container source-entry)))
-        span (if (contains? citation :span)
-               (:span citation)
-               (:span source-entry))
-        span-changed? (and (contains? citation :span)
-                           (not= (:span citation) (:span source-entry)))
-        inherited-hashes (cond-> (:hashes source-entry)
-                           path-changed? (dissoc :file_sha256
-                                                 :container_exact_sha256
-                                                 :container_norm_sha256
-                                                 :quote_sha256)
-                           (or output-scope-changed? container-changed?)
-                           (dissoc :container_exact_sha256
-                                   :container_norm_sha256
-                                   :quote_sha256)
-                           span-changed? (dissoc :quote_sha256))
-        merged-hashes (merge inherited-hashes (:hashes citation))
-        hashes (when (seq merged-hashes) merged-hashes)
-        anchor (cond-> {:source_id (:source_id citation)}
-                 (some? path) (assoc :path path)
-                 (some? output-scope) (assoc :output_scope output-scope)
-                 (some? container) (assoc :container container)
-                 (some? span) (assoc :span span)
-                 (some? hashes) (assoc :hashes hashes))]
-    (-> citation
-        (assoc-some :path path)
-        (assoc-some :output_scope output-scope)
-        (assoc-some :container container)
-        (assoc-some :span span)
-        (assoc-some :hashes hashes)
-        (assoc-some :witness witness)
-        (assoc-some :work_id (:work_id witness))
-        (assoc-some :work work)
-        (assoc :anchor anchor))))
+  ([source-entry witness work citation]
+   (overlay-citation source-entry witness work citation nil nil))
+  ([source-entry witness work citation source-policy citation-policy]
+   (let [base-path (if (contains? source-entry :path)
+                     (:path source-entry)
+                     (:path witness))
+         path (if (contains? citation :path)
+                (:path citation)
+                base-path)
+         path-changed? (and (contains? citation :path)
+                            (not= (:path citation) base-path))
+         base-output-scope (if (contains? source-entry :output_scope)
+                             (:output_scope source-entry)
+                             (:output_scope witness))
+         output-scope (if (contains? citation :output_scope)
+                        (:output_scope citation)
+                        base-output-scope)
+         output-scope-changed? (and (contains? citation :output_scope)
+                                    (not= (:output_scope citation) base-output-scope))
+         container (if (contains? citation :container)
+                     (:container citation)
+                     (:container source-entry))
+         container-changed? (and (contains? citation :container)
+                                 (not= (:container citation) (:container source-entry)))
+         extraction-changed? (and (some? source-policy)
+                                  (some? citation-policy)
+                                  (not= (policy/extraction-policy (:container source-entry) source-policy)
+                                        (policy/extraction-policy container citation-policy)))
+         span (if (contains? citation :span)
+                (:span citation)
+                (:span source-entry))
+         span-changed? (and (contains? citation :span)
+                            (not= (:span citation) (:span source-entry)))
+         inherited-hashes (cond-> (:hashes source-entry)
+                            path-changed? (dissoc :file_sha256
+                                                  :container_exact_sha256
+                                                  :container_norm_sha256
+                                                  :quote_sha256)
+                            (or output-scope-changed? container-changed? extraction-changed?)
+                            (dissoc :container_exact_sha256
+                                    :container_norm_sha256
+                                    :quote_sha256)
+                            span-changed? (dissoc :quote_sha256))
+         merged-hashes (merge inherited-hashes (:hashes citation))
+         hashes (when (seq merged-hashes) merged-hashes)
+         anchor (cond-> {:source_id (:source_id citation)}
+                  (some? path) (assoc :path path)
+                  (some? output-scope) (assoc :output_scope output-scope)
+                  (some? container) (assoc :container container)
+                  (some? span) (assoc :span span)
+                  (some? hashes) (assoc :hashes hashes))]
+     (-> citation
+         (assoc-some :path path)
+         (assoc-some :output_scope output-scope)
+         (assoc-some :container container)
+         (assoc-some :span span)
+         (assoc-some :hashes hashes)
+         (assoc-some :witness witness)
+         (assoc-some :work_id (:work_id witness))
+         (assoc-some :work work)
+         (assoc-some :effective_policy citation-policy)
+         (assoc :anchor anchor)))))
 
 (defn- resolve-citation-with-index
-  [{:keys [works sources]} citation]
+  [{:keys [works sources all-profiles]} citation]
   (let [source-id (:source_id citation)
         entry (get sources source-id)
         cit-status (:verification_status citation)]
@@ -217,27 +232,42 @@
                   [:mode])
 
       :else
-      (let [witness (:witness entry)
-            work (when-let [wid (:work_id witness)]
-                   (get works wid))
-            resolved (overlay-citation entry witness work citation)
-            anchor (:anchor resolved)
-            anchor-result (cond
-                            (and (or (contains? anchor :span)
-                                     (contains? anchor :output_scope))
-                                 (contains? anchor :hashes))
-                            (schema/validate :citena/Anchor anchor)
+      (let [src-pol-res (policy/resolve-effective-policy
+                         {:all-profiles all-profiles
+                          :source-entry entry
+                          :citation nil})
+            cit-pol-res (result/bind
+                         src-pol-res
+                         (fn [_]
+                           (policy/resolve-effective-policy
+                            {:all-profiles all-profiles
+                             :source-entry entry
+                             :citation citation})))]
+        (if (result/err? cit-pol-res)
+          cit-pol-res
+          (let [source-policy (:value src-pol-res)
+                citation-policy (:value cit-pol-res)
+                witness (:witness entry)
+                work (when-let [wid (:work_id witness)]
+                       (get works wid))
+                resolved (overlay-citation entry witness work citation source-policy citation-policy)
+                anchor (:anchor resolved)
+                anchor-result (cond
+                                (and (or (contains? anchor :span)
+                                         (contains? anchor :output_scope))
+                                     (contains? anchor :hashes))
+                                (schema/validate :citena/Anchor anchor)
 
-                            (contains? anchor :hashes)
-                            (schema/validate :citena/SourceEntry
-                                             (-> (select-keys anchor [:path :output_scope :container :span :hashes])
-                                                 (assoc :witness witness)))
+                                (contains? anchor :hashes)
+                                (schema/validate :citena/SourceEntry
+                                                 (-> (select-keys anchor [:path :output_scope :container :span :hashes])
+                                                     (assoc :witness witness)))
 
-                            :else
-                            (result/ok anchor))]
-        (if (result/err? anchor-result)
-          (result/map-error-path anchor-result [:anchor])
-          (result/ok resolved))))))
+                                :else
+                                (result/ok anchor))]
+            (if (result/err? anchor-result)
+              (result/map-error-path anchor-result [:anchor])
+              (policy/validate-citation-policy resolved citation-policy))))))))
 
 (defn resolve-citation
   "Resolves a claim-level `citation` against `graph`'s `:sources`,
@@ -266,7 +296,7 @@
         (sort (keys works))))
 
 (defn- validate-sources
-  [works sources]
+  [works sources all-profiles]
   (into []
         (mapcat (fn [source-id]
                   (let [entry (get sources source-id)
@@ -278,8 +308,14 @@
                         work-err (when (and (some? wid) (not (contains? works wid)))
                                    [(result/error :graph/dangling-work-id
                                                   (str "Witness references unknown work_id: " wid)
-                                                  [:sources source-id :witness :work_id])])]
-                    (concat schema-errs work-err))))
+                                                  [:sources source-id :witness :work_id])])
+                        profile-name (:profile entry)
+                        profile-err (when (and (string? profile-name)
+                                               (not (contains? all-profiles profile-name)))
+                                      [(result/error :graph/unknown-profile
+                                                     (str "Source " source-id " references unknown profile: " profile-name)
+                                                     [:sources source-id :profile])])]
+                    (concat schema-errs work-err profile-err))))
         (sort (keys sources))))
 
 (defn- validate-top-witnesses
@@ -536,7 +572,8 @@
   ([graph {:keys [strict?] :or {strict? true}}]
    (if-not (map? graph)
      (result/err :graph/invalid-input "Provenance graph must be a map")
-     (let [{:keys [works sources top-witnesses witnesses witness-errors nodes] :as idx-map}
+     (let [{:keys [works profiles base-profiles all-profiles sources top-witnesses witnesses witness-errors nodes]
+            :as idx-map}
            (index-graph graph)
            shape-errs (concat (when (and (contains? graph :works) (not (map? (:works graph))))
                                 [(result/error :graph/invalid-works "works must be a map" [:works])])
@@ -550,8 +587,10 @@
                                 [(result/error :graph/invalid-synthesis-locks "synthesis_locks must be a map" [:synthesis_locks])])
                               (when (and (contains? graph :locks) (not (map? (:locks graph))))
                                 [(result/error :graph/invalid-locks "locks must be a map" [:locks])]))
+           profile-res (policy/validate-profiles (:profiles graph) base-profiles)
+           profile-errs (if (result/err? profile-res) (:errors profile-res) [])
            work-errs (validate-works works)
-           source-errs (validate-sources works sources)
+           source-errs (validate-sources works sources all-profiles)
            top-witness-errs (validate-top-witnesses works top-witnesses)
            node-outcomes (reduce (fn [acc node-id]
                                    (let [{:keys [errors resolved]} (validate-node idx-map strict? node-id)]
@@ -568,6 +607,7 @@
                                      :cycle cycle-path))
                             (find-cycles nodes))
            all-errors (vec (concat shape-errs
+                                   profile-errs
                                    work-errs
                                    source-errs
                                    top-witness-errs
@@ -578,6 +618,7 @@
          (result/errors all-errors)
          (result/ok (-> graph
                         (assoc :works works
+                               :profiles profiles
                                :sources sources
                                :witnesses witnesses
                                :nodes nodes

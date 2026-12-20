@@ -13,6 +13,7 @@
    [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
+   [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result])
   (:import
@@ -204,97 +205,120 @@
          show-private (true? (if (contains? opts :show-private)
                                (:show-private opts)
                                (:show_private privacy-cfg)))
-         html-container? (and (map? container) (= :html_element (:kind container)))
-         match-mode (or (:match_mode span)
-                        (if html-container? :rendered_text :raw_markdown))
-         pattern (pattern-for-recovery anchor-spec)]
-     (cond
-       (empty? pattern)
-       (result/err :recovery/missing-pattern
-                   "Recovery requires a pinned quote, :span.exact, or :span.start/:span.end"
-                   [:span])
+         policy-res (cond
+                      (some? (:effective-policy opts))
+                      (result/ok (:effective-policy opts))
 
-       (and html-container? (not= :rendered_text match-mode))
-       (result/err :anchor/invalid-match-mode
-                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
-                   [:span :match_mode])
-
-       :else
-       (result/bind
-        (markdown/->utf8-bytes doc-input)
-        (fn [^bytes raw-bytes]
-          (let [file-sha (hash/sha256-bytes raw-bytes)
-                label (or path "document")
-                scope-res (if (some? output_scope)
-                            (cli-scope/project-bytes raw-bytes output_scope)
-                            (result/ok nil))]
-            (result/bind
-             scope-res
-             (fn [scoped]
-               (let [^String scoped-text (:text scoped)
-                     ^bytes effective-bytes (if (some? scoped-text)
-                                              (.getBytes scoped-text StandardCharsets/UTF_8)
-                                              raw-bytes)]
-                 (cond
-                   (nil? container)
-                   (result/map-ok
-                    (cond
-                      (and (some? scoped-text) (= match-mode :raw_markdown))
-                      (result/ok scoped-text)
-
-                      (= match-mode :rendered_text)
-                      (markdown/render-plain-text parser effective-bytes)
+                      (or (some? (:source-entry opts))
+                          (some? (:profiles opts))
+                          (some? (:base-profiles opts))
+                          (some? (:check_policy anchor-spec)))
+                      (policy/resolve-effective-policy
+                       {:profiles (:profiles opts)
+                        :base-profiles (:base-profiles opts)
+                        :source-entry (:source-entry opts)
+                        :citation anchor-spec})
 
                       :else
-                      (markdown/decode-utf8 effective-bytes))
-                    (fn [text]
-                      (let [cand (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                     match-mode witness show-private nil text)]
-                        {:mutated false
-                         :candidates (if cand [cand] [])})))
+                      (result/ok nil))]
+     (result/bind
+      policy-res
+      (fn [effective-policy]
+        (let [effective-container (if (some? effective-policy)
+                                    (policy/effective-container container effective-policy)
+                                    container)
+              html-container? (and (map? effective-container)
+                                   (= :html_element (:kind effective-container)))
+              match-mode (or (:match_mode span)
+                             (if html-container? :rendered_text :raw_markdown))
+              pattern (pattern-for-recovery anchor-spec)]
+          (cond
+            (empty? pattern)
+            (result/err :recovery/missing-pattern
+                        "Recovery requires a pinned quote, :span.exact, or :span.start/:span.end"
+                        [:span])
 
-                   html-container?
-                   (result/map-ok
-                    (html/inspect-containers effective-bytes
-                                             container
-                                             (select-keys opts [:max-file-bytes :max-ast-nodes]))
-                    (fn [{:keys [occurrences]}]
-                      (let [valid-containers (filterv :valid? occurrences)
-                            scored
-                            (into []
-                                  (keep (fn [c]
-                                          (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                              :rendered_text witness show-private c (:rendered-text c))))
-                                  valid-containers)
-                            ranked (->> scored
-                                        (sort-by (fn [cand] [(- (double (:score cand)))
-                                                             (- (long (:byte_end cand))
-                                                                (long (:byte_start cand)))
-                                                             (long (:byte_start cand))]))
-                                        (take max-candidates)
-                                        (vec))]
-                        {:mutated false
-                         :candidates ranked})))
+            (and html-container? (not= :rendered_text match-mode))
+            (result/err :anchor/invalid-match-mode
+                        "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                        [:span :match_mode])
 
-                   :else
-                   (result/map-ok
-                    (markdown/parse-containers parser effective-bytes)
-                    (fn [containers]
-                      (let [scored
-                            (into []
-                                  (keep (fn [c]
-                                          (let [search-text (if (= match-mode :rendered_text)
-                                                              (:rendered-text c)
-                                                              (:text c))]
-                                            (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                                match-mode witness show-private c search-text))))
-                                  containers)
-                            ranked (->> scored
-                                        (sort-by (fn [cand] [(- (double (:score cand)))
-                                                             (- (long (:byte_end cand))
-                                                                (long (:byte_start cand)))
-                                                             (long (:byte_start cand))]))
-                                        (take max-candidates)
-                                        (vec))]
-                        {:mutated false
-                         :candidates ranked}))))))))))))))
+            :else
+            (result/bind
+             (markdown/->utf8-bytes doc-input)
+             (fn [^bytes raw-bytes]
+               (let [file-sha (hash/sha256-bytes raw-bytes)
+                     label (or path "document")
+                     scope-res (if (some? output_scope)
+                                 (cli-scope/project-bytes raw-bytes output_scope)
+                                 (result/ok nil))]
+                 (result/bind
+                  scope-res
+                  (fn [scoped]
+                    (let [^String scoped-text (:text scoped)
+                          ^bytes effective-bytes (if (some? scoped-text)
+                                                   (.getBytes scoped-text StandardCharsets/UTF_8)
+                                                   raw-bytes)]
+                      (cond
+                        (nil? effective-container)
+                        (result/map-ok
+                         (cond
+                           (and (some? scoped-text) (= match-mode :raw_markdown))
+                           (result/ok scoped-text)
+
+                           (= match-mode :rendered_text)
+                           (markdown/render-plain-text parser effective-bytes)
+
+                           :else
+                           (markdown/decode-utf8 effective-bytes))
+                         (fn [text]
+                           (let [cand (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                          match-mode witness show-private nil text)]
+                             {:mutated false
+                              :candidates (if cand [cand] [])})))
+
+                        html-container?
+                        (result/map-ok
+                         (html/inspect-containers effective-bytes
+                                                  effective-container
+                                                  (select-keys opts [:max-file-bytes :max-ast-nodes]))
+                         (fn [{:keys [occurrences]}]
+                           (let [valid-containers (filterv :valid? occurrences)
+                                 scored
+                                 (into []
+                                       (keep (fn [c]
+                                               (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                                   :rendered_text witness show-private c (:rendered-text c))))
+                                       valid-containers)
+                                 ranked (->> scored
+                                             (sort-by (fn [cand] [(- (double (:score cand)))
+                                                                  (- (long (:byte_end cand))
+                                                                     (long (:byte_start cand)))
+                                                                  (long (:byte_start cand))]))
+                                             (take max-candidates)
+                                             (vec))]
+                             {:mutated false
+                              :candidates ranked})))
+
+                        :else
+                        (result/map-ok
+                         (markdown/parse-containers parser effective-bytes)
+                         (fn [containers]
+                           (let [scored
+                                 (into []
+                                       (keep (fn [c]
+                                               (let [search-text (if (= match-mode :rendered_text)
+                                                                   (:rendered-text c)
+                                                                   (:text c))]
+                                                 (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                                     match-mode witness show-private c search-text))))
+                                       containers)
+                                 ranked (->> scored
+                                             (sort-by (fn [cand] [(- (double (:score cand)))
+                                                                  (- (long (:byte_end cand))
+                                                                     (long (:byte_start cand)))
+                                                                  (long (:byte_start cand))]))
+                                             (take max-candidates)
+                                             (vec))]
+                             {:mutated false
+                              :candidates ranked})))))))))))))))))

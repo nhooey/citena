@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - Registry ergonomics and schema composition/offline-snapshot-sources-for-web-and-cli-witnesses
   - Registry ergonomics and schema composition/local-cli-output-scoping-selectors

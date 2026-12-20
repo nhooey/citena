@@ -1,0 +1,9 @@
+schema_version: 1
+sources:
+  web-spec:
+    path: snapshots/spec.html
+    witness:
+      witness_id: w-web-spec
+      kind: web_doc
+      url: https://example.org/spec
+      snapshot_sha256: sha256:5e701a93efa38c8263a6d2b5e805d5ba68d5fa6be601b69bf943ddadc589c0e7

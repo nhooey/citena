@@ -455,6 +455,121 @@
         :else
         (result/ok (first filtered))))))
 
+(defn- valid-column-selector?
+  [c]
+  (or (and (integer? c) (pos? c))
+      (and (string? c) (pos? (count c)))))
+
+(defn validate-output-scope
+  "Validates the structural shape of an `output_scope` specification (`:columns`,
+  `:json_pointer`, or `:border_section`) without parsing or projecting bytes."
+  [output-scope]
+  (cond
+    (nil? output-scope)
+    (result/ok nil)
+
+    (not (map? output-scope))
+    (result/err :scope/invalid-scope "output_scope must be a map" [:output_scope])
+
+    :else
+    (let [kind (let [k (:kind output-scope)]
+                 (if (string? k) (keyword k) k))]
+      (case kind
+        :columns
+        (let [{:keys [delimiter columns header_row key_column row_key join]} output-scope
+              ws-mode? (or (= :whitespace delimiter) (= "whitespace" delimiter))
+              char-delim? (and (string? delimiter) (= 1 (count delimiter)))
+              join-kw (cond
+                        (nil? join) :space
+                        (keyword? join) join
+                        (string? join) (keyword join)
+                        :else join)
+              has-key-col? (some? key_column)
+              has-row-key? (some? row_key)
+              has-header? (or (true? header_row)
+                              (and (integer? header_row) (pos? header_row)))]
+          (cond
+            (and (not ws-mode?) (not char-delim?))
+            (result/err :scope/invalid-scope
+                        "columns output_scope requires :delimiter to be :whitespace or a single character"
+                        [:output_scope :delimiter])
+
+            (not (and (vector? columns) (seq columns) (every? valid-column-selector? columns)))
+            (result/err :scope/invalid-scope
+                        "columns output_scope requires a non-empty :columns vector of 1-based integers or header names"
+                        [:output_scope :columns])
+
+            (not (contains? #{:space :tab} join-kw))
+            (result/err :scope/invalid-scope
+                        (str "columns output_scope :join must be :space or :tab, got " (pr-str join))
+                        [:output_scope :join])
+
+            (not= has-key-col? has-row-key?)
+            (result/err :scope/invalid-scope
+                        "columns output_scope requires :key_column and :row_key to be either both present or both omitted"
+                        [:output_scope])
+
+            (and has-key-col? (not (valid-column-selector? key_column)))
+            (result/err :scope/invalid-scope
+                        "columns output_scope :key_column must be a 1-based positive integer or non-empty header name"
+                        [:output_scope :key_column])
+
+            (and has-row-key? (not (and (string? row_key) (pos? (count row_key)))))
+            (result/err :scope/invalid-scope
+                        "columns output_scope :row_key must be a non-empty string"
+                        [:output_scope :row_key])
+
+            (and (some? header_row)
+                 (not (boolean? header_row))
+                 (not (and (integer? header_row) (pos? header_row))))
+            (result/err :scope/invalid-scope
+                        "columns output_scope :header_row must be a boolean or 1-based positive integer"
+                        [:output_scope :header_row])
+
+            (and (or (some string? columns) (string? key_column))
+                 (not has-header?))
+            (result/err :scope/missing-header-row
+                        "columns output_scope with named columns requires header_row"
+                        [:output_scope :header_row])
+
+            :else
+            (result/ok output-scope)))
+
+        :json_pointer
+        (result/map-ok (parse-json-pointer (:pointer output-scope))
+                       (constantly output-scope))
+
+        :border_section
+        (let [{:keys [start end prefix suffix occurrence]} output-scope]
+          (cond
+            (or (not (string? start)) (empty? start)
+                (not (string? end)) (empty? end))
+            (result/err :scope/invalid-scope
+                        "border_section output_scope requires non-empty :start and :end strings"
+                        [:output_scope])
+
+            (and (some? prefix) (not (string? prefix)))
+            (result/err :scope/invalid-scope
+                        "border_section output_scope :prefix must be a string"
+                        [:output_scope :prefix])
+
+            (and (some? suffix) (not (string? suffix)))
+            (result/err :scope/invalid-scope
+                        "border_section output_scope :suffix must be a string"
+                        [:output_scope :suffix])
+
+            (and (some? occurrence) (not (and (integer? occurrence) (pos? occurrence))))
+            (result/err :scope/invalid-scope
+                        "border_section output_scope :occurrence must be a 1-based positive integer"
+                        [:output_scope :occurrence])
+
+            :else
+            (result/ok output-scope)))
+
+        (result/err :scope/invalid-scope
+                    (str "Unsupported output_scope kind: " (pr-str (:kind output-scope)))
+                    [:output_scope :kind])))))
+
 (defn project-bytes
   "Projects raw UTF-8 CLI stdout `doc-input` (byte array or string) through
   `output-scope`, returning `{:ok true :value {:text projected :kind kind}}` or

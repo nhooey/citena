@@ -19,6 +19,59 @@
   #{"fresh" "ambient-update" "context-drift" "quote-drift" "unanchored"
     :fresh :ambient-update :context-drift :quote-drift :unanchored})
 
+(def ^:private valid-check-modes
+  #{"layered" "full" :layered :full})
+
+(def ^:private valid-outer-churn-policies
+  #{"report" "suppress" :report :suppress})
+
+(def ^:private profile-field-specs
+  {:extends {:pred non-empty-string?
+             :desc "must be a non-empty string"}
+   :outer_churn {:pred #(contains? valid-outer-churn-policies %)
+                 :desc "must be \"report\" or \"suppress\""}
+   :html_exclude {:pred #(and (vector? %) (every? non-empty-string? %))
+                  :desc "must be a vector of non-empty strings"}
+   :html_exclude_extra {:pred #(and (vector? %) (every? non-empty-string? %))
+                        :desc "must be a vector of non-empty strings"}})
+
+(defn- normalize-key
+  [k]
+  (cond
+    (keyword? k) k
+    (and (string? k) (pos? (count k))) (keyword k)
+    :else nil))
+
+(defn- valid-profile-map?
+  [p]
+  (and (map? p)
+       (every? (fn [[k v]]
+                 (let [nk (normalize-key k)
+                       spec (when nk (get profile-field-specs nk))]
+                   (and (some? spec)
+                        ((:pred spec) v))))
+               p)))
+
+(defn- valid-profiles-map?
+  [m]
+  (and (map? m)
+       (every? (fn [[k v]]
+                 (and (some? (normalize-key k))
+                      (valid-profile-map? v)))
+               m)))
+
+(defn- normalize-profiles-map
+  [m]
+  (reduce-kv (fn [acc k v]
+               (assoc acc
+                      (normalize-key k)
+                      (reduce-kv (fn [pa pk pv]
+                                   (assoc pa (normalize-key pk) pv))
+                                 {}
+                                 v)))
+             {}
+             m))
+
 (def ^:private config-spec
   "Closed data-driven validation spec mirroring `resources/citena/defaults.yaml`."
   {:anchor {:allow_duplicate_keys {:pred boolean?
@@ -29,9 +82,14 @@
                          :desc "must be \"raw_markdown\" or \"rendered_text\""}
             :max_aliases {:pred #(and (int? %) (not (neg? %)))
                           :desc "must be a non-negative integer"}}
-   :drift {:fail_on {:pred #(and (vector? %)
+   :drift {:check_mode {:pred #(contains? valid-check-modes %)
+                        :desc "must be \"layered\" or \"full\""}
+           :fail_on {:pred #(and (vector? %)
                                  (every? (fn [x] (contains? valid-drift-statuses x)) %))
                      :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift, unanchored)"}
+           :profiles {:pred valid-profiles-map?
+                      :normalize normalize-profiles-map
+                      :desc "must be a map of profile names to closed profile maps (extends, outer_churn, html_exclude, html_exclude_extra)"}
            :strict {:pred boolean?
                     :desc "must be a boolean"}
            :watch_gaps {:pred boolean?
@@ -72,13 +130,6 @@
                                   :desc "must be a positive integer"}
                :timeout_seconds {:pred pos-int?
                                  :desc "must be a positive integer"}}})
-
-(defn- normalize-key
-  [k]
-  (cond
-    (keyword? k) k
-    (string? k) (keyword k)
-    :else nil))
 
 (defn validate-override
   "Validates and normalizes a sparse configuration override map against the
@@ -144,7 +195,9 @@
                                                     [sec-k field-k]))
 
                               :else
-                              (assoc-in s2 [:fields field-k] v))))
+                              (let [norm-fn (:normalize field-spec)
+                                    norm-v (if norm-fn (norm-fn v) v)]
+                                (assoc-in s2 [:fields field-k] norm-v)))))
                         {:fields {} :errors []}
                         raw-fields)]
                    (-> state

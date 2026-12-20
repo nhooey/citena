@@ -240,6 +240,19 @@
                           :doc doc
                           :byte-table (utf8/utf16->utf8-table html-str)})))))))))
 
+(defn parse-document
+  "Parses UTF-8 HTML5 `doc-input` offline and in-memory via `org.jsoup/jsoup`,
+  enforcing `limits.max_file_bytes` and `limits.max_ast_nodes` with zero
+  network I/O.
+
+  The returned `{:raw-bytes :html :doc :byte-table}` map is immutable across
+  `resolve-container-from-doc` calls (which clone matched elements before
+  pruning) and safe to cache per evaluation run."
+  ([doc-input]
+   (parse-document doc-input {}))
+  ([doc-input opts]
+   (parse-html-document doc-input opts)))
+
 (defn- element-byte-bounds
   [^Element el ^ints byte-table ^bytes raw-bytes]
   (let [start-r (.sourceRange el)
@@ -598,8 +611,11 @@
             (result/ok {:rendered-text rendered
                         :exclude-counts exclude-counts})))))))
 
-(defn- validate-container-spec
-  [{:keys [kind selector exclude occurrence] :as spec}]
+(defn validate-container-spec
+  "Validates an `:html_element` container specification map, checking `:kind`,
+  `:selector`, optional `:exclude`, optional `:occurrence`, and optional
+  `:inherit_exclude` against the deterministic standard CSS selector subset."
+  [{:keys [kind selector exclude occurrence inherit_exclude] :as spec}]
   (cond
     (not (map? spec))
     (result/err :anchor/invalid-container "HTML container specification must be a map" [:container])
@@ -613,6 +629,13 @@
     (result/err :anchor/invalid-container
                 "HTML container :occurrence must be a 1-based positive integer"
                 [:container :occurrence])
+
+    (and (contains? spec :inherit_exclude)
+         (some? inherit_exclude)
+         (not (boolean? inherit_exclude)))
+    (result/err :anchor/invalid-container
+                "HTML container :inherit_exclude must be a boolean"
+                [:container :inherit_exclude])
 
     (and (some? exclude) (or (not (vector? exclude)) (empty? exclude)))
     (result/err :anchor/invalid-container
@@ -631,21 +654,24 @@
         (fn [exclude-specs]
           {:selector-spec sel-spec
            :exclude-specs exclude-specs
-           :occurrence occurrence}))))))
+           :occurrence occurrence
+           :inherit-exclude inherit_exclude}))))))
 
 (defn- canonical-address
-  [selector exclude explicit-occurrence match-count]
+  [selector exclude explicit-occurrence match-count inherit-exclude]
   (cond-> {:kind :html_element
            :selector selector}
     (seq exclude) (assoc :exclude (vec exclude))
+    (false? inherit-exclude) (assoc :inherit_exclude false)
     (or (some? explicit-occurrence) (> match-count 1))
     (assoc :occurrence (or explicit-occurrence 1))))
 
 (defn- build-container-node
-  [selector exclude resolved-occurrence explicit-occurrence match-count byte-start byte-end rendered-text exclude-counts]
+  [selector exclude resolved-occurrence explicit-occurrence match-count inherit-exclude
+   byte-start byte-end rendered-text exclude-counts]
   (let [raw-kernel-bytes (.getBytes ^String rendered-text StandardCharsets/UTF_8)]
     {:kind :html_element
-     :address (canonical-address selector exclude explicit-occurrence match-count)
+     :address (canonical-address selector exclude explicit-occurrence match-count inherit-exclude)
      :selector selector
      :exclude (vec (or exclude []))
      :occurrence resolved-occurrence
@@ -667,7 +693,7 @@
   ([doc-input container-spec opts]
    (result/bind
     (validate-container-spec container-spec)
-    (fn [{:keys [selector-spec exclude-specs]}]
+    (fn [{:keys [selector-spec exclude-specs inherit-exclude]}]
       (result/bind
        (parse-html-document doc-input opts)
        (fn [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}]
@@ -685,10 +711,11 @@
                          (if (result/ok? pruned)
                            (let [{:keys [rendered-text exclude-counts]} (:value pruned)]
                              (assoc (build-container-node sel-str excl-strs occ (when (> total 1) occ) total
+                                                          inherit-exclude
                                                           b-start b-end rendered-text exclude-counts)
                                     :valid? true))
                            {:kind :html_element
-                            :address (canonical-address sel-str excl-strs (when (> total 1) occ) total)
+                            :address (canonical-address sel-str excl-strs (when (> total 1) occ) total inherit-exclude)
                             :selector sel-str
                             :exclude excl-strs
                             :occurrence occ
@@ -703,6 +730,74 @@
                        :match-count total
                        :occurrences occurrences}))))))))
 
+(defn- resolve-validated-container-from-doc
+  [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}
+   {:keys [selector-spec exclude-specs occurrence inherit-exclude]}]
+  (let [^Evaluator sel-eval (:evaluator selector-spec)
+        sel-str (:selector selector-spec)
+        excl-strs (mapv :selector exclude-specs)
+        matches (.select doc sel-eval)
+        total (.size matches)]
+    (cond
+      (zero? total)
+      (result/err :anchor/missing-container
+                  (str "HTML selector matched 0 elements: " (pr-str sel-str))
+                  [:container :selector])
+
+      (some? occurrence)
+      (if (<= 1 occurrence total)
+        (let [^Element el (.get matches (int (dec occurrence)))
+              [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
+          (result/map-ok
+           (prune-and-extract el exclude-specs)
+           (fn [{:keys [rendered-text exclude-counts]}]
+             (build-container-node sel-str excl-strs occurrence occurrence total
+                                   inherit-exclude
+                                   b-start b-end rendered-text exclude-counts))))
+        (result/err :anchor/missing-container
+                    (str "HTML container occurrence " occurrence " out of range (found " total ")")
+                    [:container :occurrence]))
+
+      (> total 1)
+      (let [candidates
+            (mapv (fn [zero-idx]
+                    (let [^Element el (.get matches (int zero-idx))
+                          occ (inc zero-idx)
+                          [b-start b-end] (element-byte-bounds el byte-table raw-bytes)
+                          pruned (prune-and-extract el exclude-specs)
+                          preview (when (result/ok? pruned)
+                                    (utf8/surrogate-safe-preview (:rendered-text (:value pruned)) 120))]
+                      (cond-> {:occurrence occ
+                               :byte_start b-start
+                               :byte_end b-end}
+                        (some? preview) (assoc :preview preview))))
+                  (range total))]
+        (result/errors
+         [(assoc (result/error :anchor/ambiguous-container
+                               (str "HTML selector matched " total
+                                    " elements without :occurrence: " (pr-str sel-str))
+                               [:container])
+                 :candidates candidates)]))
+
+      :else
+      (let [^Element el (.get matches 0)
+            [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
+        (result/map-ok
+         (prune-and-extract el exclude-specs)
+         (fn [{:keys [rendered-text exclude-counts]}]
+           (build-container-node sel-str excl-strs 1 nil total
+                                 inherit-exclude
+                                 b-start b-end rendered-text exclude-counts)))))))
+
+(defn resolve-container-from-doc
+  "Resolves a single unambiguous `:html_element` container from an already-parsed
+  `parsed-doc` map returned by `parse-document`, cloning matched elements before
+  pruning so the parsed DOM remains immutable across repeated lookups."
+  [parsed-doc container-spec]
+  (result/bind
+   (validate-container-spec container-spec)
+   #(resolve-validated-container-from-doc parsed-doc %)))
+
 (defn resolve-container
   "Resolves a single unambiguous `:html_element` container from UTF-8 HTML5
   `doc-input`, pruning non-content tags, comments, and `exclude` descendants on
@@ -714,63 +809,22 @@
   ([doc-input container-spec opts]
    (result/bind
     (validate-container-spec container-spec)
-    (fn [{:keys [selector-spec exclude-specs occurrence]}]
+    (fn [validated]
       (result/bind
        (parse-html-document doc-input opts)
-       (fn [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}]
-         (let [^Evaluator sel-eval (:evaluator selector-spec)
-               sel-str (:selector selector-spec)
-               excl-strs (mapv :selector exclude-specs)
-               matches (.select doc sel-eval)
-               total (.size matches)]
-           (cond
-             (zero? total)
-             (result/err :anchor/missing-container
-                         (str "HTML selector matched 0 elements: " (pr-str sel-str))
-                         [:container :selector])
+       #(resolve-validated-container-from-doc % validated))))))
 
-             (some? occurrence)
-             (if (<= 1 occurrence total)
-               (let [^Element el (.get matches (int (dec occurrence)))
-                     [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-                 (result/map-ok
-                  (prune-and-extract el exclude-specs)
-                  (fn [{:keys [rendered-text exclude-counts]}]
-                    (build-container-node sel-str excl-strs occurrence occurrence total
-                                          b-start b-end rendered-text exclude-counts))))
-               (result/err :anchor/missing-container
-                           (str "HTML container occurrence " occurrence " out of range (found " total ")")
-                           [:container :occurrence]))
-
-             (> total 1)
-             (let [candidates
-                   (mapv (fn [zero-idx]
-                           (let [^Element el (.get matches (int zero-idx))
-                                 occ (inc zero-idx)
-                                 [b-start b-end] (element-byte-bounds el byte-table raw-bytes)
-                                 pruned (prune-and-extract el exclude-specs)
-                                 preview (when (result/ok? pruned)
-                                           (utf8/surrogate-safe-preview (:rendered-text (:value pruned)) 120))]
-                             (cond-> {:occurrence occ
-                                      :byte_start b-start
-                                      :byte_end b-end}
-                               (some? preview) (assoc :preview preview))))
-                         (range total))]
-               (result/errors
-                [(assoc (result/error :anchor/ambiguous-container
-                                      (str "HTML selector matched " total
-                                           " elements without :occurrence: " (pr-str sel-str))
-                                      [:container])
-                        :candidates candidates)]))
-
-             :else
-             (let [^Element el (.get matches 0)
-                   [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-               (result/map-ok
-                (prune-and-extract el exclude-specs)
-                (fn [{:keys [rendered-text exclude-counts]}]
-                  (build-container-node sel-str excl-strs 1 nil total
-                                        b-start b-end rendered-text exclude-counts))))))))))))
+(defn render-document-text-from-doc
+  "Strips non-content tags and HTML comments from a cloned `body` (or root
+  document) of an already-parsed `parsed-doc` map and renders stripped plain
+  text via the normative HTML plain-text walker."
+  [{:keys [^Document doc]}]
+  (let [^Element root (or (.body doc) doc)
+        ^Element cloned (.clone root)]
+    (doseq [^Node n (collect-comments-and-non-content cloned)]
+      (when (.hasParent n)
+        (.remove n)))
+    (render-element-plain-text cloned)))
 
 (defn render-document-text
   "Parses UTF-8 HTML5 `doc-input` offline, strips non-content tags and HTML
@@ -781,10 +835,4 @@
   ([doc-input opts]
    (result/map-ok
     (parse-html-document doc-input opts)
-    (fn [{:keys [^Document doc]}]
-      (let [^Element root (or (.body doc) doc)
-            ^Element cloned (.clone root)]
-        (doseq [^Node n (collect-comments-and-non-content cloned)]
-          (when (.hasParent n)
-            (.remove n)))
-        (render-element-plain-text cloned))))))
+    render-document-text-from-doc)))

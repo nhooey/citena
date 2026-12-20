@@ -1,0 +1,16 @@
+schema_version: 1
+profiles:
+  docs-site:
+    extends: volatile-web
+    html_exclude:
+      - nav.toc
+      - .copy-button
+      - time
+sources:
+  web-spec:
+    path: snapshots/page.html
+    profile: docs-site
+    witness:
+      witness_id: w-web-spec
+      kind: web_doc
+      url: https://example.org/limits

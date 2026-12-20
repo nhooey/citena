@@ -1,0 +1,24 @@
+kind: verify
+mode: both
+source_id: web-limits
+sources_dir: sources
+strict: true
+expected_exit: 0
+expected_stats:
+  sources_loaded: 1
+  files_parsed: 1
+  containers_evaluated: 1
+  short_circuited_file: 0
+  short_circuited_container: 2
+  full_span_evaluations: 0
+expected_results:
+  - status: ambient-update
+    reason: ambient-edit
+    evaluated_to: container
+    short_circuited: true
+    failed: false
+  - status: ambient-update
+    reason: ambient-edit
+    evaluated_to: container
+    short_circuited: true
+    failed: false

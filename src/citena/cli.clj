@@ -150,6 +150,7 @@
                    {:as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
                     :target-release {:ref "<ver>" :desc "Target release version for release_range checks"}
                     :strict {:coerce :boolean :desc "Escalate context-drift, watch gaps, unused witnesses, and inconclusive rows to exit 1"}
+                    :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}
                     :no-drift {:coerce :boolean :desc "Skip citation drift evaluation against source checkouts (alias for --graph-only)"}
                     :graph-only {:coerce :boolean :desc "Validate schemas, graph, watch gaps, and ledgers without citation drift"}
                     :public-only {:coerce :boolean :desc "Reject local_file and non-public witnesses"}})
@@ -161,7 +162,8 @@
                    :check {:coerce :boolean :desc "Fail with exit 1 when output directory differs without writing"}
                    :format {:ref "<human|json>" :default "human" :desc "Output format"}})
    "drift" (merge common-spec
-                  {:strict {:coerce :boolean :desc "Escalate context-drift and watch gaps to exit 1"}})
+                  {:strict {:coerce :boolean :desc "Escalate context-drift and watch gaps to exit 1"}
+                   :full-audit {:coerce :boolean :desc "Disable layered short-circuiting and recompute all Level 1-3 hashes"}})
    "recover" common-spec
    "synth" (merge common-spec
                   {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
@@ -183,8 +185,10 @@
                     :format {:ref "<human|json>" :default "human" :desc "Output format for status and errors"}
                     :help {:coerce :boolean :alias :h :desc "Show help"}}
    "pin" {:file {:ref "<path>" :coerce :string :desc "Direct offline UTF-8 source file path"}
+          :config {:ref "<file>" :coerce :string :desc "Optional citena.yaml configuration path for drift.profiles overrides"}
+          :sources {:ref "<file>" :coerce :string :desc "Optional sources.yaml catalog for volatility profile and policy resolution"}
           :source {:ref "<ID=PATH>" :coerce [:string] :desc "Read-only source directory mapping (repeatable)"}
-          :source-id {:ref "<ID>" :coerce :string :desc "Source ID for emitted citation (required with --source and for pinning with --file)"}
+          :source-id {:ref "<ID>" :coerce :string :desc "Source ID for emitted citation (required with --source, --sources, and for pinning with --file)"}
           :path {:ref "<relpath>" :coerce :string :desc "Relative path inside --source root (or optional citation path with --file)"}
           :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
           :container-kind {:ref "<kind>" :coerce :string :desc "Markdown container kind (heading_section|paragraph|list_item|blockquote|fenced_code|table)"}
@@ -194,6 +198,7 @@
           :container-occurrence {:ref "<N>" :coerce :long :desc "1-based container occurrence"}
           :html-selector {:ref "<css>" :coerce :string :desc "Standard CSS selector for html_element container"}
           :exclude {:ref "<css>" :coerce [:string] :desc "Standard CSS selector for excluded descendant widget (repeatable)"}
+          :inherit-exclude {:coerce :boolean :desc "Inherit policy html_exclude selectors (pass --no-inherit-exclude or --inherit-exclude=false to opt out)"}
           :output-scope-file {:ref "<file>" :coerce :string :desc "YAML or JSON file declaring an output_scope map"}
           :scope-pointer {:ref "<ptr>" :coerce :string :desc "RFC 6901 JSON Pointer for json_pointer output_scope"}
           :scope-columns {:ref "<col>" :coerce [:string] :desc "1-based column index or header name for columns output_scope (repeatable or comma-separated)"}
@@ -466,7 +471,8 @@
                                             :source-store source-store
                                             :source-inventory source-inventory}
                                            (assoc-cli-show-private opts)
-                                           (cond-> (some? (:as-of opts)) (assoc :as-of (:as-of opts))
+                                           (cond-> (:full-audit opts) (assoc :full-audit true)
+                                                   (some? (:as-of opts)) (assoc :as-of (:as-of opts))
                                                    (some? (:target-release opts)) (assoc :target-release (:target-release opts)))))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
@@ -549,7 +555,8 @@
                                       (-> {:strict? strict?
                                            :source-store source-store
                                            :source-inventory source-inventory}
-                                          (assoc-cli-show-private opts)))]
+                                          (assoc-cli-show-private opts)
+                                          (cond-> (:full-audit opts) (assoc :full-audit true))))]
                    (if (result/err? res)
                      (error-response fmt (:errors res))
                      (let [report (:value res)
@@ -970,6 +977,7 @@
   [opts]
   (let [has-html? (some? (:html-selector opts))
         has-excl? (boolean (seq (:exclude opts)))
+        has-inherit-flag? (contains? opts :inherit-exclude)
         has-md? (boolean (or (some? (:container-kind opts))
                              (seq (:heading-path opts))
                              (some? (:index opts))
@@ -978,6 +986,9 @@
     (cond
       (and has-excl? (not has-html?))
       (result/err :cli/invalid-args "--exclude requires --html-selector")
+
+      (and has-inherit-flag? (not has-html?))
+      (result/err :cli/invalid-args "--inherit-exclude requires --html-selector")
 
       (and (or has-html? has-excl?) has-md?)
       (result/err :cli/conflicting-flags
@@ -988,6 +999,7 @@
        (cond-> {:kind :html_element
                 :selector (:html-selector opts)}
          has-excl? (assoc :exclude (vec (:exclude opts)))
+         (false? (:inherit-exclude opts)) (assoc :inherit_exclude false)
          (some? (:container-occurrence opts)) (assoc :occurrence (:container-occurrence opts))))
 
       has-md?
@@ -1037,10 +1049,37 @@
         (some? (:occurrence opts)) (assoc :occurrence (:occurrence opts))
         (some? (:match-mode opts)) (assoc :match_mode (keyword (:match-mode opts)))))))
 
+(defn- load-pin-policy-inputs
+  [opts]
+  (let [cfg-res (if-let [cfg-path (:config opts)]
+                  (result/bind (fs/read-yaml-file cfg-path)
+                               #(defaults/resolve-config %))
+                  (result/ok nil))
+        sources-res (if-let [sources-path (:sources opts)]
+                      (if (string/blank? (:source-id opts))
+                        (result/err :cli/missing-source-id
+                                    "citena pin with --sources requires --source-id <ID>")
+                        (result/bind
+                         (fs/read-yaml-file sources-path)
+                         (fn [raw]
+                           (let [decoded (schema/decode :citena/SourcesCatalog raw)]
+                             (result/map-error-path
+                              (schema/validate :citena/SourcesCatalog decoded)
+                              [:sources])))))
+                      (result/ok nil))]
+    (cond
+      (result/err? cfg-res) cfg-res
+      (result/err? sources-res) sources-res
+      :else
+      (result/ok {:sources-catalog (:value sources-res)
+                  :base-profiles (get-in (:value cfg-res) [:drift :profiles])}))))
+
 (defn- load-pin-source-bytes
-  [opts inspect-only?]
+  [opts inspect-only? sources-catalog]
   (let [has-file? (some? (:file opts))
-        has-source? (boolean (seq (:source opts)))]
+        has-source? (boolean (seq (:source opts)))
+        catalog-entry (when (and sources-catalog (some? (:source-id opts)))
+                        (get-in sources-catalog [:sources (:source-id opts)]))]
     (cond
       (and has-file? has-source?)
       (result/err :cli/conflicting-flags
@@ -1063,7 +1102,9 @@
 
       :else
       (let [sid (:source-id opts)
-            rel-path (:path opts)]
+            rel-path (or (:path opts)
+                         (:path catalog-entry)
+                         (get-in catalog-entry [:witness :path]))]
         (cond
           (string/blank? sid)
           (result/err :cli/missing-source-id
@@ -1094,6 +1135,10 @@
   [insp]
   (let [mode (:mode insp)
         header (str "snapshot_sha256: " (:snapshot_sha256 insp) "\n"
+                    (when-let [oc (get-in insp [:effective_policy :outer_churn])]
+                      (str "effective_policy: outer_churn=" (name oc) "\n"))
+                    (when (seq (:effective_exclude insp))
+                      (str "effective_exclude: " (string/join ", " (:effective_exclude insp)) "\n"))
                     (when (:container_exact_sha256 insp)
                       (str "container_exact_sha256: " (:container_exact_sha256 insp) "\n"))
                     (when (:container_norm_sha256 insp)
@@ -1198,57 +1243,66 @@
            fmt
            (fn []
              (let [inspect-only? (boolean (or (:list-containers opts) (:preview opts)))
-                   src-res (load-pin-source-bytes opts inspect-only?)]
-               (if (result/err? src-res)
-                 (pin-error-response fmt (:errors src-res))
-                 (let [{:keys [bytes source-id path]} (:value src-res)
-                       scope-res (build-pin-output-scope opts)
-                       cont-res (build-pin-container opts)
-                       prep-errs (vec (concat (when (result/err? scope-res) (:errors scope-res))
-                                              (when (result/err? cont-res) (:errors cont-res))))]
-                   (if (seq prep-errs)
-                     (pin-error-response fmt prep-errs)
-                     (let [output-scope (:value scope-res)
-                           container (:value cont-res)]
-                       (if inspect-only?
-                         (let [insp-opts (cond-> {:list-containers? (boolean (:list-containers opts))
-                                                  :preview? (boolean (:preview opts))}
-                                           (some? output-scope) (assoc :output_scope output-scope)
-                                           (some? container) (assoc :container container)
-                                           (some? (:match-mode opts)) (assoc :match_mode (keyword (:match-mode opts))))
-                               insp-res (api/inspect-source bytes insp-opts)]
-                           (if (result/err? insp-res)
-                             (pin-error-response fmt (:errors insp-res))
-                             (let [insp-val (:value insp-res)]
-                               (case fmt
-                                 "json" {:exit exit-ok :out (format-json insp-val) :err ""}
-                                 "human" {:exit exit-ok :out (human-pin-inspect insp-val) :err ""}
-                                 (let [emitted (yaml/emit-string insp-val)]
-                                   (if (result/err? emitted)
-                                     (pin-error-response fmt (:errors emitted))
-                                     {:exit exit-ok :out (:value emitted) :err ""}))))))
-                         (let [span (build-pin-span opts)
-                               pin-spec (cond-> {:source_id source-id
-                                                 :mode (keyword (:mode opts))
-                                                 :auto-borders (boolean (:auto-borders opts))}
-                                          (some? path) (assoc :path path)
-                                          (some? output-scope) (assoc :output_scope output-scope)
-                                          (some? container) (assoc :container container)
-                                          (some? span) (assoc :span span))
-                               pin-res (api/pin bytes pin-spec {})]
-                           (if (result/err? pin-res)
-                             (pin-error-response fmt (:errors pin-res))
-                             (let [pin-val (:value pin-res)]
-                               (case fmt
-                                 "json" {:exit exit-ok :out (format-json pin-val) :err ""}
-                                 (let [emitted (yaml/emit-string (:citation pin-val))]
-                                   (if (result/err? emitted)
-                                     (pin-error-response fmt (:errors emitted))
-                                     {:exit exit-ok
-                                      :out (if (= "human" fmt)
-                                             (human-pin-result pin-val (:value emitted))
-                                             (:value emitted))
-                                      :err ""})))))))))))))))))))
+                   pol-res (load-pin-policy-inputs opts)]
+               (if (result/err? pol-res)
+                 (pin-error-response fmt (:errors pol-res))
+                 (let [{:keys [sources-catalog base-profiles]} (:value pol-res)
+                       src-res (load-pin-source-bytes opts inspect-only? sources-catalog)]
+                   (if (result/err? src-res)
+                     (pin-error-response fmt (:errors src-res))
+                     (let [{:keys [bytes source-id path]} (:value src-res)
+                           scope-res (build-pin-output-scope opts)
+                           cont-res (build-pin-container opts)
+                           prep-errs (vec (concat (when (result/err? scope-res) (:errors scope-res))
+                                                  (when (result/err? cont-res) (:errors cont-res))))]
+                       (if (seq prep-errs)
+                         (pin-error-response fmt prep-errs)
+                         (let [output-scope (:value scope-res)
+                               container (:value cont-res)
+                               policy-opts (cond-> {}
+                                             (some? sources-catalog) (assoc :sources-catalog sources-catalog)
+                                             (some? source-id) (assoc :source-id source-id)
+                                             (some? base-profiles) (assoc :base-profiles base-profiles))]
+                           (if inspect-only?
+                             (let [insp-opts (merge policy-opts
+                                                    (cond-> {:list-containers? (boolean (:list-containers opts))
+                                                             :preview? (boolean (:preview opts))}
+                                                      (some? output-scope) (assoc :output_scope output-scope)
+                                                      (some? container) (assoc :container container)
+                                                      (some? (:match-mode opts)) (assoc :match_mode (keyword (:match-mode opts)))))
+                                   insp-res (api/inspect-source bytes insp-opts)]
+                               (if (result/err? insp-res)
+                                 (pin-error-response fmt (:errors insp-res))
+                                 (let [insp-val (:value insp-res)]
+                                   (case fmt
+                                     "json" {:exit exit-ok :out (format-json insp-val) :err ""}
+                                     "human" {:exit exit-ok :out (human-pin-inspect insp-val) :err ""}
+                                     (let [emitted (yaml/emit-string insp-val)]
+                                       (if (result/err? emitted)
+                                         (pin-error-response fmt (:errors emitted))
+                                         {:exit exit-ok :out (:value emitted) :err ""}))))))
+                             (let [span (build-pin-span opts)
+                                   pin-spec (cond-> {:source_id source-id
+                                                     :mode (keyword (:mode opts))
+                                                     :auto-borders (boolean (:auto-borders opts))}
+                                              (some? path) (assoc :path path)
+                                              (some? output-scope) (assoc :output_scope output-scope)
+                                              (some? container) (assoc :container container)
+                                              (some? span) (assoc :span span))
+                                   pin-res (api/pin bytes pin-spec policy-opts)]
+                               (if (result/err? pin-res)
+                                 (pin-error-response fmt (:errors pin-res))
+                                 (let [pin-val (:value pin-res)]
+                                   (case fmt
+                                     "json" {:exit exit-ok :out (format-json pin-val) :err ""}
+                                     (let [emitted (yaml/emit-string (:citation pin-val))]
+                                       (if (result/err? emitted)
+                                         (pin-error-response fmt (:errors emitted))
+                                         {:exit exit-ok
+                                          :out (if (= "human" fmt)
+                                                 (human-pin-result pin-val (:value emitted))
+                                                 (:value emitted))
+                                          :err ""})))))))))))))))))))))
 
 (def ^:private dispatch-table
   {"verify" handle-verify

@@ -6,8 +6,16 @@ anchor:
   match_mode: raw_markdown
   max_aliases: 0
 drift:
+  check_mode: layered
   fail_on:
     - quote-drift
+  profiles:
+    static-file:
+      outer_churn: report
+    volatile-cli:
+      outer_churn: suppress
+    volatile-web:
+      outer_churn: suppress
   strict: true
   watch_gaps: true
 emit:

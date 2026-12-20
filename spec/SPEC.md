@@ -24,7 +24,7 @@ Compliant implementations parse Markdown with CommonMark plus GFM tables and str
 | `blockquote` | Optional `heading_path`, `index`, optional `occurrence` | Single or nested blockquote |
 | `fenced_code` | Optional `heading_path`, optional `lang`, `index`, optional `occurrence` | Language is the first whitespace-separated token of the info string |
 | `table` | Optional `heading_path`, `index`, optional `occurrence` | GFM table block |
-| `html_element` | `selector`, optional `exclude`, optional `occurrence` | Offline HTML5 DOM-subset container hashed purely via the normative HTML plain-text walker |
+| `html_element` | `selector`, optional `exclude`, optional `inherit_exclude`, optional `occurrence` | Offline HTML5 DOM-subset container hashed purely via the normative HTML plain-text walker |
 | `code_form` | `language`, `node_type`, `symbol_path`, optional `occurrence` | Reserved for Phase 2 `tree-sitter` anchoring |
 
 Raw line-number and `line_range` anchors are forbidden.
@@ -136,6 +136,39 @@ Whole-file anchors evaluate `container_exact` and `container_norm` as `true`.
 When a citation carries `disposition: rejected` and drifts to `context-drift` or `quote-drift`, `rejected_alert` is set to `true`.
 Watch rules report unpinned (`added`) or hash-changed (`modified`) files matching declared glob patterns against the source inventory.
 
+### Parse-once source cache and layered short-circuit evaluation
+
+Drift evaluation threads a pure, immutable per-run source cache (zero global mutable state, zero cross-run disk state) across all citations in a run:
+
+- Each unique `(source_id, path)` is fetched from the read-only source store, validated strictly as UTF-8 within `limits.max_file_bytes`, and SHA-256 hashed at most once.
+- Each Markdown AST (`citena.markdown`) or HTML5 `jsoup` DOM (`citena.html`) is lazily parsed at most once on first Level 2 or Level 3 access.
+- Each distinct `(source_id, path, container, output_scope, extraction_policy)` Level 2 kernel and digest pair is computed at most once.
+
+`drift.check_mode` (shipped default `layered` in `resources/citena/defaults.yaml`, or `full` via `--full-audit` / `:check-mode :full`) selects between layered short-circuiting and exhaustive evaluation:
+
+- **Pre-short-circuit guards:** unanchored witnesses, snapshot-only witnesses, missing source files, invalid UTF-8 or oversized files, missing or malformed `span`/`match_mode` (including `html_element` with `raw_markdown`), malformed containers, missing `hashes`, and incomplete or mismatched container-hash pairs fail deterministically before any short-circuit is attempted (`evaluated_to: none`, `short_circuited: false`).
+- **Level 1 → Level 2 short-circuit:** under `layered`, when observed `file_sha256` equals pinned `hashes.file_sha256` and also equals `witness.snapshot_sha256` whenever `snapshot_sha256` is declared, evaluation terminates immediately as `fresh` (`reason: unchanged`, `evaluated_to: file`, `short_circuited: true`) with zero AST or DOM parsing and truthful partial `observed_hashes` (`{file_sha256}`).
+- **Level 2 → Level 3 short-circuit:** under `layered`, when Level 1 differs and the citation declares a Level 2 boundary (`container` or `output_scope`), evaluation resolves the cached Level 2 kernel and short-circuits before Level 3 span extraction (`evaluated_to: container`, `short_circuited: true`) if and only if the Level 2 exact digest matches AND the target is closed under Level 2 exact hashing: `raw_markdown` Markdown containers (`container_exact_sha256` match, partial `observed_hashes: {file_sha256, container_exact_sha256}`), `html_element` containers (`container_exact_sha256` match over the stripped `rendered_text` kernel), or spanless `local_cli` `output_scope` projections (`quote_sha256` match).
+- **Soundness exclusions:** Level 2 never short-circuits when `container_exact_sha256` mismatches (even if `container_norm_sha256` matches, because prose rewrapping can break `raw_markdown` exact spans or mutate quote digests) and never short-circuits Markdown `match_mode: rendered_text` (because outer link-reference definitions `[ref]: url` can change rendered text inside a container without modifying raw container bytes).
+- **Exhaustive `--full-audit` (`full`) mode:** retains the parse-once source and container cache while disabling both short-circuits so every applicable Level 1, Level 2, and Level 3 digest is recomputed against the 16-row truth table, catching hand-edited or corrupted manifests.
+  Single-citation `citena.drift/evaluate-citation` defaults to `full` when `:check-mode` is omitted, and `citena pin` explicitly passes `:check-mode :full` during round-trip self-verification.
+- **Deterministic telemetry (`DriftStats`):** every `DriftReport` emits wall-clock-free `stats` (`sources_loaded`, `files_parsed`, `containers_evaluated`, `short_circuited_file`, `short_circuited_container`, `full_span_evaluations`), and every `DriftItem` emits `evaluated_to` (`file | container | span | none`) and `short_circuited` (`boolean`) alongside truthful partial `observed_hashes` containing only digests actually computed.
+
+### Per-source check policies and reusable volatility profiles
+
+Reusable volatility profiles and per-source/per-citation check policies decouple static files from dynamic web and CLI snapshots without duplicating site-wide DOM exclusion lists:
+
+- **Shipped baseline profiles (`resources/citena/defaults.yaml` under `drift.profiles`):** `static-file` (`outer_churn: report`), `volatile-web` (`outer_churn: suppress`), and `volatile-cli` (`outer_churn: suppress`), with zero defaults hardcoded in implementation code.
+- **Catalog-local profiles and sparse overlays:** `sources.yaml` accepts optional top-level `profiles:` (`SourceProfile` maps with optional acyclic single-parent `extends`, `outer_churn`, `html_exclude`, and `html_exclude_extra`), `SourceEntry` accepts optional `profile` and sparse `check_policy`, and `Citation` / `IrCitation` accept optional sparse `check_policy`.
+  All `html_exclude` and `html_exclude_extra` entries must conform to the deterministic standard CSS selector subset shared with `html_element`.
+- **Deterministic precedence and list composition:** policies resolve strictly in order `static-file` baseline → acyclic `extends` profile chain (root to leaf) → `SourceEntry.check_policy` → `Citation.check_policy`.
+  Setting `html_exclude` replaces inherited `html_exclude` (allowing `html_exclude: []` to clear defaults), whereas `html_exclude_extra` appends additional exclusions deduplicated in deterministic order.
+- **Additive HTML container exclusions:** for `html_element` containers, effective DOM exclusions union the resolved policy's `html_exclude` with `container.exclude` (deduplicated preserving order: policy → container) unless the container sets `inherit_exclude: false`.
+- **Fail-closed graph validation and hash invalidation:** `citena.graph` rejects unknown `profile` or `extends` aliases (`graph/unknown-profile`), `extends` inheritance cycles including self-`extends` (`graph/profile-cycle` with canonical lexicographically rotated cycle paths), and any resolved anchored citation (declaring `span` or `hashes`) whose effective `outer_churn` is `suppress` while lacking both `container` and `output_scope` (`graph/suppress-requires-level2-boundary`).
+  Unanchored and snapshot-only witnesses referencing volatile profiles remain valid, and whole-file citations on mixed sources may explicitly override `check_policy: {outer_churn: report}`.
+  Overriding citation-level `check_policy` or `inherit_exclude` in a way that alters effective extraction rules invalidates inherited Level 2 and Level 3 `hashes` (preserving `file_sha256`), whereas reporting-only `outer_churn` overrides preserve inherited hashes.
+- **Cross-pipeline parity:** `citena.source-cache`, `citena.drift`, `citena.pin` (`citena pin --sources sources.yaml --source-id <id>`), and `citena.recovery` share the identical effective policy resolver so container cache keys incorporate effective exclusions and pinned digests match verification and recovery digests byte-for-byte.
+
 ### Anchored vs. unanchored witness classification
 
 Anchored citations (`git_span`, `local_file`, witnessless structural citations, or any citation declaring local `span` + `hashes`) always evaluate strictly through the 4-state hash truth table and fail as `quote-drift` with reason `missing-file` when their source document is absent.
@@ -237,6 +270,7 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 - **Ambiguity diagnostics:** repeated spans without `--occurrence` fail closed (`:anchor/ambiguous-span`, exit `1`) with candidate diagnostics listing each match's 1-based `occurrence`, offsets, and surrogate-safe surrounding `prefix`/`suffix` context.
 - **Opt-in deterministic auto-borders (`--occurrence N --auto-borders`):** expands minimal Unicode code-point-safe `prefix`/`suffix` borders symmetrically outward around occurrence `N` (never splitting UTF-16 surrogate pairs) until the span resolves uniquely without `:occurrence`, failing closed if `--occurrence` is omitted (`:pin/invalid-auto-borders`, exit `2`) or if no unique border distinguishes the occurrence within the step cap (`:pin/auto-borders-ambiguous`, exit `1`).
 - **Source resolution and `--source-id` contract:** `--source ID=DIR --source-id ID --path RELPATH` enforces `citena.shell.sources` containment and `--allow-store-root`, while `--file PATH` enforces `limits.max_file_bytes` and strict UTF-8; `--file` allows omitting `--source-id` only with `--list-containers` or `--preview` and fails closed with exit `2` when emitting a citation without `--source-id`.
+- **Volatility policy resolution (`--sources`, `--config`, `--no-inherit-exclude`):** passing `--sources sources.yaml --source-id <id>` resolves the source's effective volatility profile and `check_policy`, applies inherited `html_exclude` additively alongside local `--exclude` (unless `--no-inherit-exclude` / `--inherit-exclude=false` is passed), displays effective exclusions in `--preview`, avoids duplicating site-wide profile exclusions into emitted `citation.container.exclude`, enforces the Level 2 boundary guard for `outer_churn: suppress`, and forces `:check-mode :full` during round-trip `:fresh` self-verification.
 - **Output formats:** `--format yaml` (default) emits a ready-to-save YAML 1.2 citation snippet (or inspection payload) to stdout, `--format json` emits RFC 8785 JCS canonical JSON `{citation, resolved, inspect, snapshot_sha256}`, and `--format human` renders a readable kernel preview alongside the YAML snippet.
 
 ## Offline JSON Schema composition and bundling
@@ -287,11 +321,11 @@ Structured path fields are replaced with `[redacted-local-file]` on `local_file`
 
 Supported subcommands:
 
-- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--show-private] [--format human|json]`
+- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--full-audit] [--show-private] [--format human|json]`
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json] [--check]`
-- `citena drift [--source ID=PATH]... [--strict] [--show-private] [--format human|json]`
+- `citena drift [--source ID=PATH]... [--strict] [--full-audit] [--show-private] [--format human|json]`
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json]`
-- `citena pin [--file PATH | --source ID=PATH --source-id ID --path RELPATH] [--container-kind KIND | --html-selector CSS [--exclude CSS]... | --scope-*] [--exact TEXT | --start A --end B] [--occurrence N] [--auto-borders] [--list-containers | --preview] [--format yaml|json|human]`
+- `citena pin [--sources FILE] [--config FILE] [--file PATH | --source ID=PATH --source-id ID [--path RELPATH]] [--container-kind KIND | --html-selector CSS [--exclude CSS]... [--no-inherit-exclude] | --scope-*] [--exact TEXT | --start A --end B] [--occurrence N] [--auto-borders] [--list-containers | --preview] [--format yaml|json|human]`
 - `citena synth [--check | --write] [--node ID]... [--cmd ARGV...]`
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json]`
 - `citena provenance [--query report|clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json]`

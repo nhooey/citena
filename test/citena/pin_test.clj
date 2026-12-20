@@ -4,9 +4,11 @@
    [citena.drift :as drift]
    [citena.hash :as hash]
    [citena.pin :as pin]
+   [citena.recovery :as recovery]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.yaml :as yaml]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
@@ -296,3 +298,100 @@
                        (= (:citation (:value pin-res)) (:value validated))
                        (= :fresh (:status evaled))
                        (= :unchanged (:reason evaled))))))
+
+(deftest pin-with-sources-catalog-policy-parity-test
+  (let [html-doc (str "<!doctype html><html><body>"
+                      "<header>Date: 2026-12-20</header>"
+                      "<article id=\"spec\">"
+                      "<nav class=\"toc\">TOC</nav>"
+                      "<div class=\"copy-button\">Copy</div>"
+                      "<div class=\"currency-toggle\">USD</div>"
+                      "<p>Context limit is 200k tokens.</p>"
+                      "<time class=\"updated\">1m ago</time>"
+                      "</article></body></html>")
+        html-drifted (string/replace html-doc "200k tokens" "256k tokens")
+        sources-catalog {:schema_version 1
+                         :profiles {"docs-site" {:extends "volatile-web"
+                                                 :html_exclude ["nav.toc" ".copy-button" "time.updated"]}}
+                         :sources {"web-spec" {:path "snapshots/spec.html"
+                                               :profile "docs-site"
+                                               :witness {:witness_id "w-web-spec"
+                                                         :kind :web_doc
+                                                         :url "https://example.org/spec"
+                                                         :snapshot_sha256 (str "sha256:" (apply str (repeat 64 "0")))}}}}]
+    (testing "inspect-source previews inherited site exclusions plus local --exclude"
+      (let [insp (api/inspect-source html-doc
+                                     {:sources-catalog sources-catalog
+                                      :source-id "web-spec"
+                                      :preview? true
+                                      :container {:kind :html_element
+                                                  :selector "article#spec"
+                                                  :exclude [".currency-toggle"]}})]
+        (is (result/ok? insp) (pr-str insp))
+        (is (= ["nav.toc" ".copy-button" "time.updated" ".currency-toggle"]
+               (get-in insp [:value :effective_exclude])))
+        (is (= "Context limit is 200k tokens."
+               (get-in insp [:value :kernel_text])))))
+
+    (testing "pin applies inherited exclusions without duplicating them, verifies :fresh under :full, and matches drift & recovery byte-for-byte"
+      (let [pin-res (api/pin html-doc
+                             {:source_id "web-spec"
+                              :path "snapshots/spec.html"
+                              :container {:kind :html_element
+                                          :selector "article#spec"
+                                          :exclude [".currency-toggle"]}
+                              :span {:exact "Context limit is 200k tokens."}}
+                             {:sources-catalog sources-catalog})]
+        (is (result/ok? pin-res) (pr-str pin-res))
+        (let [{:keys [citation resolved inspect snapshot_sha256]} (:value pin-res)
+              updated-sources (assoc-in (:sources sources-catalog)
+                                        ["web-spec" :witness :snapshot_sha256]
+                                        snapshot_sha256)]
+          ;; Emitted citation keeps only local .currency-toggle, not site-wide profile exclusions
+          (is (= [".currency-toggle"] (get-in citation [:container :exclude])))
+          (is (= ["nav.toc" ".copy-button" "time.updated" ".currency-toggle"]
+                 (:effective_exclude inspect)))
+          (is (= :fresh (:verified_status resolved)))
+          ;; Evaluates immediately as :fresh in citena.drift with sources catalog
+          (let [drift-rep (drift/evaluate-drift [citation]
+                                                {:sources updated-sources
+                                                 :profiles (:profiles sources-catalog)
+                                                 :strict? true
+                                                 :source-store (constantly html-doc)})]
+            (is (= :fresh (get-in drift-rep [:results 0 :status])))
+            (is (= :unchanged (get-in drift-rep [:results 0 :reason]))))
+          ;; Recovery with same policy produces matching container digest when re-anchoring
+          (let [rec-res (recovery/propose-candidates html-drifted
+                                                     {:path "snapshots/spec.html"
+                                                      :container (:container citation)
+                                                      :span (:span citation)}
+                                                     {:source-entry (get-in sources-catalog [:sources "web-spec"])
+                                                      :profiles (:profiles sources-catalog)})
+                rec-cand (first (get-in rec-res [:value :candidates]))
+                repin-res (api/pin html-drifted
+                                   {:source_id "web-spec"
+                                    :path "snapshots/spec.html"
+                                    :container (:container citation)
+                                    :span (:span rec-cand)}
+                                   {:sources-catalog sources-catalog})]
+            (is (result/ok? rec-res) (pr-str rec-res))
+            (is (result/ok? repin-res) (pr-str repin-res))
+            (is (= (get-in repin-res [:value :citation :hashes :container_exact_sha256])
+                   (get-in rec-cand [:hashes :container_exact_sha256])))))))
+
+    (testing "pin rejects whole-file anchor on volatile-web unless check_policy overrides outer_churn to report (normalizing string check_policy values)"
+      (let [bad-res (api/pin html-doc
+                             {:source_id "web-spec"
+                              :path "snapshots/spec.html"
+                              :span {:exact "Context limit is 200k tokens." :match_mode :raw_markdown}}
+                             {:sources-catalog sources-catalog})
+            ok-res (api/pin html-doc
+                            {:source_id "web-spec"
+                             :path "snapshots/spec.html"
+                             :check_policy {"outer_churn" "report"}
+                             :span {:exact "Context limit is 200k tokens." :match_mode :raw_markdown}}
+                            {:sources-catalog sources-catalog})]
+        (is (result/err? bad-res))
+        (is (= :graph/suppress-requires-level2-boundary (-> bad-res :errors first :code)))
+        (is (result/ok? ok-res) (pr-str ok-res))
+        (is (= {:outer_churn :report} (get-in ok-res [:value :citation :check_policy])))))))

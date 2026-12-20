@@ -1,26 +1,32 @@
 schema_version: 1
 strict: true
 summary:
-  total: 4
+  total: 5
   fresh: 1
-  ambient-update: 0
+  ambient-update: 1
   context-drift: 0
   quote-drift: 2
   unanchored: 1
   failed: 2
   rejected_alerts: 0
   watch_gaps: 1
+stats:
+  sources_loaded: 3
+  files_parsed: 2
+  containers_evaluated: 1
+  short_circuited_file: 1
+  short_circuited_container: 1
+  full_span_evaluations: 1
 results:
   - whole_file: false
     failed: false
     path: docs/guide.md
     observed_hashes:
       file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
     rewrap_only: false
     status: fresh
+    evaluated_to: file
+    short_circuited: true
     pinned_hashes:
       file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -29,6 +35,24 @@ results:
     reason: unchanged
     citation_id: cit-1
     source_id: src-guide
+  - whole_file: false
+    failed: false
+    path: snapshots/spec.html
+    observed_hashes:
+      file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    rewrap_only: false
+    status: ambient-update
+    evaluated_to: container
+    short_circuited: true
+    pinned_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    reason: ambient-edit
+    citation_id: cit-html
+    source_id: src-web-html
   - witness:
       witness_id: w-local
       kind: local_file
@@ -45,6 +69,8 @@ results:
         - '[redacted-excerpt]'
       redacted: true
     status: quote-drift
+    evaluated_to: span
+    short_circuited: false
     redacted: true
     reason: quote-changed
     source_id: src-local
@@ -53,6 +79,8 @@ results:
       kind: web_doc
     failed: false
     status: unanchored
+    evaluated_to: none
+    short_circuited: false
     reason: no-local-snapshot
     message: No local snapshot mounted for web_doc witness src-web
     source_id: src-web
@@ -66,6 +94,8 @@ results:
       file_sha256: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
     rewrap_only: false
     status: quote-drift
+    evaluated_to: file
+    short_circuited: false
     reason: snapshot-mismatch
     message: Snapshot digest mismatch for src-cli:snapshots/cli.txt
     source_id: src-cli

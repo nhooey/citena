@@ -1,0 +1,11 @@
+schema_version: 1
+verification_status: verified
+citations:
+  - source_id: web-volatile
+    mode: cite
+    span:
+      exact: whole-file quote without container
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      quote_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

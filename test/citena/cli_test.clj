@@ -1294,3 +1294,153 @@
       (finally
         (delete-tree! dir)
         (delete-tree! outside)))))
+
+(deftest cli-full-audit-and-pin-sources-policy-test
+  (let [dir (temp-dir "citena-cli-adaptive-")]
+    (try
+      (let [srcs (str dir "/sources")
+            html-v1 (str "<!doctype html><html><body><header>Date 1</header>"
+                         "<article id=\"spec\"><nav class=\"toc\">TOC</nav>"
+                         "<div class=\"copy-button\">Copy</div>"
+                         "<div class=\"currency-toggle\">USD</div>"
+                         "<p>Context limit is 200k tokens.</p>"
+                         "<time>1m ago</time></article></body></html>")
+            sources-file (str dir "/sources.yaml")]
+        (write-file! dir "sources/snapshots/spec.html" html-v1)
+        (write-file! dir "sources.yaml"
+                     (str "schema_version: 1\n"
+                          "profiles:\n"
+                          "  docs-site:\n"
+                          "    extends: volatile-web\n"
+                          "    html_exclude:\n"
+                          "      - nav.toc\n"
+                          "      - .copy-button\n"
+                          "      - time\n"
+                          "sources:\n"
+                          "  web-spec:\n"
+                          "    path: snapshots/spec.html\n"
+                          "    profile: docs-site\n"
+                          "    witness:\n"
+                          "      witness_id: w-web-spec\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/spec\n"))
+
+        (testing "citena pin --sources --source-id --preview shows effective exclusions and pins without duplicating them"
+          (let [prev (cli/run-cli ["pin"
+                                   "--sources" sources-file
+                                   "--source" (str "web-spec=" srcs)
+                                   "--source-id" "web-spec"
+                                   "--html-selector" "article#spec"
+                                   "--exclude" ".currency-toggle"
+                                   "--preview"
+                                   "--format" "human"])
+                pinned (cli/run-cli ["pin"
+                                     "--sources" sources-file
+                                     "--source" (str "web-spec=" srcs)
+                                     "--source-id" "web-spec"
+                                     "--html-selector" "article#spec"
+                                     "--exclude" ".currency-toggle"
+                                     "--exact" "Context limit is 200k tokens."
+                                     "--format" "json"])
+                opt-out (cli/run-cli ["pin"
+                                      "--sources" sources-file
+                                      "--source" (str "web-spec=" srcs)
+                                      "--source-id" "web-spec"
+                                      "--html-selector" "article#spec"
+                                      "--no-inherit-exclude"
+                                      "--preview"
+                                      "--format" "json"])]
+            (is (= 0 (:exit prev)) (:err prev))
+            (is (string/includes? (:out prev) "effective_exclude: nav.toc, .copy-button, time, .currency-toggle"))
+            (is (string/includes? (:out prev) "Context limit is 200k tokens."))
+            (is (= 0 (:exit pinned)) (:err pinned))
+            (let [pj (json/parse-string (:out pinned) true)
+                  cit (:citation pj)
+                  bad-cit (assoc-in cit [:hashes :quote_sha256]
+                                    (str "sha256:" (apply str (repeat 64 "0"))))]
+              (is (= [".currency-toggle"] (get-in cit [:container :exclude])))
+              (is (= ["nav.toc" ".copy-button" "time" ".currency-toggle"]
+                     (get-in pj [:inspect :effective_exclude])))
+              (is (= 0 (:exit opt-out)) (:err opt-out))
+              (is (= [] (get-in (json/parse-string (:out opt-out) true) [:effective_exclude])))
+              ;; Write corrupted citation whose file_sha256 still matches disk:
+              ;; default :layered short-circuits Level 1 (exit 0, files_parsed 0),
+              ;; while --full-audit catches the corrupted quote_sha256 (exit 1, files_parsed 1).
+              (write-file! dir "citations.yaml"
+                           (:value (yaml/emit-string {:schema_version 1
+                                                      :verification_status :verified
+                                                      :citations [bad-cit]})))
+              (let [layered-drift (cli/run-cli ["drift" "--project" dir
+                                                "--source" (str "web-spec=" srcs)
+                                                "--format" "json"])
+                    full-drift (cli/run-cli ["drift" "--project" dir
+                                             "--source" (str "web-spec=" srcs)
+                                             "--full-audit"
+                                             "--format" "json"])
+                    full-verify (cli/run-cli ["verify" "--project" dir
+                                              "--source" (str "web-spec=" srcs)
+                                              "--full-audit"
+                                              "--format" "json"])
+                    ld-json (json/parse-string (:out layered-drift) true)
+                    fd-json (json/parse-string (:out full-drift) true)
+                    fv-json (json/parse-string (:out full-verify) true)]
+                (is (= 0 (:exit layered-drift)) (:err layered-drift))
+                (is (= 0 (get-in ld-json [:stats :files_parsed])))
+                (is (= 1 (get-in ld-json [:stats :short_circuited_file])))
+                (is (= "file" (get-in ld-json [:results 0 :evaluated_to])))
+                (is (true? (get-in ld-json [:results 0 :short_circuited])))
+                (is (= 1 (:exit full-drift)))
+                (is (= 1 (get-in fd-json [:stats :files_parsed])))
+                (is (= 0 (get-in fd-json [:stats :short_circuited_file])))
+                (is (= 1 (get-in fd-json [:stats :full_span_evaluations])))
+                (is (= "quote-drift" (get-in fd-json [:results 0 :status])))
+                (is (= "span" (get-in fd-json [:results 0 :evaluated_to])))
+                (is (false? (get-in fd-json [:results 0 :short_circuited])))
+                (is (= 1 (:exit full-verify)))
+                (is (= "quote-drift" (get-in fv-json [:drift :results 0 :status])))))))
+
+        (testing "citena pin --sources --preview --format human succeeds when sources.yaml overrides static-file without outer_churn"
+          (let [override-sources (str dir "/override-sources.yaml")]
+            (write-file! dir "override-sources.yaml"
+                         (str "schema_version: 1\n"
+                              "profiles:\n"
+                              "  static-file:\n"
+                              "    html_exclude:\n"
+                              "      - nav.toc\n"
+                              "sources:\n"
+                              "  web-spec:\n"
+                              "    path: snapshots/spec.html\n"
+                              "    witness:\n"
+                              "      witness_id: w-web-spec\n"
+                              "      kind: web_doc\n"
+                              "      url: https://example.org/spec\n"))
+            (let [res (cli/run-cli ["pin"
+                                    "--sources" override-sources
+                                    "--source" (str "web-spec=" srcs)
+                                    "--source-id" "web-spec"
+                                    "--html-selector" "article#spec"
+                                    "--preview"
+                                    "--format" "human"])]
+              (is (= 0 (:exit res)) (:err res))
+              (is (string/includes? (:out res) "effective_policy: outer_churn=report"))
+              (is (string/includes? (:out res) "effective_exclude: nav.toc")))))
+
+        (testing "citena pin --config fails closed on invalid CSS selectors in citena.yaml drift.profiles"
+          (let [bad-cfg (str dir "/bad-citena.yaml")]
+            (write-file! dir "bad-citena.yaml"
+                         (str "drift:\n"
+                              "  profiles:\n"
+                              "    bad-site:\n"
+                              "      html_exclude:\n"
+                              "        - \"div:contains(bad)\"\n"))
+            (let [res (cli/run-cli ["pin"
+                                    "--config" bad-cfg
+                                    "--sources" sources-file
+                                    "--source" (str "web-spec=" srcs)
+                                    "--source-id" "web-spec"
+                                    "--html-selector" "article#spec"
+                                    "--preview"
+                                    "--format" "json"])]
+              (is (= 2 (:exit res)))))))
+      (finally
+        (delete-tree! dir)))))

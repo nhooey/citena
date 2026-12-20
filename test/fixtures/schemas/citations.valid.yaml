@@ -60,6 +60,10 @@ citations:
     mode: cite
     verification_status: verified
     path: snapshots/spec.html
+    check_policy:
+      outer_churn: report
+      html_exclude_extra:
+        - .currency-toggle
     container:
       kind: html_element
       selector: article.docs > section#api
@@ -67,6 +71,7 @@ citations:
         - .copy-button
         - nav.toc
         - time
+      inherit_exclude: false
       occurrence: 1
     span:
       exact: quoted html text

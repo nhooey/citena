@@ -6,6 +6,18 @@ works:
     authors:
       - Example Author
     year: 2026
+profiles:
+  docs-site:
+    extends: volatile-web
+    html_exclude:
+      - nav.toc
+      - .copy-button
+      - .last-updated
+      - time
+  docs-pricing:
+    extends: docs-site
+    html_exclude_extra:
+      - .currency-toggle
 sources:
   src-git:
     witness:
@@ -80,6 +92,10 @@ sources:
         - --help
   src-web-html:
     path: snapshots/spec-page.html
+    profile: docs-site
+    check_policy:
+      html_exclude_extra:
+        - .feedback-widget
     container:
       kind: html_element
       selector: main > article.docs
@@ -87,6 +103,7 @@ sources:
         - .copy-button
         - .last-updated
         - time
+      inherit_exclude: true
     span:
       exact: quoted html text
       match_mode: rendered_text

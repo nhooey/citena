@@ -127,6 +127,7 @@
   (let [works (if (map? (:works graph)) (:works graph) {})
         profiles (if (map? (:profiles graph)) (:profiles graph) {})
         base-profiles (:base-profiles graph)
+        max-ignore-span-chars (:max-ignore-span-chars graph)
         all-profiles (policy/combine-profiles base-profiles profiles)
         sources (if (map? (:sources graph)) (:sources graph) {})
         top-witnesses (if (map? (:witnesses graph)) (:witnesses graph) {})
@@ -136,6 +137,7 @@
     {:works works
      :profiles profiles
      :base-profiles base-profiles
+     :max-ignore-span-chars max-ignore-span-chars
      :all-profiles all-profiles
      :sources sources
      :top-witnesses top-witnesses
@@ -214,7 +216,7 @@
          (assoc :anchor anchor)))))
 
 (defn- resolve-citation-with-index
-  [{:keys [works sources all-profiles]} citation]
+  [{:keys [works sources all-profiles max-ignore-span-chars]} citation]
   (let [source-id (:source_id citation)
         entry (get sources source-id)
         cit-status (:verification_status citation)]
@@ -235,14 +237,16 @@
       (let [src-pol-res (policy/resolve-effective-policy
                          {:all-profiles all-profiles
                           :source-entry entry
-                          :citation nil})
+                          :citation nil
+                          :max-ignore-span-chars max-ignore-span-chars})
             cit-pol-res (result/bind
                          src-pol-res
                          (fn [_]
                            (policy/resolve-effective-policy
                             {:all-profiles all-profiles
                              :source-entry entry
-                             :citation citation})))]
+                             :citation citation
+                             :max-ignore-span-chars max-ignore-span-chars})))]
         (if (result/err? cit-pol-res)
           cit-pol-res
           (let [source-policy (:value src-pol-res)
@@ -267,7 +271,8 @@
                                 (result/ok anchor))]
             (if (result/err? anchor-result)
               (result/map-error-path anchor-result [:anchor])
-              (policy/validate-citation-policy resolved citation-policy))))))))
+              (policy/validate-citation-policy resolved citation-policy
+                                               {:max-ignore-span-chars max-ignore-span-chars}))))))))
 
 (defn resolve-citation
   "Resolves a claim-level `citation` against `graph`'s `:sources`,
@@ -296,7 +301,7 @@
         (sort (keys works))))
 
 (defn- validate-sources
-  [works sources all-profiles]
+  [works sources all-profiles max-ignore-span-chars]
   (into []
         (mapcat (fn [source-id]
                   (let [entry (get sources source-id)
@@ -314,8 +319,13 @@
                                                (not (contains? all-profiles profile-name)))
                                       [(result/error :graph/unknown-profile
                                                      (str "Source " source-id " references unknown profile: " profile-name)
-                                                     [:sources source-id :profile])])]
-                    (concat schema-errs work-err profile-err))))
+                                                     [:sources source-id :profile])])
+                        span-bound-errs (when (empty? schema-errs)
+                                          (policy/validate-ignore-spans-bounds
+                                           (get-in entry [:check_policy :ignore_spans])
+                                           max-ignore-span-chars
+                                           [:sources source-id :check_policy :ignore_spans]))]
+                    (concat schema-errs work-err profile-err span-bound-errs))))
         (sort (keys sources))))
 
 (defn- validate-top-witnesses
@@ -572,7 +582,7 @@
   ([graph {:keys [strict?] :or {strict? true}}]
    (if-not (map? graph)
      (result/err :graph/invalid-input "Provenance graph must be a map")
-     (let [{:keys [works profiles base-profiles all-profiles sources top-witnesses witnesses witness-errors nodes]
+     (let [{:keys [works profiles base-profiles max-ignore-span-chars all-profiles sources top-witnesses witnesses witness-errors nodes]
             :as idx-map}
            (index-graph graph)
            shape-errs (concat (when (and (contains? graph :works) (not (map? (:works graph))))
@@ -587,10 +597,11 @@
                                 [(result/error :graph/invalid-synthesis-locks "synthesis_locks must be a map" [:synthesis_locks])])
                               (when (and (contains? graph :locks) (not (map? (:locks graph))))
                                 [(result/error :graph/invalid-locks "locks must be a map" [:locks])]))
-           profile-res (policy/validate-profiles (:profiles graph) base-profiles)
+           profile-res (policy/validate-profiles (:profiles graph) base-profiles
+                                                 {:max-ignore-span-chars max-ignore-span-chars})
            profile-errs (if (result/err? profile-res) (:errors profile-res) [])
            work-errs (validate-works works)
-           source-errs (validate-sources works sources all-profiles)
+           source-errs (validate-sources works sources all-profiles max-ignore-span-chars)
            top-witness-errs (validate-top-witnesses works top-witnesses)
            node-outcomes (reduce (fn [acc node-id]
                                    (let [{:keys [errors resolved]} (validate-node idx-map strict? node-id)]

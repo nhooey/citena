@@ -15,7 +15,8 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
-   [citena.result :as result])
+   [citena.result :as result]
+   [clojure.string :as string])
   (:import
    (java.nio.charset StandardCharsets)
    (org.bitbucket.cowwoc.diffmatchpatch DiffMatchPatch DiffMatchPatch$Diff DiffMatchPatch$Operation)))
@@ -150,7 +151,7 @@
       (some? occ) (assoc :occurrence occ))))
 
 (defn- evaluate-candidate
-  [threshold explicit-distance raw-bytes file-sha label pattern match-mode witness show-private container-node ^String search-text]
+  [threshold explicit-distance raw-bytes file-sha label pattern match-mode witness show-private container-node ^String search-text ignore-span-counts]
   (when (seq search-text)
     (let [effective-distance (if (some? explicit-distance)
                                explicit-distance
@@ -180,8 +181,40 @@
                                                     :byte_end (:byte-end container-node))
                       (nil? container-node) (assoc :byte_start 0
                                                    :byte_end (alength ^bytes raw-bytes))
+                      (seq ignore-span-counts) (assoc :ignore_span_counts ignore-span-counts)
                       (some? witness) (assoc :witness witness))]
           (privacy/redact-diff entry {:show-private show-private}))))))
+
+(defn- scrub-recovery-container
+  [c ignore-spans scrub-opts]
+  (if (empty? ignore-spans)
+    (result/ok {:container c :raw-counts [] :rendered-counts []})
+    (if (= :html_element (:kind c))
+      (result/map-ok
+       (policy/scrub-volatile-spans (:rendered-text c) ignore-spans scrub-opts)
+       (fn [{:keys [text rule-counts]}]
+         {:container (assoc c
+                            :text text
+                            :rendered-text text
+                            :raw-bytes (.getBytes ^String text StandardCharsets/UTF_8))
+          :raw-counts rule-counts
+          :rendered-counts rule-counts}))
+      (result/bind
+       (policy/scrub-volatile-spans (:text c) ignore-spans scrub-opts)
+       (fn [{raw-text :text raw-counts :rule-counts}]
+         (let [orig-rendered (:rendered-text c)
+               rend-res (if (string/blank? orig-rendered)
+                          (result/ok {:text orig-rendered :rule-counts raw-counts})
+                          (policy/scrub-volatile-spans orig-rendered ignore-spans scrub-opts))]
+           (result/map-ok
+            rend-res
+            (fn [{rendered-text :text rendered-counts :rule-counts}]
+              {:container (assoc c
+                                 :text raw-text
+                                 :rendered-text rendered-text
+                                 :raw-bytes (.getBytes ^String raw-text StandardCharsets/UTF_8))
+               :raw-counts raw-counts
+               :rendered-counts rendered-counts}))))))))
 
 (defn propose-candidates
   "Proposes ranked human-reviewable candidate re-anchors for a drifted citation
@@ -205,6 +238,9 @@
          show-private (true? (if (contains? opts :show-private)
                                (:show-private opts)
                                (:show_private privacy-cfg)))
+         max-ignore-span-chars (:max-ignore-span-chars opts)
+         scrub-opts (when (some? max-ignore-span-chars)
+                      {:max-ignore-span-chars max-ignore-span-chars})
          policy-res (cond
                       (some? (:effective-policy opts))
                       (result/ok (:effective-policy opts))
@@ -214,10 +250,12 @@
                           (some? (:base-profiles opts))
                           (some? (:check_policy anchor-spec)))
                       (policy/resolve-effective-policy
-                       {:profiles (:profiles opts)
-                        :base-profiles (:base-profiles opts)
-                        :source-entry (:source-entry opts)
-                        :citation anchor-spec})
+                       (cond-> {:profiles (:profiles opts)
+                                :base-profiles (:base-profiles opts)
+                                :source-entry (:source-entry opts)
+                                :citation anchor-spec}
+                         (some? max-ignore-span-chars)
+                         (assoc :max-ignore-span-chars max-ignore-span-chars)))
 
                       :else
                       (result/ok nil))]
@@ -227,6 +265,7 @@
         (let [effective-container (if (some? effective-policy)
                                     (policy/effective-container container effective-policy)
                                     container)
+              ignore-spans (:ignore_spans effective-policy)
               html-container? (and (map? effective-container)
                                    (= :html_element (:kind effective-container)))
               match-mode (or (:match_mode span)
@@ -261,21 +300,38 @@
                                                    raw-bytes)]
                       (cond
                         (nil? effective-container)
-                        (result/map-ok
-                         (cond
-                           (and (some? scoped-text) (= match-mode :raw_markdown))
-                           (result/ok scoped-text)
+                        (let [text-res (cond
+                                         (and (some? scoped-text) (= match-mode :raw_markdown))
+                                         (if (seq ignore-spans)
+                                           (policy/scrub-volatile-spans scoped-text ignore-spans scrub-opts)
+                                           (result/ok {:text scoped-text :rule-counts []}))
 
-                           (= match-mode :rendered_text)
-                           (markdown/render-plain-text parser effective-bytes)
+                                         (= match-mode :rendered_text)
+                                         (if (and (some? scoped-text) (seq ignore-spans))
+                                           (result/bind
+                                            (policy/scrub-volatile-spans scoped-text ignore-spans scrub-opts)
+                                            (fn [{scrubbed-scoped :text rule-counts :rule-counts}]
+                                              (let [^bytes scrubbed-bytes (.getBytes ^String scrubbed-scoped StandardCharsets/UTF_8)]
+                                                (result/map-ok
+                                                 (markdown/render-plain-text parser scrubbed-bytes)
+                                                 (fn [rendered]
+                                                   {:text rendered :rule-counts rule-counts})))))
+                                           (result/map-ok
+                                            (markdown/render-plain-text parser effective-bytes)
+                                            (fn [rendered]
+                                              {:text rendered :rule-counts []})))
 
-                           :else
-                           (markdown/decode-utf8 effective-bytes))
-                         (fn [text]
-                           (let [cand (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                          match-mode witness show-private nil text)]
-                             {:mutated false
-                              :candidates (if cand [cand] [])})))
+                                         :else
+                                         (result/map-ok
+                                          (markdown/decode-utf8 effective-bytes)
+                                          (fn [decoded] {:text decoded :rule-counts []})))]
+                          (result/map-ok
+                           text-res
+                           (fn [{:keys [text rule-counts]}]
+                             (let [cand (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                            match-mode witness show-private nil text rule-counts)]
+                               {:mutated false
+                                :candidates (if cand [cand] [])}))))
 
                         html-container?
                         (result/map-ok
@@ -287,8 +343,11 @@
                                  scored
                                  (into []
                                        (keep (fn [c]
-                                               (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                                   :rendered_text witness show-private c (:rendered-text c))))
+                                               (let [s-res (scrub-recovery-container c ignore-spans scrub-opts)]
+                                                 (when (result/ok? s-res)
+                                                   (let [{sc :container rc :rendered-counts} (:value s-res)]
+                                                     (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                                         :rendered_text witness show-private sc (:rendered-text sc) rc))))))
                                        valid-containers)
                                  ranked (->> scored
                                              (sort-by (fn [cand] [(- (double (:score cand)))
@@ -307,11 +366,15 @@
                            (let [scored
                                  (into []
                                        (keep (fn [c]
-                                               (let [search-text (if (= match-mode :rendered_text)
-                                                                   (:rendered-text c)
-                                                                   (:text c))]
-                                                 (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
-                                                                     match-mode witness show-private c search-text))))
+                                               (let [s-res (scrub-recovery-container c ignore-spans scrub-opts)]
+                                                 (when (result/ok? s-res)
+                                                   (let [{sc :container raw-c :raw-counts rend-c :rendered-counts} (:value s-res)
+                                                         search-text (if (= match-mode :rendered_text)
+                                                                       (:rendered-text sc)
+                                                                       (:text sc))
+                                                         counts (if (= match-mode :rendered_text) rend-c raw-c)]
+                                                     (evaluate-candidate threshold explicit-distance effective-bytes file-sha label pattern
+                                                                         match-mode witness show-private sc search-text counts))))))
                                        containers)
                                  ranked (->> scored
                                              (sort-by (fn [cand] [(- (double (:score cand)))

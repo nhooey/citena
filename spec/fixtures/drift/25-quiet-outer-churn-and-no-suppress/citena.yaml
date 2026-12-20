@@ -1,0 +1,4 @@
+drift:
+  fail_on:
+    - quote-drift
+    - ambient-update

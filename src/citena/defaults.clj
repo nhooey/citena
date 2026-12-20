@@ -25,6 +25,36 @@
 (def ^:private valid-outer-churn-policies
   #{"report" "suppress" :report :suppress})
 
+(defn- normalize-key
+  [k]
+  (cond
+    (keyword? k) k
+    (and (string? k) (pos? (count k))) (keyword k)
+    :else nil))
+
+(defn- valid-ignore-span?
+  [x]
+  (and (map? x)
+       (let [norm (reduce-kv (fn [acc k v]
+                               (if-let [nk (normalize-key k)]
+                                 (assoc acc nk v)
+                                 (assoc acc ::invalid true)))
+                             {}
+                             x)]
+         (and (not (::invalid norm))
+              (every? #{:start :end :max_chars} (keys norm))
+              (non-empty-string? (:start norm))
+              (non-empty-string? (:end norm))
+              (or (not (contains? norm :max_chars))
+                  (pos-int? (:max_chars norm)))))))
+
+(defn- normalize-ignore-span
+  [x]
+  (reduce-kv (fn [acc k v]
+               (assoc acc (normalize-key k) v))
+             {}
+             x))
+
 (def ^:private profile-field-specs
   {:extends {:pred non-empty-string?
              :desc "must be a non-empty string"}
@@ -33,14 +63,9 @@
    :html_exclude {:pred #(and (vector? %) (every? non-empty-string? %))
                   :desc "must be a vector of non-empty strings"}
    :html_exclude_extra {:pred #(and (vector? %) (every? non-empty-string? %))
-                        :desc "must be a vector of non-empty strings"}})
-
-(defn- normalize-key
-  [k]
-  (cond
-    (keyword? k) k
-    (and (string? k) (pos? (count k))) (keyword k)
-    :else nil))
+                        :desc "must be a vector of non-empty strings"}
+   :ignore_spans {:pred #(and (vector? %) (pos? (count %)) (every? valid-ignore-span? %))
+                  :desc "must be a non-empty vector of ignore_span maps (start, end, optional max_chars)"}})
 
 (defn- valid-profile-map?
   [p]
@@ -66,7 +91,10 @@
                (assoc acc
                       (normalize-key k)
                       (reduce-kv (fn [pa pk pv]
-                                   (assoc pa (normalize-key pk) pv))
+                                   (let [npk (normalize-key pk)]
+                                     (assoc pa npk (if (= npk :ignore_spans)
+                                                     (mapv normalize-ignore-span pv)
+                                                     pv))))
                                  {}
                                  v)))
              {}
@@ -89,7 +117,9 @@
                      :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift, unanchored)"}
            :profiles {:pred valid-profiles-map?
                       :normalize normalize-profiles-map
-                      :desc "must be a map of profile names to closed profile maps (extends, outer_churn, html_exclude, html_exclude_extra)"}
+                      :desc "must be a map of profile names to closed profile maps (extends, outer_churn, html_exclude, html_exclude_extra, ignore_spans)"}
+           :show_suppressed {:pred boolean?
+                             :desc "must be a boolean"}
            :strict {:pred boolean?
                     :desc "must be a boolean"}
            :watch_gaps {:pred boolean?
@@ -108,6 +138,8 @@
                             :desc "must be a positive integer"}
             :max_file_bytes {:pred pos-int?
                              :desc "must be a positive integer"}
+            :max_ignore_span_chars {:pred pos-int?
+                                    :desc "must be a positive integer"}
             :max_recovery_candidates {:pred pos-int?
                                       :desc "must be a positive integer"}
             :max_yaml_code_points {:pred pos-int?

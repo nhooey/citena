@@ -18,6 +18,10 @@ profiles:
     extends: docs-site
     html_exclude_extra:
       - .currency-toggle
+    ignore_spans:
+      - start: '(page rendered '
+        end: ' UTC)'
+        max_chars: 48
 sources:
   src-git:
     witness:

@@ -24,6 +24,7 @@
    [citena.recovery :as recovery]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.snapshot :as snapshot]
    [citena.synth :as synth]
    [citena.yaml :as yaml])
   (:import
@@ -387,6 +388,7 @@
        (cond-> {:works works
                 :profiles profiles
                 :base-profiles base-profiles
+                :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                 :sources sources
                 :witnesses witnesses
                 :nodes nodes}
@@ -535,7 +537,10 @@
 (defn drift
   "Evaluates 4-state citation drift and `:watch` gaps offline against the
   injected `:source-store`, returning a validated `:citena/DriftReport` inside
-  a `citena.result` envelope."
+  a `citena.result` envelope.
+
+  Options include `:strict?`, `:fail-on`, `:watch-gaps?`, `:check-mode`,
+  `:full-audit`, `:no-suppress?`, `:show-suppressed?`, and `:show-private`."
   ([project]
    (drift project {}))
   ([project opts]
@@ -563,6 +568,8 @@
                         :fail-on fail-on
                         :watch-gaps? watch-gaps?
                         :check-mode (resolve-check-mode config opts)
+                        :no-suppress? (boolean (:no-suppress? opts))
+                        :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                         :show-private show-private
                         :parser (resolve-parser opts)})]
            (result/map-ok
@@ -586,8 +593,10 @@
                parser (resolve-parser opts)
                store (adapt-source-store (:source-store opts))
                sources (:sources proj)
+               max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                policy-opts {:profiles (:profiles proj)
-                            :base-profiles (get-in config [:drift :profiles])}
+                            :base-profiles (get-in config [:drift :profiles])
+                            :max-ignore-span-chars max-ignore-span-chars}
                drift-report (drift/evaluate-drift
                              (:all-citations proj)
                              (merge policy-opts
@@ -656,7 +665,8 @@
                                         (assoc :pinned_quote (:pinned_text cit)))
                                       (cond-> {:parser parser
                                                :show-private show-private
-                                               :effective-policy (:effective_policy overlay)}
+                                               :effective-policy (:effective_policy overlay)
+                                               :max-ignore-span-chars max-ignore-span-chars}
                                         (some? (:max-candidates opts))
                                         (assoc :max-candidates (:max-candidates opts))
                                         (some? (:match-threshold opts))
@@ -711,11 +721,13 @@
                    (let [primary-key (or (:id cit) (:citation_id cit) (:source_id cit))]
                      (if (and (some? primary-key) (contains? excerpts primary-key))
                        (result/ok excerpts)
-                       (let [overlay-res (drift/merge-source-overlay
+                       (let [max-ignore-span-chars (get-in (:config proj) [:limits :max_ignore_span_chars])
+                             overlay-res (drift/merge-source-overlay
                                           (when (seq sources) sources)
                                           cit
                                           {:profiles (:profiles proj)
-                                           :base-profiles (get-in (:config proj) [:drift :profiles])})]
+                                           :base-profiles (get-in (:config proj) [:drift :profiles])
+                                           :max-ignore-span-chars max-ignore-span-chars})]
                          (if (result/err? overlay-res)
                            (result/ok excerpts)
                            (let [overlay (:value overlay-res)
@@ -729,7 +741,10 @@
                                                  {:output_scope (:output_scope overlay)
                                                   :container (:container overlay)
                                                   :span (:span overlay)}
-                                                 {:parser parser})]
+                                                 (cond-> {:parser parser
+                                                          :max-ignore-span-chars max-ignore-span-chars}
+                                                   (seq (get-in overlay [:effective_policy :ignore_spans]))
+                                                   (assoc :ignore-spans (get-in overlay [:effective_policy :ignore_spans]))))]
                                  (if (result/err? anchor-res)
                                    (if lenient?
                                      (let [fallback (or (:quote cit) (:pinned_text cit) "")]
@@ -999,6 +1014,8 @@
                                   :fail-on fail-on
                                   :watch-gaps? watch-gaps?
                                   :check-mode (resolve-check-mode config opts)
+                                  :no-suppress? (boolean (:no-suppress? opts))
+                                  :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                                   :show-private show-private
                                   :parser (resolve-parser opts)})
                    flat-ir-nodes (when-let [ir-doc (:ir proj)]
@@ -1210,3 +1227,37 @@
    (pin doc-input spec {}))
   ([doc-input spec opts]
    (pin/pin doc-input spec (assoc opts :parser (resolve-parser opts)))))
+
+(defn check-snapshot
+  "Evaluates offline candidate UTF-8 bytes (`candidate-input`) for
+  `(source-id, path)` against the project's pinned citations (or source-level
+  default `container` / `output_scope` when zero citations yet reference that
+  file) under the effective volatility policy, returning a validated and
+  `citena.privacy`-redacted `:citena/SnapshotCheckReport` inside a
+  `citena.result` envelope."
+  ([project candidate-input]
+   (check-snapshot project candidate-input {}))
+  ([project candidate-input opts]
+   (catch-containment
+    (fn []
+      (result/bind
+       (ensure-loaded project opts)
+       (fn [proj]
+         (let [config (:config proj)
+               show-private (resolve-show-private config opts)
+               res (snapshot/check-snapshot
+                    {:sources (:sources proj)
+                     :citations (:all-citations proj)
+                     :profiles (:profiles proj)
+                     :base-profiles (get-in config [:drift :profiles])}
+                    candidate-input
+                    (cond-> {:source-id (:source-id opts)
+                             :kernel-only? (boolean (:kernel-only? opts))
+                             :source-store (adapt-source-store (:source-store opts))
+                             :show-private show-private
+                             :max-file-bytes (get-in config [:limits :max_file_bytes])
+                             :max-ast-nodes (get-in config [:limits :max_ast_nodes])
+                             :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+                             :parser (resolve-parser opts)}
+                      (some? (:path opts)) (assoc :path (:path opts))))]
+           (result/map-ok res #(scrub-for-project proj % show-private)))))))))

@@ -1,8 +1,9 @@
 schema_version: 1
 strict: true
 summary:
-  total: 5
-  fresh: 1
+  total: 6
+  fresh: 2
+  suppressed_outer_churn: 1
   ambient-update: 1
   context-drift: 0
   quote-drift: 2
@@ -11,11 +12,11 @@ summary:
   rejected_alerts: 0
   watch_gaps: 1
 stats:
-  sources_loaded: 3
+  sources_loaded: 4
   files_parsed: 2
-  containers_evaluated: 1
+  containers_evaluated: 2
   short_circuited_file: 1
-  short_circuited_container: 1
+  short_circuited_container: 2
   full_span_evaluations: 1
 results:
   - whole_file: false
@@ -53,6 +54,25 @@ results:
     reason: ambient-edit
     citation_id: cit-html
     source_id: src-web-html
+  - whole_file: false
+    failed: false
+    path: snapshots/volatile.html
+    observed_hashes:
+      file_sha256: sha256:2222222222222222222222222222222222222222222222222222222222222222
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    rewrap_only: false
+    outer_churn_suppressed: true
+    status: fresh
+    evaluated_to: container
+    short_circuited: true
+    pinned_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    reason: outer-churn-suppressed
+    citation_id: cit-volatile
+    source_id: src-volatile-web
   - witness:
       witness_id: w-local
       kind: local_file

@@ -154,9 +154,11 @@
                     (let [level2-res (anchor/resolve-container-level
                                       raw-bytes
                                       {:output_scope output_scope :container container}
-                                      (assoc (:opts cache2)
-                                             :scoped scoped-val
-                                             :parsed-doc (:value parsed-res)))
+                                      (cond-> (assoc (:opts cache2)
+                                                     :scoped scoped-val
+                                                     :parsed-doc (:value parsed-res))
+                                        (seq (:ignore_spans extraction-policy))
+                                        (assoc :ignore-spans (:ignore_spans extraction-policy))))
                           cache3 (-> cache2
                                      (assoc-in [:containers k] level2-res)
                                      (record-stat :containers_evaluated))]
@@ -164,7 +166,9 @@
                 (let [level2-res (anchor/resolve-container-level
                                   raw-bytes
                                   {:output_scope output_scope :container nil}
-                                  (assoc (:opts cache1) :scoped scoped-val))
+                                  (cond-> (assoc (:opts cache1) :scoped scoped-val)
+                                    (seq (:ignore_spans extraction-policy))
+                                    (assoc :ignore-spans (:ignore_spans extraction-policy))))
                       cache2 (-> cache1
                                  (assoc-in [:containers k] level2-res)
                                  (record-stat :containers_evaluated))]

@@ -1,0 +1,14 @@
+kind: snapshot-check
+mode: both
+source_id: web-static
+sources_dir: sources
+candidate: candidate.html
+expected_exit: 1
+expected_verdict: outer-churn-only
+expected_raw_changed: true
+expected_kernel_changed: false
+expected_should_update: true
+kernel_only_expected_exit: 0
+kernel_only_expected_should_update: false
+expected_files_parsed: 1
+expected_affected_citation_ids: []

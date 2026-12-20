@@ -15,7 +15,9 @@
     (is (= :report (get-in shipped ["static-file" :outer_churn])))
     (is (= :suppress (get-in shipped ["volatile-web" :outer_churn])))
     (is (= :suppress (get-in shipped ["volatile-cli" :outer_churn])))
-    (is (= "layered" (get-in raw-cfg [:drift :check_mode])))))
+    (is (= "layered" (get-in raw-cfg [:drift :check_mode])))
+    (is (= false (get-in raw-cfg [:drift :show_suppressed])))
+    (is (= 128 (get-in raw-cfg [:limits :max_ignore_span_chars])))))
 
 (deftest profile-inheritance-and-precedence-test
   (let [catalog-profiles {"docs-base" {:extends "volatile-web"
@@ -187,7 +189,20 @@
                        report-pol)))
       (is (result/ok? (policy/validate-citation-policy
                        {:source_id "web-1" :mode :cite}
-                       suppress-pol))))))
+                       suppress-pol))))
+
+    (testing "rejects output_scope + span without container under outer_churn: suppress while allowing ignore_spans under outer_churn: report"
+      (let [scope-plus-span {:output_scope {:kind :border_section :start "Flags:\n" :end "\nEnd"}
+                             :span {:exact "--strict" :match_mode :raw_markdown}
+                             :hashes {:file_sha256 "sha256:aaa" :quote_sha256 "sha256:bbb"}}
+            sup-res (policy/validate-citation-policy scope-plus-span suppress-pol)
+            ign-pol {:outer_churn :report
+                     :html_exclude []
+                     :ignore_spans [{:start "(" :end ")"}]}]
+        (is (false? (policy/hash-verified-level2-boundary? scope-plus-span)))
+        (is (result/err? sup-res))
+        (is (= :graph/suppress-requires-level2-boundary (-> sup-res :errors first :code)))
+        (is (result/ok? (policy/validate-citation-policy scope-plus-span ign-pol)))))))
 
 (def ^:private css-class-gen
   (gen/fmap #(str "." %) (gen/elements ["nav" "toc" "copy" "time" "badge" "banner" "toggle" "footer"])))
@@ -216,3 +231,131 @@
                   (and (result/ok? pol-res)
                        (= expected actual)
                        (= (count actual) (count (set actual)))))))
+
+(deftest ignore-spans-policy-validation-and-scrubbing-test
+  (testing "ignore_spans inherits via list-replace semantics and updates extraction-policy"
+    (let [profiles {"base" {:extends "volatile-web"
+                            :ignore_spans [{:start "(a " :end ")" :max_chars 32}]}
+                    "child" {:extends "base"
+                             :ignore_spans [{:start "(b " :end ")" :max_chars 24}]}}
+          all-res (policy/validate-profiles profiles)]
+      (is (result/ok? all-res))
+      (let [eff-base (:value (policy/resolve-effective-policy
+                              {:all-profiles (:value all-res)
+                               :source-entry {:profile "base"}}))
+            eff-child (:value (policy/resolve-effective-policy
+                               {:all-profiles (:value all-res)
+                                :source-entry {:profile "child"}}))
+            eff-cit (:value (policy/resolve-effective-policy
+                             {:all-profiles (:value all-res)
+                              :source-entry {:profile "base"}
+                              :citation {:check_policy {:ignore_spans [{:start "[" :end "]"}]}}}))
+            container {:kind :html_element :selector "main"}]
+        (is (= [{:start "(a " :end ")" :max_chars 32}] (:ignore_spans eff-base)))
+        (is (= [{:start "(b " :end ")" :max_chars 24}] (:ignore_spans eff-child)))
+        (is (= [{:start "[" :end "]"}] (:ignore_spans eff-cit)))
+        (is (not= (policy/extraction-policy container eff-base)
+                  (policy/extraction-policy container eff-child))))))
+
+  (testing "rejects max_chars exceeding limits.max_ignore_span_chars across validate-profiles, resolve-effective-policy, validate-citation-policy, and scrub-volatile-spans"
+    (let [over-rule [{:start "(r " :end ")" :max_chars 129}]]
+      (is (= :policy/ignore-span-max-chars-exceeded
+             (-> (policy/validate-profiles {"bad" {:ignore_spans over-rule}}) :errors first :code)))
+      (is (= :policy/ignore-span-max-chars-exceeded
+             (-> (policy/resolve-effective-policy
+                  {:source-entry {:check_policy {:ignore_spans over-rule}}})
+                 :errors first :code)))
+      (is (= :policy/ignore-span-max-chars-exceeded
+             (-> (policy/validate-citation-policy
+                  {:container {:kind :paragraph :index 0} :span {:exact "x" :match_mode :raw_markdown}}
+                  {:outer_churn :report :ignore_spans over-rule})
+                 :errors first :code)))
+      (is (= :policy/ignore-span-max-chars-exceeded
+             (-> (policy/scrub-volatile-spans "hello (r x)" over-rule) :errors first :code)))
+      ;; Custom cap override is respected.
+      (is (result/ok? (policy/scrub-volatile-spans "hello (r x)" over-rule {:max-ignore-span-chars 256})))))
+
+  (testing "rejects ignore_spans on whole-file anchored citations lacking a Level 2 boundary"
+    (let [pol {:outer_churn :report
+               :html_exclude []
+               :ignore_spans [{:start "(" :end ")"}]}]
+      (is (= :graph/ignore-spans-requires-level2-boundary
+             (-> (policy/validate-citation-policy
+                  {:span {:exact "x" :match_mode :raw_markdown}
+                   :hashes {:file_sha256 "sha256:aaa" :quote_sha256 "sha256:bbb"}}
+                  pol)
+                 :errors first :code)))
+      ;; Unanchored witness remains valid.
+      (is (result/ok? (policy/validate-citation-policy {:source_id "w" :mode :cite} pol)))
+      ;; Container-scoped and output_scope-scoped citations remain valid.
+      (is (result/ok? (policy/validate-citation-policy
+                       {:container {:kind :html_element :selector "main"}
+                        :span {:exact "x" :match_mode :rendered_text}}
+                       pol)))
+      (is (result/ok? (policy/validate-citation-policy
+                       {:output_scope {:kind :json_pointer :pointer "/a"}
+                        :hashes {:file_sha256 "sha256:aaa"}}
+                       pol)))))
+
+  (testing "scrub-volatile-spans enforces single-paragraph bounds, inclusive max_chars, visible sentinel, rule order, and fail-closed empty kernel"
+    (let [rule [{:start "(page rendered " :end " UTC)" :max_chars 48}]
+          ok-res (policy/scrub-volatile-spans
+                  "Context limit is 200k tokens (page rendered 2026-12-20 15:04 UTC)."
+                  rule)
+          exact-bound-text "Alpha (12345) beta"
+          exact-ok (policy/scrub-volatile-spans exact-bound-text [{:start "(" :end ")" :max_chars 7}])
+          over-by-one (policy/scrub-volatile-spans exact-bound-text [{:start "(" :end ")" :max_chars 6}])
+          unclosed (policy/scrub-volatile-spans "Alpha (page rendered 2026-12-20 never closes" rule)
+          cross-para (policy/scrub-volatile-spans
+                      "First (page rendered 2026\n\nSecond 15:04 UTC) end"
+                      rule)
+          cross-para-then-ok (policy/scrub-volatile-spans
+                              "First (unclosed\n\nSecond (ok) end"
+                              [{:start "(" :end ")" :max_chars 16}])
+          flanking (policy/scrub-volatile-spans "wordA(ts)wordB" [{:start "(" :end ")" :max_chars 16}])
+          emoji-text "Hi (😀😀😀) bye" ;; 5 code points: '(' + 3 emoji + ')'
+          emoji-ok (policy/scrub-volatile-spans emoji-text [{:start "(" :end ")" :max_chars 5}])
+          emoji-over (policy/scrub-volatile-spans emoji-text [{:start "(" :end ")" :max_chars 4}])
+          empty-kernel (policy/scrub-volatile-spans
+                        "  (page rendered 2026-12-20 15:04 UTC)  "
+                        rule)
+          multi-rules (policy/scrub-volatile-spans
+                       "Build [rev=abc] on (page rendered 2026-12-20 UTC)."
+                       [{:start "[rev=" :end "]" :max_chars 16}
+                        {:start "(page rendered " :end " UTC)" :max_chars 48}])]
+      (is (result/ok? ok-res))
+      (is (= "Context limit is 200k tokens [citena:volatile]." (:text (:value ok-res))))
+      (is (= [{:start "(page rendered " :end " UTC)" :max_chars 48 :matches 1}]
+             (:rule-counts (:value ok-res))))
+      (is (= "Alpha [citena:volatile] beta" (:text (:value exact-ok))))
+      (is (= exact-bound-text (:text (:value over-by-one))))
+      (is (= 0 (get-in over-by-one [:value :rule-counts 0 :matches])))
+      (is (= "Alpha (page rendered 2026-12-20 never closes" (:text (:value unclosed))))
+      (is (= "First (page rendered 2026\n\nSecond 15:04 UTC) end" (:text (:value cross-para))))
+      (is (= "First (unclosed\n\nSecond [citena:volatile] end" (:text (:value cross-para-then-ok))))
+      (is (= "wordA[citena:volatile]wordB" (:text (:value flanking))))
+      (is (= "Hi [citena:volatile] bye" (:text (:value emoji-ok))))
+      (is (= emoji-text (:text (:value emoji-over))))
+      (is (result/err? empty-kernel))
+      (is (= :anchor/invalid-container (-> empty-kernel :errors first :code)))
+      (is (= "Build [citena:volatile] on [citena:volatile]." (:text (:value multi-rules))))
+      (is (= [1 1] (mapv :matches (:rule-counts (:value multi-rules))))))))
+
+(defspec scrub-volatile-spans-never-crosses-paragraphs-and-preserves-surrounding-prose 60
+  (prop/for-all [before (gen/not-empty gen/string-alphanumeric)
+                 volatile-a (gen/not-empty gen/string-alphanumeric)
+                 volatile-b (gen/not-empty gen/string-alphanumeric)
+                 after (gen/not-empty gen/string-alphanumeric)]
+                (let [rule [{:start "(ts:" :end ")" :max_chars 64}]
+                      txt-a (str before " (ts:" volatile-a ") " after)
+                      txt-b (str before " (ts:" volatile-b ") " after)
+                      ra (policy/scrub-volatile-spans txt-a rule)
+                      rb (policy/scrub-volatile-spans txt-b rule)
+                      cross-txt (str before " (ts:" volatile-a "\n\n" volatile-b ") " after)
+                      rc (policy/scrub-volatile-spans cross-txt rule)]
+                  (and (result/ok? ra)
+                       (result/ok? rb)
+                       (= (:text (:value ra)) (:text (:value rb)))
+                       (= (str before " [citena:volatile] " after) (:text (:value ra)))
+                       (result/ok? rc)
+                       (= cross-txt (:text (:value rc)))))))

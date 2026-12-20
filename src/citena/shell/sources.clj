@@ -5,6 +5,7 @@
    [citena.defaults :as defaults]
    [citena.path :as path]
    [citena.result :as result]
+   [citena.utf8 :as utf8]
    [clojure.string :as string])
   (:import
    (java.io ByteArrayOutputStream IOException)
@@ -366,3 +367,90 @@
                                         (sorted-map)
                                         roots)
                       :allowed-store-roots (mapv str store-roots)})))))))))))))
+
+(defn read-candidate-bytes
+  "Reads an offline `--candidate <file>` strictly enforcing path/symlink
+  containment via `resolve-contained-path`, `limits.max_file_bytes` via
+  streaming bounded reads, and strict UTF-8 decoding.
+
+  Relative paths are contained under the canonical working directory; absolute
+  paths forbid `..` traversal segments and contain symlinks within their
+  canonical parent directory (or declared `:allowed-store-roots`)."
+  ([candidate-path]
+   (read-candidate-bytes candidate-path {}))
+  ([candidate-path {:keys [allowed-store-roots max-file-bytes]}]
+   (let [max-bytes (long (or max-file-bytes
+                             (:max_file_bytes (defaults/section :limits))))]
+     (cond
+       (or (not (string? candidate-path)) (string/blank? candidate-path))
+       (result/err :sources/invalid-path "Candidate file path must not be blank")
+
+       (or (string/includes? candidate-path "\u0000")
+           (string/includes? candidate-path "\r")
+           (string/includes? candidate-path "\n"))
+       (result/err :sources/invalid-path
+                   "Candidate file path contains forbidden control characters")
+
+       :else
+       (result/bind
+        (resolve-allowed-store-roots allowed-store-roots)
+        (fn [store-roots]
+          (let [p (try
+                    (Path/of ^String candidate-path (into-array String []))
+                    (catch Exception _ nil))]
+            (cond
+              (nil? p)
+              (result/err :sources/invalid-path
+                          (str "Invalid candidate file path: " candidate-path))
+
+              (some #(= ".." (str %)) p)
+              (result/err :sources/path-escape
+                          (str "Candidate file path must not contain '..' traversal: " candidate-path))
+
+              :else
+              (let [resolved-res
+                    (if (.isAbsolute p)
+                      (let [parent (.getParent p)
+                            fname (.getFileName p)]
+                        (if (or (nil? parent) (nil? fname))
+                          (result/err :sources/invalid-path
+                                      (str "Candidate path must name a file: " candidate-path))
+                          (result/bind
+                           (canonical-dir-path (str parent) :sources/not-found "Candidate directory")
+                           (fn [^Path parent-real]
+                             (let [eff-allowed (cond-> (vec store-roots)
+                                                 (enclosing-nix-store-root parent-real)
+                                                 (conj (enclosing-nix-store-root parent-real)))]
+                               (resolve-contained-path parent-real eff-allowed (str fname)))))))
+                      (result/bind
+                       (canonical-dir-path "." :sources/io-error "Working directory")
+                       (fn [^Path cwd-real]
+                         (let [eff-allowed (cond-> (vec store-roots)
+                                             (enclosing-nix-store-root cwd-real)
+                                             (conj (enclosing-nix-store-root cwd-real)))]
+                           (resolve-contained-path cwd-real eff-allowed candidate-path)))))]
+                (result/bind
+                 resolved-res
+                 (fn [^Path real-path]
+                   (cond
+                     (nil? real-path)
+                     (result/err :sources/not-found
+                                 (str "Candidate file not found: " candidate-path))
+
+                     (not (Files/isRegularFile real-path empty-links))
+                     (result/err :sources/io-error
+                                 (str "Candidate path is not a regular file: " candidate-path))
+
+                     :else
+                     (try
+                       (result/bind
+                        (read-bounded-file-bytes real-path max-bytes candidate-path)
+                        (fn [^bytes raw-bytes]
+                          (result/map-ok
+                           (utf8/decode-strict raw-bytes
+                                               {:error-code :sources/invalid-utf8
+                                                :error-prefix (str "Invalid UTF-8 in candidate file " candidate-path)})
+                           (fn [_] raw-bytes))))
+                       (catch IOException ex
+                         (result/err :sources/io-error
+                                     (str "Failed to read candidate file " candidate-path ": " (.getMessage ex)))))))))))))))))

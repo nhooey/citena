@@ -26,6 +26,7 @@ expected_schemas=(
   ir.schema.json
   ledger.schema.json
   provenance.schema.json
+  snapshot-check.schema.json
   sources.schema.json
   synth-lock.schema.json
   watch.schema.json

@@ -1444,3 +1444,192 @@
               (is (= 2 (:exit res)))))))
       (finally
         (delete-tree! dir)))))
+
+(deftest cli-quiet-suppression-ignore-spans-and-snapshot-check-test
+  (let [dir (temp-dir "citena-pr2-cli-")
+        srcs (str dir "/sources")
+        outside (temp-dir "citena-pr2-outside-")]
+    (try
+      (let [html-v1 (str "<!doctype html><html><body>"
+                         "<header>Banner 2026-12-20 nonce=aaa</header>"
+                         "<article id=\"limits\">"
+                         "<nav class=\"toc\">TOC v1</nav>"
+                         "<p>Context limit is 200k tokens (page rendered 2026-12-20 15:04 UTC).</p>"
+                         "<time>2026-12-20</time>"
+                         "</article></body></html>")
+            html-outer (str "<!doctype html><html><body>"
+                            "<header>Banner 2026-12-21 nonce=bbb</header>"
+                            "<article id=\"limits\">"
+                            "<nav class=\"toc\">TOC v2</nav>"
+                            "<p>Context limit is 200k tokens (page rendered 2026-12-21 09:00 UTC).</p>"
+                            "<time>2026-12-21</time>"
+                            "</article></body></html>")
+            html-inner (str "<!doctype html><html><body>"
+                            "<header>Banner 2026-12-21 nonce=ccc</header>"
+                            "<article id=\"limits\">"
+                            "<nav class=\"toc\">TOC v2</nav>"
+                            "<p>Context limit is 200k tokens (page rendered 2026-12-21 09:00 UTC).</p>"
+                            "<p>Added visible prose change.</p>"
+                            "<time>2026-12-21</time>"
+                            "</article></body></html>")
+            sources-file (write-file! dir "sources.yaml"
+                                      (str "schema_version: 1\n"
+                                           "profiles:\n"
+                                           "  docs-inline:\n"
+                                           "    extends: volatile-web\n"
+                                           "    html_exclude:\n"
+                                           "      - nav.toc\n"
+                                           "      - time\n"
+                                           "    ignore_spans:\n"
+                                           "      - start: '(page rendered '\n"
+                                           "        end: ' UTC)'\n"
+                                           "        max_chars: 48\n"
+                                           "sources:\n"
+                                           "  web-limits:\n"
+                                           "    path: snapshots/limits.html\n"
+                                           "    profile: docs-inline\n"
+                                           "    witness:\n"
+                                           "      witness_id: w-limits\n"
+                                           "      kind: web_doc\n"
+                                           "      url: https://example.org/limits\n"))
+            _ (write-file! dir "citena.yaml"
+                           (str "drift:\n"
+                                "  fail_on:\n"
+                                "    - quote-drift\n"
+                                "    - ambient-update\n"))
+            _ (write-file! srcs "snapshots/limits.html" html-v1)
+            cand-same (write-file! dir "cand-same.html" html-v1)
+            cand-outer (write-file! dir "cand-outer.html" html-outer)
+            cand-inner (write-file! dir "cand-inner.html" html-inner)
+            cand-big (write-file! dir "cand-big.html" (apply str (repeat 2048 "x")))
+            cand-bad-utf8 (str dir "/cand-bad-utf8.html")
+            _ (Files/write (Path/of cand-bad-utf8 (into-array String []))
+                           (byte-array [(unchecked-byte 0xFF) (unchecked-byte 0xFE)])
+                           (into-array java.nio.file.OpenOption []))
+            outside-secret (write-file! outside "secret.html" html-outer)
+            escape-link (str dir "/escape-cand.html")
+            _ (Files/createSymbolicLink (Path/of escape-link (into-array String []))
+                                        (Path/of outside-secret (into-array String []))
+                                        (into-array FileAttribute []))]
+
+        (testing "citena pin --preview displays ignore_spans match counts and [citena:volatile]"
+          (let [prev (cli/run-cli ["pin"
+                                   "--sources" sources-file
+                                   "--source" (str "web-limits=" srcs)
+                                   "--source-id" "web-limits"
+                                   "--html-selector" "article#limits"
+                                   "--preview"
+                                   "--format" "human"])]
+            (is (= 0 (:exit prev)) (:err prev))
+            (is (string/includes? (:out prev) "ignore_spans:"))
+            (is (string/includes? (:out prev) "[citena:volatile]"))))
+
+        (let [pinned (cli/run-cli ["pin"
+                                   "--sources" sources-file
+                                   "--source" (str "web-limits=" srcs)
+                                   "--source-id" "web-limits"
+                                   "--html-selector" "article#limits"
+                                   "--exact" "Context limit is 200k tokens"
+                                   "--format" "json"])
+              cit (get-in (json/parse-string (:out pinned) true) [:citation])]
+          (is (= 0 (:exit pinned)) (:err pinned))
+          (write-file! dir "citations.yaml"
+                       (:value (yaml/emit-string {:schema_version 1
+                                                  :verification_status :verified
+                                                  :citations [cit]})))
+
+          (testing "quiet human output omits (suppressed-outer=0) when unchanged, and suppresses outer churn when rotated"
+            ;; Baseline unchanged: no (suppressed-outer=...) suffix.
+            (let [unchanged-human (cli/run-cli ["drift" "--project" dir "--source" (str "web-limits=" srcs)])]
+              (is (= 0 (:exit unchanged-human)) (:err unchanged-human))
+              (is (not (string/includes? (:out unchanged-human) "suppressed-outer="))))
+
+            ;; Mutate snapshot to outer + volatile timestamp churn.
+            (write-file! srcs "snapshots/limits.html" html-outer)
+            (let [quiet-drift (cli/run-cli ["drift" "--project" dir "--strict" "--source" (str "web-limits=" srcs)])
+                  quiet-verify (cli/run-cli ["verify" "--project" dir "--strict" "--source" (str "web-limits=" srcs)])
+                  shown-drift (cli/run-cli ["drift" "--project" dir "--strict" "--show-suppressed"
+                                            "--source" (str "web-limits=" srcs)])
+                  shown-verify (cli/run-cli ["verify" "--project" dir "--strict" "--show-suppressed"
+                                             "--source" (str "web-limits=" srcs)])
+                  no-sup-drift (cli/run-cli ["drift" "--project" dir "--strict" "--no-suppress"
+                                             "--source" (str "web-limits=" srcs)])
+                  json-drift (cli/run-cli ["drift" "--project" dir "--strict" "--format" "json"
+                                           "--source" (str "web-limits=" srcs)])
+                  jd (json/parse-string (:out json-drift) true)]
+              (is (= 0 (:exit quiet-drift)) (:err quiet-drift))
+              (is (string/includes? (:out quiet-drift) "(suppressed-outer=1)"))
+              (is (not (string/includes? (:out quiet-drift) "[outer-churn-suppressed]")))
+              (is (= 0 (:exit quiet-verify)) (:err quiet-verify))
+              (is (string/includes? (:out quiet-verify) "(suppressed-outer=1)"))
+              (is (not (string/includes? (:out quiet-verify) "[outer-churn-suppressed]")))
+              (is (= 0 (:exit shown-drift)) (:err shown-drift))
+              (is (string/includes? (:out shown-drift) "[outer-churn-suppressed]"))
+              (is (= 0 (:exit shown-verify)) (:err shown-verify))
+              (is (string/includes? (:out shown-verify) "[outer-churn-suppressed]"))
+              ;; --no-suppress disables outer_churn: suppress -> raw ambient-update fails because fail_on includes ambient-update.
+              (is (= 1 (:exit no-sup-drift)))
+              (is (string/includes? (:out no-sup-drift) "ambient-update [ambient-edit]"))
+              (is (not (string/includes? (:out no-sup-drift) "suppressed-outer=")))
+              ;; JSON always carries full audit fields regardless of human verbosity.
+              (is (= 0 (:exit json-drift)))
+              (is (= 1 (get-in jd [:summary :suppressed_outer_churn])))
+              (is (= "outer-churn-suppressed" (get-in jd [:results 0 :reason])))
+              (is (true? (get-in jd [:results 0 :outer_churn_suppressed])))
+              (is (= 1 (get-in jd [:stats :files_parsed])))))
+
+          (testing "citena snapshot help and check exit-code contract, read-only guarantee, and containment errors"
+            (write-file! srcs "snapshots/limits.html" html-v1)
+            (let [s-help (cli/run-cli ["snapshot" "--help"])
+                  sc-help (cli/run-cli ["snapshot" "check" "--help"])
+                  r-id (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                     "--candidate" cand-same "--format" "json"])
+                  r-outer (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                        "--candidate" cand-outer "--format" "json"])
+                  r-inner (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                        "--source" (str "web-limits=" srcs)
+                                        "--candidate" cand-inner "--format" "json"])
+                  r-human (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                        "--candidate" cand-outer "--format" "human"])
+                  r-unknown (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "missing"
+                                          "--candidate" cand-same])
+                  r-missing-cand (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                               "--candidate" (str dir "/nope.html")])
+                  r-bad-utf8 (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                           "--candidate" cand-bad-utf8])
+                  r-escape-sym (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                             "--candidate" escape-link])
+                  r-escape-path (cli/run-cli ["snapshot" "check" "--project" dir "--source-id" "web-limits"
+                                              "--path" "../escape.html"
+                                              "--candidate" cand-same])
+                  small-cfg (write-file! dir "small-limit.yaml" "limits:\n  max_file_bytes: 64\n")
+                  r-oversized (cli/run-cli ["snapshot" "check" "--project" dir "--config" small-cfg
+                                            "--source-id" "web-limits"
+                                            "--candidate" cand-big])]
+              (is (= 0 (:exit s-help)))
+              (is (string/includes? (:out s-help) "check"))
+              (is (= 0 (:exit sc-help)))
+              (is (string/includes? (:out sc-help) "--candidate"))
+              (is (string/includes? (:out sc-help) "--kernel-only"))
+              (is (= 0 (:exit r-id)) (:err r-id))
+              (is (= "identical" (:verdict (json/parse-string (:out r-id) true))))
+              (is (= 0 (:exit r-outer)) (:err r-outer))
+              (is (= "outer-churn-only" (:verdict (json/parse-string (:out r-outer) true))))
+              (is (= 1 (:exit r-inner)))
+              (let [inner-json (json/parse-string (:out r-inner) true)]
+                (is (= "kernel-changed" (:verdict inner-json)))
+                (is (true? (:should_update inner-json)))
+                (is (= ["manifest#0"] (:affected_citation_ids inner-json))))
+              (is (= 0 (:exit r-human)))
+              (is (string/includes? (:out r-human) "snapshot check: outer-churn-only"))
+              (is (= 2 (:exit r-unknown)))
+              (is (= 2 (:exit r-missing-cand)))
+              (is (= 2 (:exit r-bad-utf8)))
+              (is (= 2 (:exit r-escape-sym)))
+              (is (= 2 (:exit r-escape-path)))
+              (is (= 2 (:exit r-oversized)))
+              ;; Read-only guarantee: mounted snapshot on disk was never mutated.
+              (is (= html-v1 (slurp (io/file srcs "snapshots/limits.html") :encoding "UTF-8")))))))
+      (finally
+        (delete-tree! dir)
+        (delete-tree! outside)))))

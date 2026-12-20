@@ -38,6 +38,10 @@ nodes:
             check_policy:
               html_exclude_extra:
                 - .live-counter
+              ignore_spans:
+                - start: '(rendered '
+                  end: ' UTC)'
+                  max_chars: 40
             container:
               kind: html_element
               selector: article#spec

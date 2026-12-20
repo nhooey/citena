@@ -1,0 +1,19 @@
+schema_version: 1
+profiles:
+  docs-inline:
+    extends: volatile-web
+    html_exclude:
+      - .copy-button
+    ignore_spans:
+      - start: '(page rendered '
+        end: ' UTC)'
+        max_chars: 48
+sources:
+  web-inline:
+    path: snapshots/limits.html
+    profile: docs-inline
+    witness:
+      witness_id: w-web-inline
+      kind: web_doc
+      url: https://example.org/limits
+      snapshot_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111

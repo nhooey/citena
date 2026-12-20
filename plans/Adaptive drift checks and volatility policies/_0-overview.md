@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - Registry ergonomics and schema composition/goal
   - parse-once-source-cache-and-layered-short-circuit-evaluation

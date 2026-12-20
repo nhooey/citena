@@ -4,6 +4,7 @@ source_id: web-limits
 sources_dir: sources
 strict: true
 expected_exit: 0
+expected_suppressed_outer_churn: 2
 expected_stats:
   sources_loaded: 1
   files_parsed: 1
@@ -12,13 +13,15 @@ expected_stats:
   short_circuited_container: 2
   full_span_evaluations: 0
 expected_results:
-  - status: ambient-update
-    reason: ambient-edit
+  - status: fresh
+    reason: outer-churn-suppressed
+    outer_churn_suppressed: true
     evaluated_to: container
     short_circuited: true
     failed: false
-  - status: ambient-update
-    reason: ambient-edit
+  - status: fresh
+    reason: outer-churn-suppressed
+    outer_churn_suppressed: true
     evaluated_to: container
     short_circuited: true
     failed: false

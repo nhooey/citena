@@ -19,10 +19,12 @@ for schema_file in "${schema_files[@]}"; do
     if ! jq -e '."$id" == "urn:citena:schema:defs"
       and (."$defs" | type == "object")
       and (."$defs" | has("citena.Citation")
+                   and has("citena.IgnoreSpan")
                    and has("citena.Reasons")
                    and has("citena.ReleaseRange")
                    and has("citena.ObservationEntry")
-                   and has("citena.OutputScope"))' "${schema_file}" >/dev/null; then
+                   and has("citena.OutputScope")
+                   and has("citena.SnapshotCheckReport"))' "${schema_file}" >/dev/null; then
       printf 'Invalid defs.schema.json catalog: %s\n' "${schema_file}" >&2
       exit 1
     fi

@@ -1,0 +1,25 @@
+kind: verify
+mode: both
+sources_mounts:
+  - source_id: web-volatile
+    sources_dir: sources
+  - source_id: static-guide
+    sources_dir: sources
+strict: true
+expected_exit: 0
+expected_suppressed_outer_churn: 1
+no_suppress_expected_exit: 1
+no_suppress_expected_suppressed_outer_churn: 0
+no_suppress_expected_ambient_update: 1
+expected_results:
+  - status: fresh
+    reason: outer-churn-suppressed
+    outer_churn_suppressed: true
+    evaluated_to: container
+    short_circuited: true
+    failed: false
+  - status: fresh
+    reason: unchanged
+    evaluated_to: file
+    short_circuited: true
+    failed: false

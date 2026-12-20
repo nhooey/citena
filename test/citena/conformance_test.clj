@@ -85,6 +85,19 @@
 
     {}))
 
+(defn- fixture-source-specs
+  [^File dir case-spec]
+  (cond
+    (seq (:sources_mounts case-spec))
+    (mapv (fn [{:keys [source_id sources_dir]}]
+            (str source_id "=" (.getPath (io/file dir sources_dir))))
+          (:sources_mounts case-spec))
+
+    (and (:sources_dir case-spec) (:source_id case-spec))
+    [(str (:source_id case-spec) "=" (.getPath (io/file dir (:sources_dir case-spec))))]
+
+    :else []))
+
 (defn- load-fixture-inputs
   [^File dir case-spec]
   (let [proj-res (fs/read-project-dir (.getPath dir) {})
@@ -93,9 +106,9 @@
                             {:errors (:errors proj-res)})))
         sources-dir (when-let [rel (:sources_dir case-spec)]
                       (.getPath (io/file dir rel)))
-        source-id (:source_id case-spec)
-        store-res (if (and sources-dir source-id)
-                    (sources/open-source-store [(str source-id "=" sources-dir)]
+        mount-specs (fixture-source-specs dir case-spec)
+        store-res (if (seq mount-specs)
+                    (sources/open-source-store mount-specs
                                                {:include-inventory? true})
                     (result/ok {:source-store nil :inventory {}}))
         _ (when (result/err? store-res)
@@ -162,6 +175,10 @@
       (when (contains? case-spec :expected_unanchored_count)
         (is (= (:expected_unanchored_count case-spec) (get-in v [:drift :summary :unanchored]))
             (str label " unanchored count")))
+      (when (contains? case-spec :expected_suppressed_outer_churn)
+        (is (= (:expected_suppressed_outer_churn case-spec)
+               (get-in v [:drift :summary :suppressed_outer_churn]))
+            (str label " suppressed_outer_churn")))
       (when-let [exp-stats (:expected_stats case-spec)]
         (is (= exp-stats (get-in v [:drift :stats]))
             (str label " drift stats")))
@@ -179,6 +196,9 @@
             (when (contains? exp :short_circuited)
               (is (= (:short_circuited exp) (:short_circuited actual))
                   (str label " result[" idx "] short_circuited")))
+            (when (contains? exp :outer_churn_suppressed)
+              (is (= (:outer_churn_suppressed exp) (:outer_churn_suppressed actual))
+                  (str label " result[" idx "] outer_churn_suppressed")))
             (when (contains? exp :failed)
               (is (= (:failed exp) (:failed actual)) (str label " result[" idx "] failed"))))))
       (when-let [sst (:expected_synth_status case-spec)]
@@ -224,7 +244,20 @@
             (let [full-res (api/verify raw-project (assoc base-opts :full-audit true))]
               (is (result/ok? full-res) label)
               (is (= (:full_audit_expected_exit case-spec) (get-in full-res [:value :exit_code]))
-                  (str label " full-audit exit_code")))))
+                  (str label " full-audit exit_code"))))
+          (when (contains? case-spec :no_suppress_expected_exit)
+            (let [ns-res (api/verify raw-project (assoc base-opts :no-suppress? true))]
+              (is (result/ok? ns-res) label)
+              (is (= (:no_suppress_expected_exit case-spec) (get-in ns-res [:value :exit_code]))
+                  (str label " no-suppress exit_code"))
+              (when (contains? case-spec :no_suppress_expected_suppressed_outer_churn)
+                (is (= (:no_suppress_expected_suppressed_outer_churn case-spec)
+                       (get-in ns-res [:value :drift :summary :suppressed_outer_churn]))
+                    (str label " no-suppress suppressed_outer_churn")))
+              (when (contains? case-spec :no_suppress_expected_ambient_update)
+                (is (= (:no_suppress_expected_ambient_update case-spec)
+                       (get-in ns-res [:value :drift :summary :ambient-update]))
+                    (str label " no-suppress ambient-update"))))))
 
         "build"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
@@ -363,7 +396,45 @@
                 (when-let [eee (:expected_effective_exclude case-spec)]
                   (is (= eee (:effective_exclude inspect)) (str label " effective_exclude")))
                 (when-let [ece (:expected_citation_exclude case-spec)]
-                  (is (= ece (get-in citation [:container :exclude])) (str label " citation exclude")))))))
+                  (is (= ece (get-in citation [:container :exclude])) (str label " citation exclude")))
+                (when-let [eisc (:expected_ignore_span_counts case-spec)]
+                  (is (= eisc (:ignore_span_counts inspect)) (str label " ignore_span_counts")))
+                (when-let [ekc (:expected_kernel_contains case-spec)]
+                  (is (string/includes? (or (:kernel_text inspect) "") ekc)
+                      (str label " kernel_text missing " (pr-str ekc))))))))
+
+        "snapshot-check"
+        (let [{:keys [raw-project source-store]} (load-fixture-inputs dir case-spec)
+              cand-bytes (Files/readAllBytes (.toPath (io/file dir (:candidate case-spec))))
+              base-opts (cond-> {:source-id (:source_id case-spec)
+                                 :source-store source-store
+                                 :kernel-only? (boolean (:kernel_only case-spec))
+                                 :show-private (boolean (:show_private case-spec))}
+                          (some? (:path case-spec)) (assoc :path (:path case-spec)))
+              res (api/check-snapshot raw-project cand-bytes base-opts)]
+          (is (result/ok? res) (str label " check-snapshot error: " (pr-str (:errors res))))
+          (when (result/ok? res)
+            (let [rep (:value res)]
+              (is (= (keyword (:expected_verdict case-spec)) (:verdict rep)) (str label " verdict"))
+              (is (= (:expected_raw_changed case-spec) (:raw_changed rep)) (str label " raw_changed"))
+              (is (= (:expected_kernel_changed case-spec) (:kernel_changed rep)) (str label " kernel_changed"))
+              (is (= (:expected_should_update case-spec) (:should_update rep)) (str label " should_update"))
+              (is (= (if (:should_update rep) 1 0) (:expected_exit case-spec)) (str label " exit contract"))
+              (when (contains? case-spec :expected_files_parsed)
+                (is (= (:expected_files_parsed case-spec) (get-in rep [:stats :files_parsed]))
+                    (str label " files_parsed")))
+              (when (contains? case-spec :expected_affected_citation_ids)
+                (is (= (:expected_affected_citation_ids case-spec) (:affected_citation_ids rep))
+                    (str label " affected_citation_ids")))))
+          (when (contains? case-spec :kernel_only_expected_exit)
+            (let [ko-res (api/check-snapshot raw-project cand-bytes (assoc base-opts :kernel-only? true))]
+              (is (result/ok? ko-res) label)
+              (when (result/ok? ko-res)
+                (let [ko (:value ko-res)]
+                  (is (= (:kernel_only_expected_should_update case-spec) (:should_update ko))
+                      (str label " kernel-only should_update"))
+                  (is (= (if (:should_update ko) 1 0) (:kernel_only_expected_exit case-spec))
+                      (str label " kernel-only exit")))))))
 
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
@@ -404,9 +475,8 @@
   [bin-path ^File dir]
   (let [label (.getPath dir)
         case-spec (read-case dir)
-        source-args (if (and (:sources_dir case-spec) (:source_id case-spec))
-                      ["--source" (str (:source_id case-spec) "=" (.getPath (io/file dir (:sources_dir case-spec))))]
-                      [])]
+        source-args (vec (mapcat (fn [spec] ["--source" spec])
+                                 (fixture-source-specs dir case-spec)))]
     (case (:kind case-spec)
       "verify"
       (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
@@ -453,6 +523,10 @@
               (assert-eq! (str "CLI verify unanchored count mismatch in " label)
                           (:expected_unanchored_count case-spec)
                           (get-in parsed [:drift :summary :unanchored])))
+            (when (contains? case-spec :expected_suppressed_outer_churn)
+              (assert-eq! (str "CLI verify suppressed_outer_churn mismatch in " label)
+                          (:expected_suppressed_outer_churn case-spec)
+                          (get-in parsed [:drift :summary :suppressed_outer_churn])))
             (when-let [exp-stats (:expected_stats case-spec)]
               (assert-eq! (str "CLI verify drift stats mismatch in " label)
                           exp-stats
@@ -479,6 +553,10 @@
                     (assert-eq! (str "CLI verify result[" idx "] short_circuited mismatch in " label)
                                 (:short_circuited exp)
                                 (:short_circuited actual)))
+                  (when (contains? exp :outer_churn_suppressed)
+                    (assert-eq! (str "CLI verify result[" idx "] outer_churn_suppressed mismatch in " label)
+                                (:outer_churn_suppressed exp)
+                                (:outer_churn_suppressed actual)))
                   (when (contains? exp :failed)
                     (assert-eq! (str "CLI verify result[" idx "] failed mismatch in " label)
                                 (:failed exp)
@@ -511,7 +589,25 @@
                 fa-res (exec-bin fa-args)]
             (assert-eq! (str "CLI verify --full-audit exit mismatch in " label)
                         (:full_audit_expected_exit case-spec)
-                        (:exit fa-res)))))
+                        (:exit fa-res))))
+        (when (contains? case-spec :no_suppress_expected_exit)
+          (let [ns-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json" "--no-suppress"]
+                                source-args
+                                (when (:strict case-spec) ["--strict"])
+                                (when (:as_of case-spec) ["--as-of" (:as_of case-spec)]))
+                ns-res (exec-bin ns-args)
+                ns-json (json/parse-string (:out ns-res) true)]
+            (assert-eq! (str "CLI verify --no-suppress exit mismatch in " label)
+                        (:no_suppress_expected_exit case-spec)
+                        (:exit ns-res))
+            (when (contains? case-spec :no_suppress_expected_suppressed_outer_churn)
+              (assert-eq! (str "CLI verify --no-suppress suppressed_outer_churn mismatch in " label)
+                          (:no_suppress_expected_suppressed_outer_churn case-spec)
+                          (get-in ns-json [:drift :summary :suppressed_outer_churn])))
+            (when (contains? case-spec :no_suppress_expected_ambient_update)
+              (assert-eq! (str "CLI verify --no-suppress ambient-update mismatch in " label)
+                          (:no_suppress_expected_ambient_update case-spec)
+                          (get-in ns-json [:drift :summary :ambient-update]))))))
 
       "build"
       (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-out-" (into-array FileAttribute [])))]
@@ -712,7 +808,60 @@
           (when-let [ece (:expected_citation_exclude case-spec)]
             (assert-eq! (str "CLI pin citation exclude mismatch in " label)
                         ece
-                        (get-in parsed-json [:citation :container :exclude])))))
+                        (get-in parsed-json [:citation :container :exclude])))
+          (when-let [eisc (:expected_ignore_span_counts case-spec)]
+            (assert-eq! (str "CLI pin ignore_span_counts mismatch in " label)
+                        eisc
+                        (get-in parsed-json [:inspect :ignore_span_counts])))
+          (when-let [ekc (:expected_kernel_contains case-spec)]
+            (when-not (string/includes? (or (get-in parsed-json [:inspect :kernel_text]) "") ekc)
+              (throw (ex-info (str "CLI pin kernel_text missing expected substring in " label)
+                              {:expected ekc :actual (get-in parsed-json [:inspect :kernel_text])}))))))
+
+      "snapshot-check"
+      (let [base-args (concat [bin-path "snapshot" "check"
+                               "--project" (.getPath dir)
+                               "--source-id" (:source_id case-spec)
+                               "--candidate" (.getPath (io/file dir (:candidate case-spec)))
+                               "--format" "json"]
+                              source-args
+                              (when-let [p (:path case-spec)] ["--path" p])
+                              (when (:kernel_only case-spec) ["--kernel-only"])
+                              (when (:show_private case-spec) ["--show-private"]))
+            res (exec-bin base-args)
+            parsed (json/parse-string (:out res) true)]
+        (assert-eq! (str "CLI snapshot check exit mismatch in " label)
+                    (:expected_exit case-spec)
+                    (:exit res))
+        (assert-eq! (str "CLI snapshot check verdict mismatch in " label)
+                    (:expected_verdict case-spec)
+                    (:verdict parsed))
+        (assert-eq! (str "CLI snapshot check raw_changed mismatch in " label)
+                    (:expected_raw_changed case-spec)
+                    (:raw_changed parsed))
+        (assert-eq! (str "CLI snapshot check kernel_changed mismatch in " label)
+                    (:expected_kernel_changed case-spec)
+                    (:kernel_changed parsed))
+        (assert-eq! (str "CLI snapshot check should_update mismatch in " label)
+                    (:expected_should_update case-spec)
+                    (:should_update parsed))
+        (when (contains? case-spec :expected_files_parsed)
+          (assert-eq! (str "CLI snapshot check files_parsed mismatch in " label)
+                      (:expected_files_parsed case-spec)
+                      (get-in parsed [:stats :files_parsed])))
+        (when (contains? case-spec :expected_affected_citation_ids)
+          (assert-eq! (str "CLI snapshot check affected_citation_ids mismatch in " label)
+                      (:expected_affected_citation_ids case-spec)
+                      (:affected_citation_ids parsed)))
+        (when (contains? case-spec :kernel_only_expected_exit)
+          (let [ko-res (exec-bin (concat base-args ["--kernel-only"]))
+                ko-json (json/parse-string (:out ko-res) true)]
+            (assert-eq! (str "CLI snapshot check --kernel-only exit mismatch in " label)
+                        (:kernel_only_expected_exit case-spec)
+                        (:exit ko-res))
+            (assert-eq! (str "CLI snapshot check --kernel-only should_update mismatch in " label)
+                        (:kernel_only_expected_should_update case-spec)
+                        (:should_update ko-json)))))
 
       nil)))
 

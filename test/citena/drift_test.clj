@@ -1179,7 +1179,10 @@
     (is (= 1 (get-in rep [:stats :sources_loaded])))
     (is (= 1 (get-in rep [:stats :files_parsed])))
     (is (= 2 (get-in rep [:stats :containers_evaluated])))
-    (is (= :ambient-update (:status r-inh)))
+    (is (= :fresh (:status r-inh)))
+    (is (= :outer-churn-suppressed (:reason r-inh)))
+    (is (true? (:outer_churn_suppressed r-inh)))
+    (is (= 1 (get-in rep [:summary :suppressed_outer_churn])))
     (is (= :container (:evaluated_to r-inh)))
     (is (true? (:short_circuited r-inh)))
     (is (= :context-drift (:status r-opt)))
@@ -1252,3 +1255,186 @@
                           (select-keys f-item [:status :reason :rewrap_only :failed]))
                        (result/ok? (schema/validate :citena/DriftReport layered))
                        (result/ok? (schema/validate :citena/DriftReport full))))))
+
+(deftest quiet-outer-churn-suppression-and-no-suppress-test
+  (let [html-v1 "<html><body><header>Date 2026-12-20</header><article id=\"a\"><p>Lead prose.</p><p>Stable quote.</p></article></body></html>"
+        html-outer "<html><body><header>Date 2026-12-21 nonce=999</header><article id=\"a\"><p>Lead prose.</p><p>Stable quote.</p></article></body></html>"
+        html-context "<html><body><header>Date 2026-12-21</header><article id=\"a\"><p>Changed lead prose.</p><p>Stable quote.</p></article></body></html>"
+        html-quote "<html><body><header>Date 2026-12-21</header><article id=\"a\"><p>Lead prose.</p><p>Changed quote.</p></article></body></html>"
+        md-v1 "# Spec\n\nStatic prose.\n\n## Footer\n\nFooter v1.\n"
+        md-outer "# Spec\n\nStatic prose.\n\n## Footer\n\nFooter v2.\n"
+        sources {"web-vol" {:path "web.html"
+                            :profile "volatile-web"
+                            :witness {:witness_id "w-vol" :kind :web_doc :url "https://example.org/vol"}}
+                 "static-doc" {:path "guide.md"
+                               :profile "static-file"
+                               :witness {:witness_id "w-stat"
+                                         :kind :git_span
+                                         :repo "https://example.org/r.git"
+                                         :rev "0123456789abcdef"
+                                         :path "guide.md"}}}
+        html-cont {:kind :html_element :selector "article#a"}
+        html-span {:exact "Stable quote." :match_mode :rendered_text}
+        md-cont {:kind :paragraph :heading_path ["Spec"] :index 0}
+        md-span {:exact "Static prose." :match_mode :raw_markdown}
+        cit-vol {:citation_id "c-vol"
+                 :source_id "web-vol"
+                 :container html-cont
+                 :span html-span
+                 :hashes (pin-anchor html-v1 html-cont html-span)}
+        cit-stat {:citation_id "c-stat"
+                  :source_id "static-doc"
+                  :container md-cont
+                  :span md-span
+                  :hashes (pin-anchor md-v1 md-cont md-span)}
+        store-for (fn [web-body md-body]
+                    (fn [sid _ _]
+                      (case sid
+                        "web-vol" web-body
+                        "static-doc" md-body
+                        nil)))]
+
+    (testing "mixed project with fail_on [:quote-drift :ambient-update] suppresses volatile outer churn while failing static outer churn"
+      (let [rep (drift/evaluate-drift [cit-vol cit-stat]
+                                      {:sources sources
+                                       :strict? true
+                                       :fail-on [:quote-drift :ambient-update]
+                                       :source-store (store-for html-outer md-outer)})
+            [r-vol r-stat] (:results rep)]
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))
+        (is (= :fresh (:status r-vol)))
+        (is (= :outer-churn-suppressed (:reason r-vol)))
+        (is (true? (:outer_churn_suppressed r-vol)))
+        (is (false? (:failed r-vol)))
+        (is (= :ambient-update (:status r-stat)))
+        (is (= :ambient-edit (:reason r-stat)))
+        (is (nil? (:outer_churn_suppressed r-stat)))
+        (is (true? (:failed r-stat)))
+        (is (= 1 (get-in rep [:summary :suppressed_outer_churn])))
+        (is (= 1 (get-in rep [:summary :fresh])))
+        (is (= 1 (get-in rep [:summary :ambient-update])))
+        (is (= 1 (get-in rep [:summary :failed])))))
+
+    (testing ":no-suppress? true disables outer_churn: suppress globally and restores raw :ambient-update"
+      (let [rep (drift/evaluate-drift [cit-vol]
+                                      {:sources sources
+                                       :strict? true
+                                       :fail-on [:quote-drift :ambient-update]
+                                       :no-suppress? true
+                                       :source-store (store-for html-outer md-v1)})
+            r-vol (first (:results rep))]
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))
+        (is (= :ambient-update (:status r-vol)))
+        (is (= :ambient-edit (:reason r-vol)))
+        (is (nil? (:outer_churn_suppressed r-vol)))
+        (is (true? (:failed r-vol)))
+        (is (= 0 (get-in rep [:summary :suppressed_outer_churn])))
+        (is (= 1 (get-in rep [:summary :ambient-update])))))
+
+    (testing "context-drift and quote-drift on outer_churn: suppress are never suppressed"
+      (let [rep-ctx (drift/evaluate-drift [cit-vol]
+                                          {:sources sources
+                                           :strict? true
+                                           :source-store (store-for html-context md-v1)})
+            rep-qt (drift/evaluate-drift [cit-vol]
+                                         {:sources sources
+                                          :strict? true
+                                          :source-store (store-for html-quote md-v1)})
+            r-ctx (first (:results rep-ctx))
+            r-qt (first (:results rep-qt))]
+        (is (= :context-drift (:status r-ctx)))
+        (is (= :semantic-edit (:reason r-ctx)))
+        (is (nil? (:outer_churn_suppressed r-ctx)))
+        (is (true? (:failed r-ctx)))
+        (is (= 0 (get-in rep-ctx [:summary :suppressed_outer_churn])))
+        (is (= :quote-drift (:status r-qt)))
+        (is (= :missing-span (:reason r-qt)))
+        (is (nil? (:outer_churn_suppressed r-qt)))
+        (is (true? (:failed r-qt)))
+        (is (= 0 (get-in rep-qt [:summary :suppressed_outer_churn]))))))
+
+  (testing "output_scope + span without container never silently suppresses adjacent edits inside output_scope, while spanless output_scope suppresses outer churn cleanly"
+    (let [cli-v1 "Header v1\nFlags:\n  --strict: enabled\nEndFlags\nFooter v1\n"
+          cli-inner-adj "Header v1\nFlags:\n  --strict: disabled\nEndFlags\nFooter v1\n"
+          cli-outer "Header v2\nFlags:\n  --strict: enabled\nEndFlags\nFooter v2\n"
+          scope {:kind :border_section :start "Flags:\n" :end "\nEndFlags"}
+          span {:exact "--strict" :match_mode :raw_markdown}
+          sources {"cli-vol" {:path "cli.txt"
+                              :profile "volatile-cli"
+                              :witness {:witness_id "w-cli"
+                                        :kind :local_cli
+                                        :command ["tool" "--help"]}}}
+          h-with-span (get-in (anchor/resolve-anchor cli-v1 {:output_scope scope :span span}) [:value :hashes])
+          h-spanless (get-in (anchor/resolve-anchor cli-v1 {:output_scope scope}) [:value :hashes])
+          cit-with-span {:citation_id "c-sub" :source_id "cli-vol" :output_scope scope :span span :hashes h-with-span}
+          cit-spanless {:citation_id "c-full" :source_id "cli-vol" :output_scope scope :hashes h-spanless}
+          rep-sub (drift/evaluate-drift [cit-with-span]
+                                        {:sources sources
+                                         :fail-on [:quote-drift :ambient-update]
+                                         :source-store (constantly cli-inner-adj)})
+          rep-full-outer (drift/evaluate-drift [cit-spanless]
+                                               {:sources sources
+                                                :fail-on [:quote-drift :ambient-update]
+                                                :source-store (constantly cli-outer)})
+          rep-full-inner (drift/evaluate-drift [cit-spanless]
+                                               {:sources sources
+                                                :fail-on [:quote-drift :ambient-update]
+                                                :source-store (constantly cli-inner-adj)})]
+      ;; output_scope + span: NOT a hash-verified Level 2 boundary -> must NOT suppress.
+      (is (= :ambient-update (get-in rep-sub [:results 0 :status])))
+      (is (= :ambient-edit (get-in rep-sub [:results 0 :reason])))
+      (is (nil? (get-in rep-sub [:results 0 :outer_churn_suppressed])))
+      (is (true? (get-in rep-sub [:results 0 :failed])))
+      (is (= 0 (get-in rep-sub [:summary :suppressed_outer_churn])))
+      ;; Spanless output_scope: hash-verified Level 2 boundary -> suppresses outer churn, fails inner edit.
+      (is (= :fresh (get-in rep-full-outer [:results 0 :status])))
+      (is (= :outer-churn-suppressed (get-in rep-full-outer [:results 0 :reason])))
+      (is (true? (get-in rep-full-outer [:results 0 :outer_churn_suppressed])))
+      (is (false? (get-in rep-full-outer [:results 0 :failed])))
+      (is (= 1 (get-in rep-full-outer [:summary :suppressed_outer_churn])))
+      (is (= :quote-drift (get-in rep-full-inner [:results 0 :status]))))))
+
+(defspec quiet-suppression-only-applies-to-container-verified-outer-churn 50
+  (prop/for-all [edit-kind (gen/elements [:unchanged :outer :semantic :quote])
+                 no-suppress? gen/boolean
+                 noise (gen/not-empty gen/string-alphanumeric)]
+                (let [orig "<html><body><header>H1</header><article id=\"a\"><p>Lead.</p><p>Quote.</p></article></body></html>"
+                      edited (case edit-kind
+                               :unchanged orig
+                               :outer (string/replace orig "H1" (str "H-" noise))
+                               :semantic (string/replace orig "Lead." (str "Lead-" noise "."))
+                               :quote (string/replace orig "Quote." (str "Quote-" noise ".")))
+                      cont {:kind :html_element :selector "article#a"}
+                      span {:exact "Quote." :match_mode :rendered_text}
+                      sources {"w" {:path "p.html"
+                                    :profile "volatile-web"
+                                    :witness {:witness_id "w1" :kind :web_doc :url "https://example.org"}}}
+                      cit {:source_id "w" :container cont :span span :hashes (pin-anchor orig cont span)}
+                      rep (drift/evaluate-drift [cit]
+                                                {:sources sources
+                                                 :strict? true
+                                                 :fail-on [:quote-drift :ambient-update]
+                                                 :no-suppress? no-suppress?
+                                                 :source-store (constantly edited)})
+                      item (first (:results rep))]
+                  (and (result/ok? (schema/validate :citena/DriftReport rep))
+                       (case edit-kind
+                         :unchanged (and (= :fresh (:status item))
+                                         (= :unchanged (:reason item))
+                                         (= 0 (get-in rep [:summary :suppressed_outer_churn])))
+                         :outer (if no-suppress?
+                                  (and (= :ambient-update (:status item))
+                                       (= :ambient-edit (:reason item))
+                                       (true? (:failed item))
+                                       (= 0 (get-in rep [:summary :suppressed_outer_churn])))
+                                  (and (= :fresh (:status item))
+                                       (= :outer-churn-suppressed (:reason item))
+                                       (true? (:outer_churn_suppressed item))
+                                       (false? (:failed item))
+                                       (= 1 (get-in rep [:summary :suppressed_outer_churn]))))
+                         :semantic (and (= :context-drift (:status item))
+                                        (true? (:failed item))
+                                        (= 0 (get-in rep [:summary :suppressed_outer_churn])))
+                         :quote (and (= :quote-drift (:status item))
+                                     (true? (:failed item))
+                                     (= 0 (get-in rep [:summary :suppressed_outer_churn]))))))))

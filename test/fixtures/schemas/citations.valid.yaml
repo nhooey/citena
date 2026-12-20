@@ -64,6 +64,10 @@ citations:
       outer_churn: report
       html_exclude_extra:
         - .currency-toggle
+      ignore_spans:
+        - start: '(rendered '
+          end: ' UTC)'
+          max_chars: 40
     container:
       kind: html_element
       selector: article.docs > section#api

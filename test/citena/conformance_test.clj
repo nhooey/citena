@@ -15,6 +15,7 @@
    [citena.result :as result]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
+   [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]])
@@ -31,14 +32,19 @@
   [fixtures-dir]
   (let [root (io/file fixtures-dir)]
     (->> (file-seq root)
-         (filter #(= "case.json" (.getName ^File %)))
+         (filter #(= "case.yaml" (.getName ^File %)))
          (map #(.getParentFile ^File %))
          (sort-by #(.getPath ^File %))
          vec)))
 
 (defn- read-case
   [^File dir]
-  (json/parse-string (slurp (io/file dir "case.json") :encoding "UTF-8") true))
+  (let [case-file (io/file dir "case.yaml")
+        parsed (yaml/parse-string (slurp case-file :encoding "UTF-8") {:key-fn keyword})]
+    (when (result/err? parsed)
+      (throw (ex-info (str "Failed parsing " (.getPath case-file))
+                      {:errors (:errors parsed)})))
+    (:value parsed)))
 
 (def ^:private mock-leaf-handlers
   {:linter_rule
@@ -233,8 +239,8 @@
           (is (= (:expected_frontier case-spec) (dissoc (:value frontier) :counts)) label)
           (is (= (:expected_blast_nodes case-spec) (get-in blast [:value :nodes])) label)
           (doseq [secret (:must_not_contain case-spec)]
-            (doseq [[artifact text] [["PROVENANCE.json" (get-in report [:value :json])]
-                                     ["RATIONALE.md" (get-in build-res [:value :files "RATIONALE.md"])]
+            (doseq [[artifact text] [["provenance.json" (get-in report [:value :json])]
+                                     ["rationale.md" (get-in build-res [:value :files "rationale.md"])]
                                      ["pairs" (pr-str (:value pairs-res))]
                                      ["clusters" (pr-str (:value clusters))]
                                      ["blast-radius" (pr-str (:value blast))]]]
@@ -413,7 +419,7 @@
                                      ["frontier" (:out fro)]
                                      ["blast-radius" (:out bla)]
                                      ["pairs" (:out prs)]
-                                     ["RATIONALE.md" (slurp (io/file out-dir "RATIONALE.md") :encoding "UTF-8")]]]
+                                     ["rationale.md" (slurp (io/file out-dir "rationale.md") :encoding "UTF-8")]]]
                 (when (string/includes? text secret)
                   (throw (ex-info (str "CLI graph leaked private path in " label)
                                   {:artifact name-s :secret secret}))))))

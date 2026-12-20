@@ -6,11 +6,11 @@
   returned through this interface rather than concrete parser classes."
   (:require
    [citena.defaults :as defaults]
-   [citena.result :as result])
+   [citena.result :as result]
+   [citena.utf8 :as utf8])
   (:import
    (java.io ByteArrayOutputStream)
-   (java.nio ByteBuffer)
-   (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)
+   (java.nio.charset StandardCharsets)
    (java.text Normalizer Normalizer$Form)
    (java.util Locale)))
 
@@ -50,15 +50,8 @@
    (if (and (some? max-file-bytes) (> (alength raw-bytes) (long max-file-bytes)))
      (result/err :markdown/file-too-large
                  (str "Input exceeds max_file_bytes limit of " max-file-bytes))
-     (try
-       (let [decoder (-> StandardCharsets/UTF_8
-                         (.newDecoder)
-                         (.onMalformedInput CodingErrorAction/REPORT)
-                         (.onUnmappableCharacter CodingErrorAction/REPORT))]
-         (result/ok (.toString (.decode decoder (ByteBuffer/wrap raw-bytes)))))
-       (catch CharacterCodingException ex
-         (result/err :markdown/invalid-utf8
-                     (str "Input is not valid UTF-8: " (.getMessage ex))))))))
+     (utf8/decode-strict raw-bytes {:error-code :markdown/invalid-utf8
+                                    :error-prefix "Input is not valid UTF-8"}))))
 
 (defn- space-or-tab-byte?
   [b]

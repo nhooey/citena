@@ -8,8 +8,8 @@
    [citena.emit.markdown :as emit-md]
    [citena.emit.provenance :as emit-prov]
    [citena.emit.rationale :as emit-rat]
-   [citena.result :as result]
-   [clojure.string :as string]))
+   [citena.path :as path]
+   [citena.result :as result]))
 
 (defn normalize-relative-path
   "Validates and normalizes a relative emitted artifact path, rejecting empty
@@ -18,52 +18,12 @@
 
   Returns a `citena.result` envelope holding the normalized POSIX path string."
   [raw-path]
-  (cond
-    (not (string? raw-path))
-    (result/err :emit/invalid-path
-                (str "Emitted path must be a string, got " (pr-str raw-path)))
-
-    (string/blank? raw-path)
-    (result/err :emit/invalid-path "Emitted path must not be blank")
-
-    (re-find #"[\r\n]" raw-path)
-    (result/err :emit/invalid-path "Emitted path must not contain control characters")
-
-    (neg? (.indexOf ^String raw-path 0))
-    (let [posix (string/replace raw-path "\\" "/")]
-      (cond
-        (string/starts-with? posix "/")
-        (result/err :emit/escaping-path
-                    (str "Emitted path must be relative, not absolute: " raw-path))
-
-        (re-find #"^[A-Za-z]:" posix)
-        (result/err :emit/escaping-path
-                    (str "Emitted path must not contain a drive prefix: " raw-path))
-
-        (or (string/ends-with? posix "/")
-            (= "." posix)
-            (string/ends-with? posix "/."))
-        (result/err :emit/invalid-path
-                    (str "Emitted path must reference a file, not a directory: " raw-path))
-
-        :else
-        (let [segments (string/split posix #"/+")
-              has-traversal? (boolean (some #(= ".." %) segments))
-              cleaned (vec (remove #(or (empty? %) (= "." %)) segments))]
-          (cond
-            has-traversal?
-            (result/err :emit/escaping-path
-                        (str "Emitted path must not traverse parent directories (..): " raw-path))
-
-            (empty? cleaned)
-            (result/err :emit/invalid-path
-                        (str "Emitted path resolves to empty relative path: " raw-path))
-
-            :else
-            (result/ok (string/join "/" cleaned))))))
-
-    :else
-    (result/err :emit/invalid-path "Emitted path must not contain NUL bytes")))
+  (path/normalize-relative-path raw-path
+                                {:invalid-code :emit/invalid-path
+                                 :escape-code :emit/escaping-path
+                                 :nul-code :emit/invalid-path
+                                 :label "Emitted path"
+                                 :reject-directory-suffix? true}))
 
 (defn- merge-checked-outputs
   [acc entries]
@@ -120,10 +80,10 @@
   Options:
   - `:primary-output` — optional `{:path \"SKILL.md\" :transform (fn [md ctx] md)}`.
   - `:emit-primary?` — emit primary Markdown document when true (default `true`).
-  - `:emit-rationale?` — emit `RATIONALE.md` when true (default `true`).
-  - `:emit-provenance?` — emit `PROVENANCE.json` when true (default `true`).
-  - `:rationale-path` — override default `RATIONALE.md` path.
-  - `:provenance-path` — override default `PROVENANCE.json` path.
+  - `:emit-rationale?` — emit `rationale.md` when true (default `true`).
+  - `:emit-provenance?` — emit `provenance.json` when true (default `true`).
+  - `:rationale-path` — override default `rationale.md` path.
+  - `:provenance-path` — override default `provenance.json` path.
   - `:projectors` — vector/seq of `(fn [resolved-ctx] {rel-path utf8-str})`.
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
   - `:parser` — optional `MarkdownParser` instance forwarded to `emit.markdown/render`."

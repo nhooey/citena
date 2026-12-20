@@ -1,0 +1,4 @@
+kind: verify
+mode: both
+expected_exit: 1
+expected_error_code: cycle

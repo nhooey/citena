@@ -3,6 +3,7 @@
   containment via `Path.toRealPath()` and `limits.max_file_bytes`."
   (:require
    [citena.defaults :as defaults]
+   [citena.path :as path]
    [citena.result :as result]
    [clojure.string :as string])
   (:import
@@ -64,45 +65,11 @@
   NUL bytes, CR/LF control characters, leading slashes, Windows drive prefixes,
   and `..` traversal segments."
   [raw-path]
-  (cond
-    (not (string? raw-path))
-    (result/err :sources/invalid-path "Source path must be a string")
-
-    (string/blank? raw-path)
-    (result/err :sources/invalid-path "Source path must not be blank")
-
-    (not (neg? (.indexOf ^String raw-path 0)))
-    (result/err :sources/path-escape "Source path must not contain NUL bytes")
-
-    (re-find #"[\r\n]" raw-path)
-    (result/err :sources/invalid-path "Source path must not contain control characters")
-
-    :else
-    (let [posix (string/replace raw-path "\\" "/")]
-      (cond
-        (string/starts-with? posix "/")
-        (result/err :sources/path-escape
-                    (str "Source path must be relative, not absolute: " raw-path))
-
-        (re-find #"^[A-Za-z]:" posix)
-        (result/err :sources/path-escape
-                    (str "Source path must not contain a drive prefix: " raw-path))
-
-        :else
-        (let [segments (string/split posix #"/+")
-              has-traversal? (boolean (some #(= ".." %) segments))
-              cleaned (vec (remove #(or (empty? %) (= "." %)) segments))]
-          (cond
-            has-traversal?
-            (result/err :sources/path-escape
-                        (str "Source path must not traverse parent directories (..): " raw-path))
-
-            (empty? cleaned)
-            (result/err :sources/invalid-path
-                        (str "Source path resolves to empty relative path: " raw-path))
-
-            :else
-            (result/ok (string/join "/" cleaned))))))))
+  (path/normalize-relative-path raw-path
+                                {:invalid-code :sources/invalid-path
+                                 :escape-code :sources/path-escape
+                                 :label "Source path"
+                                 :reject-directory-suffix? false}))
 
 (defn- canonical-dir-path
   [raw-path err-code label]

@@ -11,7 +11,8 @@
    [malli.core :as m]
    [malli.error :as me]
    [malli.json-schema :as json-schema]
-   [malli.registry :as mr]))
+   [malli.registry :as mr]
+   [malli.transform :as mt]))
 
 (def ^:private non-empty-string
   [:string {:min 1}])
@@ -381,6 +382,20 @@
     [:pattern non-empty-string]
     [:change [:enum :added :modified]]]
 
+   :citena/WatchEntry
+   [:map {:closed true}
+    [:source_id {:optional true} non-empty-string]
+    [:patterns [:vector {:min 1} non-empty-string]]
+    [:pinned_paths {:optional true} [:vector non-empty-string]]
+    [:pinned_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]]
+
+   :citena/WatchDocument
+   [:or
+    [:vector [:ref :citena/WatchEntry]]
+    [:map {:closed true}
+     [:schema_version {:optional true} [:= 1]]
+     [:watch [:vector [:ref :citena/WatchEntry]]]]]
+
    :citena/DriftSummary
    [:map {:closed true}
     [:total [:int {:min 0}]]
@@ -613,7 +628,8 @@
    "ledger" :citena/Ledger
    "provenance" :citena/ProvenanceReport
    "sources" :citena/SourcesCatalog
-   "synth-lock" :citena/SynthLock})
+   "synth-lock" :citena/SynthLock
+   "watch" :citena/WatchDocument})
 
 (defn base-registry
   "Returns the immutable map of core citena Malli schema definitions."
@@ -637,6 +653,60 @@
    (schema-for schema-key core-definitions))
   ([schema-key definitions]
    (m/schema [:ref schema-key] {:registry (malli-registry definitions)})))
+
+(defn- keywordize-keys-deep
+  [x]
+  (cond
+    (map? x)
+    (reduce-kv (fn [acc k v]
+                 (assoc acc (if (string? k) (keyword k) k) (keywordize-keys-deep v)))
+               {}
+               x)
+
+    (vector? x) (mapv keywordize-keys-deep x)
+    (sequential? x) (mapv keywordize-keys-deep x)
+    :else x))
+
+(defn- prepare-multi-dispatch
+  [schema _options]
+  (let [dispatch (:dispatch (m/properties schema))]
+    (when (keyword? dispatch)
+      (let [dispatch-str (name dispatch)]
+        {:enter (fn [x]
+                  (if (map? x)
+                    (let [has-kw? (contains? x dispatch)
+                          raw-v (if has-kw?
+                                  (get x dispatch)
+                                  (get x dispatch-str))]
+                      (if (or has-kw? (contains? x dispatch-str))
+                        (-> (if has-kw? x (dissoc x dispatch-str))
+                            (assoc dispatch (if (string? raw-v) (keyword raw-v) raw-v)))
+                        x))
+                    x))}))))
+
+(defn- open-map-decoder
+  [schema _options]
+  (when (empty? (m/children schema))
+    {:enter (fn [x]
+              (if (map? x)
+                (keywordize-keys-deep x)
+                x))}))
+
+(def ^:private ingestion-transformer
+  (mt/transformer
+   {:decoders {:multi {:compile prepare-multi-dispatch}
+               :map {:compile open-map-decoder}}}
+   (mt/json-transformer {::mt/keywordize-map-keys true})))
+
+(defn decode
+  "Decodes parsed YAML/JSON data `value` against `schema-key` using Malli's
+  JSON transformer (keywordizing schema `:map` keys, coercing `:enum`/`:=`
+  keywords and `:multi` dispatch tags, deep-keywordizing open `[:map]`
+  payloads, and preserving string keys on `:map-of` entries)."
+  ([schema-key value]
+   (decode schema-key value {}))
+  ([schema-key value {:keys [registry] :or {registry core-definitions}}]
+   (m/decode (schema-for schema-key registry) value ingestion-transformer)))
 
 (defn- check-hash-co-presence
   [path hashes]

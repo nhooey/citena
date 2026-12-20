@@ -5,6 +5,7 @@
    [citena.cli :as cli]
    [citena.hash :as hash]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
@@ -235,7 +236,7 @@
               chk-ok (cli/run-cli ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out "--check"])]
           (is (= 0 (:exit b-res)))
           (is (= 0 (:exit chk-ok)))
-          (spit (io/file out "OUTPUT.md") "tampered\n")
+          (spit (io/file out "output.md") "tampered\n")
           (let [chk-bad (cli/run-cli ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out "--check"])]
             (is (= 1 (:exit chk-bad))))))
 
@@ -245,13 +246,16 @@
         (is (= 0 (:exit (cli/run-cli ["provenance" "--project" proj "--query" "frontier" "--format" "json"]))))
         (is (= 0 (:exit (cli/run-cli ["provenance" "--project" proj "--query" "blast-radius" "--target" "guide" "--format" "json"])))))
 
-      (testing "schema export reproduces checked-in schemas/ byte-for-byte"
-        (let [res (cli/run-cli ["schema" "export" "--out" schemas-out])]
+      (testing "schema export reproduces canonical citena.schema exports byte-for-byte"
+        (let [res (cli/run-cli ["schema" "export" "--out" schemas-out])
+              expected (schema/export-json-schemas)]
           (is (= 0 (:exit res)))
-          (doseq [f (.listFiles (io/file "schemas"))
-                  :when (string/ends-with? (.getName f) ".schema.json")]
-            (is (= (slurp f) (slurp (io/file schemas-out (.getName f))))
-                (.getName f)))))
+          (is (= (set (keys expected))
+                 (set (map #(.getName ^java.io.File %)
+                           (.listFiles (io/file schemas-out))))))
+          (doseq [[filename content] expected]
+            (is (= content (slurp (io/file schemas-out filename) :encoding "UTF-8"))
+                filename))))
 
       (testing "corrupt synth.lock.json exits 1 while invalid usage and schema errors exit 2"
         (write-file! proj "synth.lock.json" "{not-valid-json")
@@ -483,3 +487,267 @@
               (delete-tree! synth-dir)))))
       (finally
         (delete-tree! dir)))))
+
+(deftest cli-ergonomics-config-watch-and-policy-gates-test
+  (let [proj (temp-dir "citena-ergo-proj-")
+        srcs (temp-dir "citena-ergo-srcs-")
+        orig-md "# Guide\n\nPrimary rule text stays intact here.\n"
+        ambient-md "# Guide\n\nPrimary rule text stays intact here.\n\n# Footer\n\nAmbient note.\n"
+        rewrap-md "# Guide\n\nPrimary rule text\nstays intact here.\n"
+        container {:kind :heading_section :heading_path ["guide"]}
+        span {:exact "Primary rule text" :match_mode :raw_markdown}
+        hashes (:hashes (:value (anchor/resolve-anchor orig-md {:container container :span span})))
+        sources-yaml (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  guide:\n"
+                          "    witness:\n"
+                          "      witness_id: w-guide\n"
+                          "      kind: git_span\n"
+                          "      repo: https://example.org/org/repo.git\n"
+                          "      rev: 0123456789abcdef\n"
+                          "      path: guide.md\n"
+                          "    container:\n"
+                          "      kind: heading_section\n"
+                          "      heading_path:\n"
+                          "        - guide\n"
+                          "    span:\n"
+                          "      exact: Primary rule text\n"
+                          "      match_mode: raw_markdown\n"
+                          "    hashes:\n"
+                          "      file_sha256: " (:file_sha256 hashes) "\n"
+                          "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                          "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                          "      quote_sha256: " (:quote_sha256 hashes) "\n")
+        citations-yaml (str "schema_version: 1\n"
+                            "citations:\n"
+                            "  - source_id: guide\n"
+                            "    mode: cite\n")]
+    (try
+      (write-file! proj "sources.yaml" sources-yaml)
+      (write-file! proj "citations.yaml" citations-yaml)
+      (write-file! srcs "guide.md" orig-md)
+
+      (testing "subcommand --help prints formatted subcommand flags"
+        (let [v-help (cli/run-cli ["verify" "--help"])
+              b-help (cli/run-cli ["build" "--help"])
+              s-help (cli/run-cli ["schema" "export" "--help"])]
+          (is (= 0 (:exit v-help)))
+          (is (string/includes? (:out v-help) "--config"))
+          (is (string/includes? (:out v-help) "--no-drift"))
+          (is (string/includes? (:out v-help) "--graph-only"))
+          (is (string/includes? (:out v-help) "--public-only"))
+          (is (= 0 (:exit b-help)))
+          (is (string/includes? (:out b-help) "--check"))
+          (is (= 0 (:exit s-help)))
+          (is (string/includes? (:out s-help) "--out"))))
+
+      (testing "human errors print qualified error keywords"
+        (let [unk (cli/run-cli ["unknown-cmd"])
+              bad-opt (cli/run-cli ["verify" "--bogus-flag"])]
+          (is (= 2 (:exit unk)))
+          (is (string/includes? (:err unk) "error [cli/unknown-subcommand]"))
+          (is (= 2 (:exit bad-opt)))
+          (is (string/includes? (:err bad-opt) "error [cli/invalid-args]"))))
+
+      (testing "auto-discovered citena.yaml and --config override defaults while CLI flags override config"
+        (write-file! srcs "guide.md" rewrap-md)
+        (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
+
+        (write-file! proj "citena.yaml" "drift:\n  strict: true\n")
+        (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
+        (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs) "--no-strict"]))))
+
+        (let [custom-cfg (write-file! proj "custom-config.yaml"
+                                      "drift:\n  strict: false\n  fail_on:\n    - ambient-update\n    - quote-drift\n")]
+          (write-file! srcs "guide.md" ambient-md)
+          (let [res (cli/run-cli ["verify" "--project" proj "--config" custom-cfg
+                                  "--source" (str "guide=" srcs) "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (is (= 1 (:exit res)))
+            (is (some #{"ambient-update"} (:failures parsed)))))
+
+        (testing "explicit missing --config fails closed with exit 2"
+          (let [missing-res (cli/run-cli ["verify" "--project" proj "--config" (str proj "/missing.yaml")])]
+            (is (= 2 (:exit missing-res)))
+            (is (string/includes? (:err missing-res) "error [fs/not-found]"))))
+
+        (testing "unknown or malformed config fails closed with exit 2"
+          (write-file! proj "citena.yaml" "drift:\n  strcit: true\n")
+          (let [bad-cfg (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)])]
+            (is (= 2 (:exit bad-cfg)))
+            (is (string/includes? (:err bad-cfg) "error [defaults/unknown-key]")))
+          (.delete (io/file proj "citena.yaml"))))
+
+      (testing "citena.yaml privacy.show_private is honored and overridden by --no-show-private"
+        (let [priv-proj (temp-dir "citena-priv-cfg-")]
+          (try
+            (write-file! priv-proj "sources.yaml"
+                         (str "schema_version: 1\n"
+                              "sources:\n"
+                              "  priv:\n"
+                              "    witness:\n"
+                              "      witness_id: w-priv\n"
+                              "      kind: local_file\n"
+                              "      path: /secret/internal.md\n"))
+            (write-file! priv-proj "citations.yaml"
+                         "schema_version: 1\ncitations:\n  - source_id: priv\n    mode: cite\n")
+            (write-file! priv-proj "citena.yaml" "privacy:\n  show_private: true\n")
+            (let [shown (cli/run-cli ["pairs" "--project" priv-proj "--format" "json"])
+                  redacted (cli/run-cli ["pairs" "--project" priv-proj "--no-show-private" "--format" "json"])]
+              (is (= 0 (:exit shown)))
+              (is (string/includes? (:out shown) "/secret/internal.md"))
+              (is (= 0 (:exit redacted)))
+              (is (not (string/includes? (:out redacted) "/secret/internal.md"))))
+            (finally
+              (delete-tree! priv-proj)))))
+
+      (testing "watch.yaml rejects extra sibling keys, misspelled keys, empty/scalar files, and malformed globs"
+        (write-file! srcs "guide.md" orig-md)
+        (write-file! proj "watch.yaml"
+                     "watch:\n  - source_id: guide\n    patterns:\n      - '*.md'\nextra_key: true\n")
+        (let [extra-res (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)])]
+          (is (= 2 (:exit extra-res)))
+          (is (string/includes? (:err extra-res) "error [schema/invalid]")))
+        (write-file! proj "watch.yaml"
+                     "- source: guide\n  pattern:\n    - '*.md'\n")
+        (let [misspelled-res (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)])]
+          (is (= 2 (:exit misspelled-res)))
+          (is (string/includes? (:err misspelled-res) "error [schema/invalid]")))
+        (write-file! proj "watch.yaml" "")
+        (let [empty-res (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)])]
+          (is (= 2 (:exit empty-res)))
+          (is (string/includes? (:err empty-res) "error [schema/invalid]")))
+        (write-file! proj "watch.yaml"
+                     "- source_id: guide\n  patterns:\n    - 'docs/[unclosed.md'\n")
+        (let [bad-glob-human (cli/run-cli ["verify" "--project" proj])
+              bad-glob-json (cli/run-cli ["verify" "--project" proj "--format" "json"])
+              parsed-bad (json/parse-string (:out bad-glob-json) true)]
+          (is (= 2 (:exit bad-glob-human)))
+          (is (string/includes? (:err bad-glob-human) "error [watch/invalid-glob]"))
+          (is (= 2 (:exit bad-glob-json)))
+          (is (false? (:ok parsed-bad)))
+          (is (= "watch/invalid-glob" (-> parsed-bad :errors first :code))))
+        (.delete (io/file proj "watch.yaml"))
+        (let [scalar-watch (write-file! proj "scalar-watch.json" "\"not-an-array\"")
+              scalar-res (cli/run-cli ["verify" "--project" proj "--watch" scalar-watch])]
+          (is (= 2 (:exit scalar-res)))
+          (is (string/includes? (:err scalar-res) "error [schema/invalid]"))))
+
+      (testing "synthesis.lock_path in citena.yaml is honored and containment-checked"
+        (let [synth-dir (temp-dir "citena-lock-cfg-")
+              synth-script (write-exec-script! synth-dir "synth.sh"
+                                               "#!/usr/bin/env bash\nprintf 'Custom lock %s.' \"$1\"\n")]
+          (try
+            (write-file! synth-dir "document.yaml"
+                         (str "schema_version: 1\n"
+                              "id: lock-cfg-doc\n"
+                              "nodes:\n"
+                              "  - id: syn1\n"
+                              "    kind: synthesize\n"
+                              "    title: Summary\n"
+                              "    prompt: Summarize.\n"
+                              "    model: mock\n"
+                              "    children:\n"
+                              "      - id: p1\n"
+                              "        kind: prose\n"
+                              "        body: Deterministic input.\n"))
+            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: locks/custom.lock.json\n")
+            (let [wr-res (cli/run-cli ["synth" "--project" synth-dir "--write" "--cmd" synth-script "ok"])
+                  chk-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
+              (is (= 0 (:exit wr-res)))
+              (is (.exists (io/file synth-dir "locks/custom.lock.json")))
+              (is (= 0 (:exit chk-res))))
+            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: ../escape.lock.json\n")
+            (let [esc-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
+              (is (= 2 (:exit esc-res)))
+              (is (string/includes? (:err esc-res) "error [emit/escaping-path]")))
+            (finally
+              (delete-tree! synth-dir)))))
+
+      (testing "--no-drift, --graph-only, --public-only, and unused witnesses on offline registries"
+        (let [reg-dir (temp-dir "citena-offline-reg-")]
+          (try
+            (write-file! reg-dir "sources.yaml"
+                         (str "schema_version: 1\n"
+                              "sources:\n"
+                              "  web-spec:\n"
+                              "    witness:\n"
+                              "      witness_id: w-web\n"
+                              "      kind: web_doc\n"
+                              "      url: https://example.org/spec\n"
+                              "  unused-cli:\n"
+                              "    witness:\n"
+                              "      witness_id: w-cli\n"
+                              "      kind: local_cli\n"
+                              "      command:\n"
+                              "        - git\n"
+                              "        - --version\n"))
+            (write-file! reg-dir "citations.yaml"
+                         "schema_version: 1\ncitations:\n  - source_id: web-spec\n    mode: cite\n")
+            (let [no-drift (cli/run-cli ["verify" "--project" reg-dir "--no-drift"])
+                  graph-only (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--format" "json"])
+                  strict-unused (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--strict" "--format" "json"])
+                  pub-ok (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only"])]
+              (is (= 0 (:exit no-drift)))
+              (is (string/includes? (:out no-drift) "drift: skipped"))
+              (is (string/includes? (:out no-drift) "warnings: 1 unused witness(es): unused-cli"))
+              (is (= 0 (:exit graph-only)))
+              (is (true? (:drift_skipped? (json/parse-string (:out graph-only) true))))
+              (is (= 1 (:exit strict-unused)))
+              (is (some #{"unused-witnesses"} (:failures (json/parse-string (:out strict-unused) true))))
+              (is (= 0 (:exit pub-ok))))
+
+            ;; watch.yaml gaps still run under --no-drift when --source is provided.
+            (let [watch-src (temp-dir "citena-watch-nodrift-")]
+              (try
+                (write-file! watch-src "docs/new.md" "# New\n")
+                (write-file! reg-dir "watch.yaml"
+                             "watch:\n  - source_id: web-spec\n    patterns:\n      - 'docs/**/*.md'\n")
+                (let [w-res (cli/run-cli ["verify" "--project" reg-dir "--no-drift"
+                                          "--source" (str "web-spec=" watch-src) "--format" "json"])
+                      w-strict (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--strict"
+                                             "--source" (str "web-spec=" watch-src) "--format" "json"])]
+                  (is (= 0 (:exit w-res)))
+                  (is (= 1 (get-in (json/parse-string (:out w-res) true) [:drift :summary :watch_gaps])))
+                  (is (= 1 (:exit w-strict)))
+                  (is (some #{"watch-gaps"} (:failures (json/parse-string (:out w-strict) true)))))
+                (.delete (io/file reg-dir "watch.yaml"))
+                (finally
+                  (delete-tree! watch-src))))
+
+            ;; Dangling source_id still fails under --no-drift with qualified graph error keyword.
+            (write-file! reg-dir "citations.yaml"
+                         "schema_version: 1\ncitations:\n  - source_id: missing-src\n    mode: cite\n")
+            (let [dangling (cli/run-cli ["verify" "--project" reg-dir "--no-drift"])]
+              (is (= 1 (:exit dangling)))
+              (is (string/includes? (:err dangling) "error [graph/dangling-source-id]")))
+
+            ;; --public-only rejects local_file and non-public witnesses with exit 1.
+            (write-file! reg-dir "citations.yaml"
+                         "schema_version: 1\ncitations:\n  - source_id: web-spec\n    mode: cite\n")
+            (write-file! reg-dir "sources.yaml"
+                         (str "schema_version: 1\n"
+                              "sources:\n"
+                              "  web-spec:\n"
+                              "    witness:\n"
+                              "      witness_id: w-web\n"
+                              "      kind: web_doc\n"
+                              "      url: https://example.org/spec\n"
+                              "      visibility: private\n"
+                              "  local-note:\n"
+                              "    witness:\n"
+                              "      witness_id: w-local\n"
+                              "      kind: local_file\n"
+                              "      path: /secret/local.md\n"))
+            (let [pub-bad (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only"])
+                  pub-bad-json (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only" "--format" "json"])]
+              (is (= 1 (:exit pub-bad)))
+              (is (string/includes? (:err pub-bad) "error [policy/non-public-witness]"))
+              (is (not (string/includes? (:err pub-bad) "/secret/local.md")))
+              (is (= 1 (:exit pub-bad-json)))
+              (is (= 2 (count (:errors (json/parse-string (:out pub-bad-json) true))))))
+            (finally
+              (delete-tree! reg-dir)))))
+      (finally
+        (delete-tree! proj)
+        (delete-tree! srcs)))))

@@ -8,6 +8,154 @@
 
 (def ^:private defaults-resource "citena/defaults.yaml")
 
+(defn- non-empty-string?
+  [x]
+  (and (string? x) (pos? (count x))))
+
+(def ^:private valid-match-modes
+  #{"raw_markdown" "rendered_text" :raw_markdown :rendered_text})
+
+(def ^:private valid-drift-statuses
+  #{"fresh" "ambient-update" "context-drift" "quote-drift"
+    :fresh :ambient-update :context-drift :quote-drift})
+
+(def ^:private config-spec
+  "Closed data-driven validation spec mirroring `resources/citena/defaults.yaml`."
+  {:anchor {:allow_duplicate_keys {:pred boolean?
+                                   :desc "must be a boolean"}
+            :hash_algorithm {:pred #(= "sha256" %)
+                             :desc "must be \"sha256\""}
+            :match_mode {:pred #(contains? valid-match-modes %)
+                         :desc "must be \"raw_markdown\" or \"rendered_text\""}
+            :max_aliases {:pred #(and (int? %) (not (neg? %)))
+                          :desc "must be a non-negative integer"}}
+   :drift {:fail_on {:pred #(and (vector? %)
+                                 (every? (fn [x] (contains? valid-drift-statuses x)) %))
+                     :desc "must be a vector of valid drift statuses (fresh, ambient-update, context-drift, quote-drift)"}
+           :strict {:pred boolean?
+                    :desc "must be a boolean"}
+           :watch_gaps {:pred boolean?
+                        :desc "must be a boolean"}}
+   :emit {:drift_report_filename {:pred non-empty-string?
+                                  :desc "must be a non-empty string"}
+          :primary_filename {:pred non-empty-string?
+                             :desc "must be a non-empty string"}
+          :provenance_filename {:pred non-empty-string?
+                                :desc "must be a non-empty string"}
+          :rationale_filename {:pred non-empty-string?
+                               :desc "must be a non-empty string"}
+          :schemas_dir {:pred non-empty-string?
+                        :desc "must be a non-empty string"}}
+   :limits {:max_ast_nodes {:pred pos-int?
+                            :desc "must be a positive integer"}
+            :max_file_bytes {:pred pos-int?
+                             :desc "must be a positive integer"}
+            :max_recovery_candidates {:pred pos-int?
+                                      :desc "must be a positive integer"}
+            :max_yaml_code_points {:pred pos-int?
+                                   :desc "must be a positive integer"}}
+   :privacy {:redacted_excerpt_placeholder {:pred non-empty-string?
+                                            :desc "must be a non-empty string"}
+             :redacted_path_placeholder {:pred non-empty-string?
+                                         :desc "must be a non-empty string"}
+             :show_private {:pred boolean?
+                            :desc "must be a boolean"}}
+   :schema {:definitions_path {:pred non-empty-string?
+                               :desc "must be a non-empty string"}
+            :draft {:pred non-empty-string?
+                    :desc "must be a non-empty string"}
+            :exported_schemas {:pred #(and (vector? %) (every? non-empty-string? %))
+                               :desc "must be a vector of non-empty strings"}}
+   :synthesis {:lock_path {:pred non-empty-string?
+                           :desc "must be a non-empty string"}
+               :max_stdout_bytes {:pred pos-int?
+                                  :desc "must be a positive integer"}
+               :timeout_seconds {:pred pos-int?
+                                 :desc "must be a positive integer"}}})
+
+(defn- normalize-key
+  [k]
+  (cond
+    (keyword? k) k
+    (string? k) (keyword k)
+    :else nil))
+
+(defn validate-override
+  "Validates and normalizes a sparse configuration override map against the
+  closed `resources/citena/defaults.yaml` schema, rejecting unknown sections,
+  unknown fields, and malformed values."
+  [overrides]
+  (cond
+    (nil? overrides)
+    (result/ok nil)
+
+    (not (map? overrides))
+    (result/err :defaults/invalid-override
+                "Configuration overrides must be a map")
+
+    :else
+    (let [{:keys [normalized errors]}
+          (reduce-kv
+           (fn [state raw-sec raw-fields]
+             (let [sec-k (normalize-key raw-sec)
+                   sec-spec (when sec-k (get config-spec sec-k))]
+               (cond
+                 (nil? sec-k)
+                 (update state :errors conj
+                         (result/error :defaults/unknown-key
+                                       (str "Unknown configuration section key: " (pr-str raw-sec))
+                                       [raw-sec]))
+
+                 (nil? sec-spec)
+                 (update state :errors conj
+                         (result/error :defaults/unknown-key
+                                       (str "Unknown configuration section: " (name sec-k))
+                                       [sec-k]))
+
+                 (not (map? raw-fields))
+                 (update state :errors conj
+                         (result/error :defaults/invalid-value
+                                       (str "Configuration section " (name sec-k) " must be a map")
+                                       [sec-k]))
+
+                 :else
+                 (let [sec-res
+                       (reduce-kv
+                        (fn [s2 raw-field v]
+                          (let [field-k (normalize-key raw-field)
+                                field-spec (when field-k (get sec-spec field-k))]
+                            (cond
+                              (nil? field-k)
+                              (update s2 :errors conj
+                                      (result/error :defaults/unknown-key
+                                                    (str "Unknown configuration key under " (name sec-k) ": " (pr-str raw-field))
+                                                    [sec-k raw-field]))
+
+                              (nil? field-spec)
+                              (update s2 :errors conj
+                                      (result/error :defaults/unknown-key
+                                                    (str "Unknown configuration key " (name sec-k) "." (name field-k))
+                                                    [sec-k field-k]))
+
+                              (not ((:pred field-spec) v))
+                              (update s2 :errors conj
+                                      (result/error :defaults/invalid-value
+                                                    (str "Invalid configuration value for " (name sec-k) "." (name field-k) ": " (:desc field-spec))
+                                                    [sec-k field-k]))
+
+                              :else
+                              (assoc-in s2 [:fields field-k] v))))
+                        {:fields {} :errors []}
+                        raw-fields)]
+                   (-> state
+                       (update :errors into (:errors sec-res))
+                       (assoc-in [:normalized sec-k] (:fields sec-res)))))))
+           {:normalized {} :errors []}
+           overrides)]
+      (if (seq errors)
+        (result/errors errors)
+        (result/ok normalized)))))
+
 (defn deep-merge
   "Recursively merges maps while replacing non-map values (including vectors)
   whole."
@@ -38,16 +186,16 @@
   @cached-defaults)
 
 (defn resolve-config
-  "Merges sparse map `overrides` onto `base` (or shipped defaults when called
-  with one argument), returning a `citena.result`."
+  "Validates and merges sparse map `overrides` onto `base` (or shipped defaults
+  when called with one argument), returning a `citena.result`."
   ([overrides]
    (result/bind (shipped-defaults) #(resolve-config % overrides)))
   ([base overrides]
-   (cond
-     (nil? overrides) (result/ok base)
-     (not (map? overrides)) (result/err :defaults/invalid-override
-                                        "Configuration overrides must be a map")
-     :else (result/ok (deep-merge base overrides)))))
+   (result/bind (validate-override overrides)
+                (fn [normalized]
+                  (if (nil? normalized)
+                    (result/ok base)
+                    (result/ok (deep-merge base normalized)))))))
 
 (defn section
   "Returns a top-level section map from shipped defaults, throwing if the

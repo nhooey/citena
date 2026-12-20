@@ -19,23 +19,48 @@ export CLJ_CACHE="${TMPDIR}/cp_cache"
 export GITLIBS="${HOME}/.gitlibs"
 export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
 
+expected_schemas=(
+  citations.schema.json
+  drift-report.schema.json
+  ir.schema.json
+  ledger.schema.json
+  provenance.schema.json
+  sources.schema.json
+  synth-lock.schema.json
+  watch.schema.json
+)
+
+for filename in "${expected_schemas[@]}"; do
+  if [ ! -f "${schemasPackage}/${filename}" ]; then
+    printf 'Missing expected schema in packages.schemas: %s\n' "${filename}" >&2
+    exit 1
+  fi
+done
+
 exported="${TMPDIR}/exported"
-exported_cli="${TMPDIR}/exported-cli"
 cd "${work}"
 clojure -M -m citena.schema export "${exported}"
-"${citenaBin}" schema export --out "${exported_cli}"
-
-diff -ru "${exported}" "${work}/schemas"
 diff -ru "${exported}" "${schemasPackage}"
-diff -ru "${exported_cli}" "${work}/schemas"
-diff -ru "${exported_cli}" "${schemasPackage}"
 
-# Reject any remote HTTP/HTTPS $id inside exported schemas.
+# Verify Draft 2020-12 dialect, #/$defs/ (no legacy definitions), and zero remote $id fields.
+for schema_file in "${schemasPackage}"/*.schema.json; do
+  if ! jq -e '."$schema" == "https://json-schema.org/draft/2020-12/schema" and (has("definitions") | not)' \
+    "${schema_file}" >/dev/null; then
+    printf 'Invalid Draft 2020-12 header or legacy definitions in %s\n' "${schema_file}" >&2
+    exit 1
+  fi
+  if jq -e '[recurse | objects | select(has("$ref")) | ."$ref" | strings | startswith("#/definitions/")] | any' \
+    "${schema_file}" >/dev/null; then
+    printf 'Found legacy #/definitions/ $ref in %s\n' "${schema_file}" >&2
+    exit 1
+  fi
+done
+
 if jq -es '[recurse | objects | select(has("$id")) | ."$id" | strings | test("^https?://")] | any' \
-  "${exported}"/*.schema.json >/dev/null; then
+  "${schemasPackage}"/*.schema.json >/dev/null; then
   printf 'Found forbidden remote $id URL in exported JSON Schemas\n' >&2
   exit 1
 fi
 
-"${work}/tools/validate-schemas" "${exported}" "${work}/test/fixtures/schemas"
+"${work}/tools/validate-schemas" "${schemasPackage}" "${work}/test/fixtures/schemas"
 touch "${out}"

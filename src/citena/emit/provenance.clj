@@ -1,5 +1,5 @@
 (ns citena.emit.provenance
-  "Pure RFC 8785 JCS `PROVENANCE.json` emitter backed by
+  "Pure RFC 8785 JCS `provenance.json` emitter backed by
   `:citena/ProvenanceReport` in `citena.schema`, `citena.graph`, and
   `citena.privacy`."
   (:require
@@ -10,7 +10,7 @@
    [citena.schema :as schema]))
 
 (def provenance-schema-key
-  "Root Malli schema key for `PROVENANCE.json`."
+  "Root Malli schema key for `provenance.json`."
   :citena/ProvenanceReport)
 
 (defn- collect-witnesses
@@ -157,7 +157,7 @@
   (schema/validate provenance-schema-key report))
 
 (defn render
-  "Renders `PROVENANCE.json` as canonical RFC 8785 JCS JSON with a trailing
+  "Renders `provenance.json` as canonical RFC 8785 JCS JSON with a trailing
   newline."
   ([resolved-ctx]
    (render resolved-ctx {}))

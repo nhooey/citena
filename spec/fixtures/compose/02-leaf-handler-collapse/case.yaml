@@ -1,0 +1,20 @@
+kind: build
+mode: api
+extensions: mock-client
+expected_exit: 0
+expected_files:
+- SKILL.md
+- provenance.json
+- rationale.md
+file_contains:
+  SKILL.md:
+  - require-offline
+  - Always run offline.
+  rationale.md:
+  - empty-sec
+  - nested-empty
+file_not_contains:
+  SKILL.md:
+  - Should Collapse
+  - Nested Empty
+  - drop-me

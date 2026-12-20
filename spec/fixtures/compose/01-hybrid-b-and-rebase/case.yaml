@@ -1,0 +1,14 @@
+kind: build
+mode: both
+expected_exit: 0
+expected_files:
+- output.md
+- provenance.json
+- rationale.md
+file_contains:
+  output.md:
+  - '# Root'
+  - '## Setext Title'
+  - '# keep comment untouched'
+  - '### Subheading'
+  - '## ATX Inside Child'

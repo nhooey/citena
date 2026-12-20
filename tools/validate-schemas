@@ -15,15 +15,20 @@ check-jsonschema --check-metaschema "${schema_files[@]}"
 
 for schema_file in "${schema_files[@]}"; do
   schema_name="$(basename "${schema_file}" .schema.json)"
-  valid_file="${fixtures_dir}/${schema_name}.valid.json"
-  if [ -f "${valid_file}" ]; then
-    check-jsonschema --schemafile "${schema_file}" "${valid_file}"
+  valid_file="${fixtures_dir}/${schema_name}.valid.yaml"
+  if [ ! -f "${valid_file}" ]; then
+    printf 'Missing valid YAML fixture: %s\n' "${valid_file}" >&2
+    exit 1
   fi
-  invalid_file="${fixtures_dir}/${schema_name}.invalid.json"
-  if [ -f "${invalid_file}" ]; then
-    if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
-      printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
-      exit 1
-    fi
+  check-jsonschema --schemafile "${schema_file}" "${valid_file}"
+
+  invalid_file="${fixtures_dir}/${schema_name}.invalid.yaml"
+  if [ ! -f "${invalid_file}" ]; then
+    printf 'Missing invalid YAML fixture: %s\n' "${invalid_file}" >&2
+    exit 1
+  fi
+  if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
+    printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
+    exit 1
   fi
 done

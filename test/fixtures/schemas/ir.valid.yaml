@@ -1,0 +1,26 @@
+schema_version: 1
+id: demo-ir
+title: Demo IR Document
+nodes:
+  - id: intro
+    kind: section
+    title: Introduction
+    children:
+      - id: rule-1
+        kind: prose
+        body: Keep core logic pure.
+        origin: original
+        disposition: included
+        reasons:
+          - audience: maintainer
+            text: Improves testability.
+      - id: summary
+        kind: synthesize
+        title: Summary
+        prompt: Summarize the rules concisely.
+        model: example-model-1
+        children:
+          - id: quote-1
+            kind: excerpt
+            source_id: src-guide
+            quote: Prefer immutable data.

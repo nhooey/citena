@@ -1,0 +1,18 @@
+kind: build
+mode: api
+extensions: mock-client-low
+expected_exit: 0
+expected_files:
+- SKILL.md
+- provenance.json
+- rationale.md
+file_contains:
+  SKILL.md:
+  - 'name: conformance-skill'
+  - Universal rule.
+  rationale.md:
+  - Pruned for low-tier profile.
+file_not_contains:
+  SKILL.md:
+  - High-tier detail only.
+  - Pruned for low-tier profile.

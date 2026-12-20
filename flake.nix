@@ -14,6 +14,7 @@
     clj-nix = {
       url = "github:jlesquembre/clj-nix";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.devshell.follows = "";
     };
   };
 
@@ -79,19 +80,15 @@
             ];
           };
 
-          schemasSrc = lib.fileset.toSource {
-            root = ./.;
-            fileset = lib.fileset.fileFilter (file: file.hasExt "json") ./schemas;
-          };
         in
         {
           packages = {
             inherit citena-jvm;
             citena = citena-jvm;
             default = citena-jvm;
-            schemas = pkgs.runCommand "citena-schemas" { src = schemasSrc; } ''
-              mkdir -p "$out"
-              cp "$src"/schemas/*.schema.json "$out/"
+            schemas = pkgs.runCommand "citena-schemas" { } ''
+              export HOME="$TMPDIR"
+              "${citena-jvm}/bin/citena" schema export --out "$out"
             '';
           };
         };

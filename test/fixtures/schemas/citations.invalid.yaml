@@ -1,0 +1,8 @@
+schema_version: 1
+citations:
+  - source_id: src-bad
+    mode: cite
+    verification_status: verified
+    line_range:
+      - 10
+      - 20

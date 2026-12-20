@@ -1,7 +1,7 @@
 # citena specification
 
 This document defines the language-agnostic algorithms, wire formats, privacy invariants, and CLI contract for `citena`.
-Any compliant implementation—whether JVM Clojure or native Rust—must produce byte-for-byte identical outputs and SHA-256 digests across `spec/fixtures/` and conform to the Draft 2020-12 schemas published in `schemas/`.
+Any compliant implementation—whether JVM Clojure or native Rust—must produce byte-for-byte identical outputs and SHA-256 digests across `spec/fixtures/` (each case described by `case.yaml`) and conform to the Draft 2020-12 schemas exported by `citena schema export` (published as `packages.<system>.schemas`).
 
 ## Encoding and UTF-8 byte indexing
 
@@ -101,7 +101,7 @@ Heading rebasing edits only top-level `Heading` AST byte spans so lines starting
 
 ### RFC 8785 JCS canonical JSON
 
-`synth.lock.json`, `PROVENANCE.json`, and synthesis digest inputs (`input_hash`, `prompt_hash`, `config_hash`) are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes with a trailing `\n` on emitted files.
+`synth.lock.json`, `provenance.json`, and synthesis digest inputs (`input_hash`, `prompt_hash`, `config_hash`) are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes with a trailing `\n` on emitted files.
 
 ## Border selectors and whole-file anchoring
 
@@ -160,7 +160,7 @@ Watch rules report unpinned (`added`) or hash-changed (`modified`) files matchin
 
 ## Privacy redaction policy
 
-Witnesses of kind `local_file`, or marked `private: true`, `copyrighted: true`, or `visibility: private|copyrighted`, are redacted across `PROVENANCE.json`, `RATIONALE.md`, `pairs`, `drift` diffs, `verify` JSON, `recover` proposals, `blast-radius`, and `synth.lock.json` unless `--show-private` / `:show-private true` is explicitly passed.
+Witnesses of kind `local_file`, or marked `private: true`, `copyrighted: true`, or `visibility: private|copyrighted`, are redacted across `provenance.json`, `rationale.md`, `pairs`, `drift` diffs, `verify` JSON, `recover` proposals, `blast-radius`, and `synth.lock.json` unless `--show-private` / `:show-private true` is explicitly passed.
 Structured path and excerpt fields are replaced with `[redacted-local-file]` and `[redacted-excerpt]` (configurable via `resources/citena/defaults.yaml`), and free-text fields (`notes`, `text`, `option`, `title`, `description`, `message`, `claim`) are scrubbed of collected private paths.
 
 ## CLI subcommands and exit-code contract

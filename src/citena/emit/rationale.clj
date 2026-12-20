@@ -1,5 +1,5 @@
 (ns citena.emit.rationale
-  "Pure `RATIONALE.md` emitter documenting included maintainer rationale,
+  "Pure `rationale.md` emitter documenting included maintainer rationale,
   `omitted`/`rejected`/`superseded` items (including `:node-classifier`
   omission reasons), `rejected_alternatives`, and `diverge` notes with
   universal `citena.privacy` redaction."
@@ -139,7 +139,7 @@
          (string/join "\n" (map #(str "- `" % "`") (sort (distinct collapsed-ids)))))))
 
 (defn render
-  "Renders `RATIONALE.md` from `resolved-ctx`, redacting all private witness
+  "Renders `rationale.md` from `resolved-ctx`, redacting all private witness
   paths and copyrighted excerpts unless `:show-private true`."
   ([resolved-ctx]
    (render resolved-ctx {}))

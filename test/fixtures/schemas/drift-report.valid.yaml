@@ -1,0 +1,54 @@
+schema_version: 1
+strict: true
+summary:
+  total: 2
+  fresh: 1
+  ambient-update: 0
+  context-drift: 0
+  quote-drift: 1
+  failed: 1
+  rejected_alerts: 0
+  watch_gaps: 1
+results:
+  - whole_file: false
+    failed: false
+    path: docs/guide.md
+    observed_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    rewrap_only: false
+    status: fresh
+    pinned_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    reason: unchanged
+    citation_id: cit-1
+    source_id: src-guide
+  - witness:
+      witness_id: w-local
+      kind: local_file
+      path: '[redacted-local-file]'
+      redacted: true
+    whole_file: true
+    failed: true
+    path: '[redacted-local-file]'
+    diff:
+      expected: '[redacted-excerpt]'
+      actual: '[redacted-excerpt]'
+      diff: '[redacted-excerpt]'
+      lines:
+        - '[redacted-excerpt]'
+      redacted: true
+    status: quote-drift
+    redacted: true
+    reason: quote-changed
+    source_id: src-local
+watch_gaps:
+  - source_id: src-guide
+    path: docs/new-guide.md
+    pattern: docs/**/*.md
+    change: added

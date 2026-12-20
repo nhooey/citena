@@ -1,0 +1,17 @@
+kind: graph
+mode: both
+expected_exit: 0
+expected_work_clusters: 1
+expected_frontier:
+  original:
+  - n-unsup
+  derived:
+  - n-base
+  - n-priv
+  untraced: []
+blast_radius_target: wk-pub
+expected_blast_nodes:
+- n-base
+- n-priv
+must_not_contain:
+- secret/private-notes.md

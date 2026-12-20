@@ -44,7 +44,6 @@
           ../.cljfmt.edn
           ../.clj-kondo
           ../resources
-          ../schemas
           ../spec
           ../src
           ../test
@@ -97,9 +96,8 @@
               touch "$out"
             '';
 
-        schemas-parity = pkgs.runCommand "citena-schemas-parity" {
+        schemas = pkgs.runCommand "citena-schemas-check" {
           inherit depsCache;
-          citenaBin = "${self.packages.${system}.citena}/bin/citena";
           schemasPackage = self.packages.${system}.schemas;
           src = cljSrc;
           nativeBuildInputs = [

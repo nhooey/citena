@@ -32,234 +32,6 @@
 (def ^:private ir-citation-only-keys
   [:id :citation_id :quote])
 
-(defn- coerce-kw
-  [v]
-  (cond
-    (keyword? v) v
-    (string? v) (keyword v)
-    :else v))
-
-(defn- keywordize-keys-shallow
-  [m]
-  (if (map? m)
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (string? k) (keyword k) k) v))
-               {}
-               m)
-    m))
-
-(defn- keywordize-keys-deep
-  [x]
-  (cond
-    (map? x)
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (string? k) (keyword k) k) (keywordize-keys-deep v)))
-               {}
-               x)
-
-    (vector? x) (mapv keywordize-keys-deep x)
-    (sequential? x) (mapv keywordize-keys-deep x)
-    :else x))
-
-(defn- update-if-present
-  [m k f]
-  (if (contains? m k)
-    (update m k f)
-    m))
-
-(defn- normalize-reason
-  [r]
-  (if (map? r)
-    (-> (keywordize-keys-shallow r)
-        (update-if-present :audience coerce-kw))
-    r))
-
-(defn- normalize-reasons
-  [rs]
-  (if (vector? rs) (mapv normalize-reason rs) rs))
-
-(defn- normalize-rejected-alt
-  [alt]
-  (if (map? alt)
-    (-> (keywordize-keys-shallow alt)
-        (update-if-present :reasons normalize-reasons))
-    alt))
-
-(defn- normalize-container
-  [c]
-  (if (map? c)
-    (-> (keywordize-keys-shallow c)
-        (update-if-present :kind coerce-kw))
-    c))
-
-(defn- normalize-span
-  [s]
-  (if (map? s)
-    (-> (keywordize-keys-shallow s)
-        (update-if-present :match_mode coerce-kw))
-    s))
-
-(defn- normalize-hashes
-  [h]
-  (keywordize-keys-shallow h))
-
-(defn- normalize-release-range
-  [rr]
-  (keywordize-keys-shallow rr))
-
-(defn- normalize-string-keyed-map
-  [m val-fn]
-  (if (map? m)
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (keyword? k) (name k) (str k)) (val-fn v)))
-               {}
-               m)
-    m))
-
-(defn- normalize-work
-  [w]
-  (if (map? w)
-    (-> (keywordize-keys-shallow w)
-        (update-if-present :identifiers #(normalize-string-keyed-map % identity)))
-    w))
-
-(defn- normalize-witness
-  [w]
-  (if (map? w)
-    (-> (keywordize-keys-shallow w)
-        (update-if-present :kind coerce-kw)
-        (update-if-present :visibility coerce-kw)
-        (update-if-present :artifact_hashes #(normalize-string-keyed-map % identity))
-        (update-if-present :details keywordize-keys-deep))
-    w))
-
-(defn- normalize-source-entry
-  [entry]
-  (if (map? entry)
-    (-> (keywordize-keys-shallow entry)
-        (update-if-present :witness normalize-witness)
-        (update-if-present :container normalize-container)
-        (update-if-present :span normalize-span)
-        (update-if-present :hashes normalize-hashes))
-    entry))
-
-(defn- normalize-sources-catalog
-  [raw]
-  (if (map? raw)
-    (-> (keywordize-keys-shallow raw)
-        (update-if-present :works #(normalize-string-keyed-map % normalize-work))
-        (update-if-present :sources #(normalize-string-keyed-map % normalize-source-entry)))
-    raw))
-
-(defn- normalize-citation
-  [c]
-  (if (map? c)
-    (-> (keywordize-keys-shallow c)
-        (update-if-present :mode coerce-kw)
-        (update-if-present :disposition coerce-kw)
-        (update-if-present :origin coerce-kw)
-        (update-if-present :verification_status coerce-kw)
-        (update-if-present :reasons normalize-reasons)
-        (update-if-present :container normalize-container)
-        (update-if-present :span normalize-span)
-        (update-if-present :hashes normalize-hashes)
-        (update-if-present :release_range normalize-release-range))
-    c))
-
-(defn- normalize-citations-manifest
-  [raw]
-  (if (map? raw)
-    (-> (keywordize-keys-shallow raw)
-        (update-if-present :origin coerce-kw)
-        (update-if-present :disposition coerce-kw)
-        (update-if-present :verification_status coerce-kw)
-        (update-if-present :reasons normalize-reasons)
-        (update-if-present :release_range normalize-release-range)
-        (update-if-present :rejected_alternatives
-                           #(if (vector? %) (mapv normalize-rejected-alt %) %))
-        (update-if-present :citations
-                           #(if (vector? %) (mapv normalize-citation %) %)))
-    raw))
-
-(defn- normalize-observation-entry
-  [e]
-  (if (map? e)
-    (-> (keywordize-keys-shallow e)
-        (update-if-present :outcome coerce-kw)
-        (update-if-present :artifact_hashes #(normalize-string-keyed-map % identity))
-        (update-if-present :release_range normalize-release-range)
-        (update-if-present :reasons normalize-reasons)
-        (update-if-present :details keywordize-keys-deep))
-    e))
-
-(defn- normalize-ledger
-  [raw]
-  (if (map? raw)
-    (-> (keywordize-keys-shallow raw)
-        (update-if-present :entries
-                           #(if (vector? %) (mapv normalize-observation-entry %) %)))
-    raw))
-
-(defn- normalize-synth-entry
-  [e]
-  (if (map? e)
-    (-> (keywordize-keys-shallow e)
-        (update-if-present :params keywordize-keys-deep))
-    e))
-
-(defn- normalize-synth-lock
-  [raw]
-  (if (map? raw)
-    (-> (keywordize-keys-shallow raw)
-        (update-if-present :entries #(normalize-string-keyed-map % normalize-synth-entry)))
-    raw))
-
-(defn- normalize-ir-node
-  [n]
-  (if (map? n)
-    (-> (keywordize-keys-shallow n)
-        (update-if-present :kind coerce-kw)
-        (update-if-present :disposition coerce-kw)
-        (update-if-present :origin coerce-kw)
-        (update-if-present :verification_status coerce-kw)
-        (update-if-present :reasons normalize-reasons)
-        (update-if-present :rejected_alternatives
-                           #(if (vector? %) (mapv normalize-rejected-alt %) %))
-        (update-if-present :citations
-                           #(if (vector? %) (mapv normalize-citation %) %))
-        (update-if-present :params keywordize-keys-deep)
-        (update-if-present :details keywordize-keys-deep)
-        (update-if-present :extensions keywordize-keys-deep)
-        (update-if-present :children
-                           #(if (vector? %) (mapv normalize-ir-node %) %)))
-    n))
-
-(defn- normalize-ir-doc
-  [raw]
-  (if (map? raw)
-    (-> (keywordize-keys-shallow raw)
-        (update-if-present :origin coerce-kw)
-        (update-if-present :verification_status coerce-kw)
-        (update-if-present :citations
-                           #(if (vector? %) (mapv normalize-citation %) %))
-        (update-if-present :extensions keywordize-keys-deep)
-        (update-if-present :nodes
-                           #(if (vector? %) (mapv normalize-ir-node %) %)))
-    raw))
-
-(defn- normalize-watch-entry
-  [w]
-  (if (map? w)
-    (let [m (keywordize-keys-shallow w)
-          source-id (or (:source_id m) (:source-id m))
-          pinned-paths (or (:pinned_paths m) (:pinned-paths m))
-          pinned-hashes (or (:pinned_hashes m) (:pinned-hashes m))]
-      (cond-> {:patterns (vec (or (:patterns m) []))}
-        (some? source-id) (assoc :source_id source-id)
-        (some? pinned-paths) (assoc :pinned-paths (set pinned-paths))
-        (some? pinned-hashes) (assoc :pinned-hashes (normalize-string-keyed-map pinned-hashes identity))))
-    w))
-
 (defn- parse-yaml-string
   [s path]
   (result/map-error-path (yaml/parse-string s) path))
@@ -370,9 +142,9 @@
                  (fn [raw]
                    (if (nil? raw)
                      (result/ok nil)
-                     (let [normalized (normalize-sources-catalog raw)]
+                     (let [decoded (schema/decode :citena/SourcesCatalog raw)]
                        (result/map-error-path
-                        (schema/validate :citena/SourcesCatalog normalized)
+                        (schema/validate :citena/SourcesCatalog decoded)
                         [:sources])))))))
 
 (defn- load-citations-manifest
@@ -392,9 +164,9 @@
                  (fn [raw]
                    (if (nil? raw)
                      (result/ok nil)
-                     (let [normalized (normalize-citations-manifest raw)]
+                     (let [decoded (schema/decode :citena/CitationsManifest raw)]
                        (result/map-error-path
-                        (schema/validate :citena/CitationsManifest normalized)
+                        (schema/validate :citena/CitationsManifest decoded)
                         [:citations])))))))
 
 (defn- load-ir-document
@@ -412,13 +184,19 @@
 
       (some? (:ir raw-project))
       (result/map-error-path
-       (ir/validate (normalize-ir-doc (:ir raw-project))
-                    (assoc lower-opts :validate-slots? true :check-leakage? true))
+       (result/bind
+        (ir/validate-leaf-handlers leaf-handlers)
+        (fn [_]
+          (let [reg (ir/extend-registry {:leaf-handlers leaf-handlers
+                                         :extension-keys (set (or extension-keys #{}))})
+                decoded (schema/decode :citena/IrDocument (:ir raw-project) {:registry reg})]
+            (ir/validate decoded
+                         (assoc lower-opts :validate-slots? true :check-leakage? true)))))
        [:ir])
 
       (some? (:document raw-project))
       (result/map-error-path
-       (yaml-tree/lower (normalize-ir-doc (:document raw-project)) lower-opts)
+       (yaml-tree/lower (:document raw-project) lower-opts)
        [:document])
 
       :else
@@ -449,9 +227,9 @@
         (result/bind
          res
          (fn [raw]
-           (let [normalized (normalize-ledger raw)]
+           (let [decoded (schema/decode :citena/Ledger raw {:registry registry})]
              (result/map-error-path
-              (ledger/validate-ledger normalized
+              (ledger/validate-ledger decoded
                                       {:ledger-detail-schemas ledger-detail-schemas
                                        :registry registry
                                        :as-of as-of})
@@ -474,10 +252,50 @@
                  (fn [parsed]
                    (if (nil? parsed)
                      (result/ok nil)
-                     (let [normalized (normalize-synth-lock parsed)]
+                     (let [decoded (schema/decode :citena/SynthLock parsed)]
                        (result/map-error-path
-                        (schema/validate :citena/SynthLock normalized)
+                        (schema/validate :citena/SynthLock decoded)
                         [:synth-lock])))))))
+
+(defn- validate-watch-globs
+  [entries]
+  (let [errs (into []
+                   (mapcat (fn [[entry-idx entry]]
+                             (keep-indexed
+                              (fn [pat-idx pat]
+                                (let [res (drift/validate-glob-pattern pat)]
+                                  (when (result/err? res)
+                                    (first (:errors (result/map-error-path
+                                                     res
+                                                     [:watch entry-idx :patterns pat-idx]))))))
+                              (:patterns entry))))
+                   (map-indexed vector entries))]
+    (if (seq errs)
+      (result/errors errs)
+      (result/ok entries))))
+
+(defn- load-watch
+  [raw-project]
+  (let [raw-res (cond
+                  (contains? raw-project :watch-yaml)
+                  (parse-yaml-string (:watch-yaml raw-project) [:watch])
+
+                  (contains? raw-project :watch)
+                  (result/ok (:watch raw-project))
+
+                  :else
+                  (result/ok nil))]
+    (result/bind raw-res
+                 (fn [raw]
+                   (if (and (nil? raw) (not (contains? raw-project :watch-yaml)))
+                     (result/ok [])
+                     (let [decoded (schema/decode :citena/WatchDocument raw)]
+                       (result/bind
+                        (result/map-error-path
+                         (schema/validate :citena/WatchDocument decoded)
+                         [:watch])
+                        (fn [valid]
+                          (validate-watch-globs (if (map? valid) (:watch valid) valid))))))))))
 
 (defn- subtree-has-citations?
   [node]
@@ -508,6 +326,8 @@
       (some? (:reasons node)) (assoc :reasons (:reasons node))
       (seq (:traces_to node)) (assoc :traces_to (:traces_to node))
       (seq (:witness_ids node)) (assoc :witness_ids (:witness_ids node))
+      (some? (:source_id node)) (assoc :source_id (:source_id node))
+      (some? (:witness_id node)) (assoc :witness_id (:witness_id node))
       (seq (:rejected_alternatives node)) (assoc :rejected_alternatives (:rejected_alternatives node))
       (some? (:lock_id node)) (assoc :lock_id (:lock_id node))
       (seq cits) (assoc :citations cits))))
@@ -612,10 +432,7 @@
            ir-res (load-ir-document raw-project opts)
            ledgers-res (load-ledgers raw-project opts)
            lock-res (load-synth-lock raw-project)
-           watch-res (let [w (:watch raw-project)]
-                       (if (or (nil? w) (sequential? w))
-                         (result/ok (mapv normalize-watch-entry (or w [])))
-                         (result/err :api/invalid-watch ":watch must be a sequence" [:watch])))
+           watch-res (load-watch raw-project)
            pre-errs (vec (concat (when (result/err? cfg-res) (:errors cfg-res))
                                  (when (result/err? handlers-res) (:errors handlers-res))
                                  (when (result/err? sources-res) (:errors sources-res))
@@ -1093,8 +910,14 @@
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
-  drift, `:watch` gaps, `synth.lock.json` freshness, and observation ledgers
-  with deterministic `:as-of` injection and universal `citena.privacy` redaction."
+  drift, `:watch` gaps, `synth.lock.json` freshness, unused witnesses, and
+  observation ledgers with deterministic `:as-of` injection and universal
+  `citena.privacy` redaction.
+
+  Options:
+  - `:strict?` — escalate `context-drift`, `:watch` gaps, `inconclusive` ledger rows, and unused witnesses to failure.
+  - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, synth, unused-witness, and ledger checks active.
+  - `:public-only?` — reject `local_file` and non-public (`private: true`, `copyrighted: true`, or non-`public` `:visibility`) witnesses with structured `:policy/non-public-witness` errors."
   ([project]
    (verify project {}))
   ([project opts]
@@ -1103,79 +926,105 @@
       (result/bind
        (ensure-loaded project opts)
        (fn [proj]
-         (let [config (:config proj)
-               strict? (resolve-strict? config opts)
-               show-private (resolve-show-private config opts)
-               fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
-               watch-gaps? (if (contains? opts :watch-gaps?)
-                             (:watch-gaps? opts)
-                             (get-in config [:drift :watch_gaps] true))
-               drift-report (drift/evaluate-drift
-                             (:all-citations proj)
-                             {:sources (when (seq (:sources proj)) (:sources proj))
-                              :source-store (adapt-source-store (:source-store opts))
-                              :watch (or (:watch opts) (:watch proj))
-                              :source-inventory (adapt-source-inventory opts)
-                              :strict? strict?
-                              :fail-on fail-on
-                              :watch-gaps? watch-gaps?
-                              :show-private show-private
-                              :parser (resolve-parser opts)})
-               synth-and-ledgers-res
-               (if (some? (:ir proj))
-                 (result/map-ok
-                  (assemble-with-synth proj opts false true)
-                  (fn [resolved-ctx]
-                    {:synth (:synth resolved-ctx)
-                     :ledgers (:ledgers resolved-ctx)}))
-                 (result/map-ok
-                  (evaluate-project-ledgers proj opts)
-                  (fn [ledgers]
-                    {:synth {:fresh? true
-                             :results []
-                             :outputs {}
-                             :summary {:total 0
-                                       :fresh 0
-                                       :stale-inputs 0
-                                       :stale-prompt 0
-                                       :stale-config 0
-                                       :missing-lock 0
-                                       :corrupt-output 0}}
-                     :ledgers ledgers})))]
-           (result/bind
-            synth-and-ledgers-res
-            (fn [{:keys [synth ledgers]}]
-              (let [drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0))
-                                      (and strict?
-                                           (pos? (get-in drift-report [:summary :watch_gaps] 0))))
-                    synth-failed? (not (true? (:fresh? synth)))
-                    ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
-                    passed? (not (or drift-failed? synth-failed? ledger-failed?))
-                    failures (cond-> []
-                               (pos? (get-in drift-report [:summary :quote-drift] 0))
-                               (conj :quote-drift)
-                               (and strict? (pos? (get-in drift-report [:summary :context-drift] 0)))
-                               (conj :context-drift)
-                               (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
-                               (conj :watch-gaps)
-                               synth-failed? (conj :stale-synth)
-                               (some #(pos? (get-in % [:summary :changed] 0)) ledgers)
-                               (conj :ledger-changed)
-                               (some #(pos? (get-in % [:summary :expired] 0)) ledgers)
-                               (conj :ledger-expired)
-                               (and strict? (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers))
-                               (conj :ledger-inconclusive))
-                    payload {:passed? passed?
-                             :strict? strict?
-                             :exit_code (if passed? 0 1)
-                             :failures failures
-                             :drift drift-report
-                             :synth synth
-                             :ledgers ledgers}]
-                (result/ok
-                 (scrub-for-project proj
-                                    (privacy/redact-provenance payload {:show-private show-private})
-                                    show-private))))))))))))
+         (let [public-res (if (true? (:public-only? opts))
+                            (graph/check-public-only (:graph proj))
+                            (result/ok (:graph proj)))]
+           (if (result/err? public-res)
+             public-res
+             (let [config (:config proj)
+                   strict? (resolve-strict? config opts)
+                   show-private (resolve-show-private config opts)
+                   skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
+                   fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
+                   watch-gaps? (if (contains? opts :watch-gaps?)
+                                 (:watch-gaps? opts)
+                                 (get-in config [:drift :watch_gaps] true))
+                   drift-report (drift/evaluate-drift
+                                 (if skip-drift? [] (:all-citations proj))
+                                 {:sources (when (seq (:sources proj)) (:sources proj))
+                                  :source-store (adapt-source-store (:source-store opts))
+                                  :watch (or (:watch opts) (:watch proj))
+                                  :source-inventory (adapt-source-inventory opts)
+                                  :strict? strict?
+                                  :fail-on fail-on
+                                  :watch-gaps? watch-gaps?
+                                  :show-private show-private
+                                  :parser (resolve-parser opts)})
+                   flat-ir-nodes (when-let [ir-doc (:ir proj)]
+                                   (map :node (ir/flatten-nodes ir-doc)))
+                   unused (graph/unused-witnesses
+                           (:graph proj)
+                           {:show-private show-private
+                            :ledgers (:ledgers proj)
+                            :extra-citations (get-in proj [:ir :citations])
+                            :extra-source-ids (keep :source_id flat-ir-nodes)
+                            :extra-witness-ids (keep :witness_id flat-ir-nodes)})
+                   synth-and-ledgers-res
+                   (if (some? (:ir proj))
+                     (result/map-ok
+                      (assemble-with-synth proj opts false true)
+                      (fn [resolved-ctx]
+                        {:synth (:synth resolved-ctx)
+                         :ledgers (:ledgers resolved-ctx)}))
+                     (result/map-ok
+                      (evaluate-project-ledgers proj opts)
+                      (fn [ledgers]
+                        {:synth {:fresh? true
+                                 :results []
+                                 :outputs {}
+                                 :summary {:total 0
+                                           :fresh 0
+                                           :stale-inputs 0
+                                           :stale-prompt 0
+                                           :stale-config 0
+                                           :missing-lock 0
+                                           :corrupt-output 0}}
+                         :ledgers ledgers})))]
+               (result/bind
+                synth-and-ledgers-res
+                (fn [{:keys [synth ledgers]}]
+                  (let [failed-drift-statuses (into #{}
+                                                    (keep #(when (:failed %) (:status %)))
+                                                    (:results drift-report))
+                        drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0))
+                                          (and strict?
+                                               (pos? (get-in drift-report [:summary :watch_gaps] 0))))
+                        synth-failed? (not (true? (:fresh? synth)))
+                        ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
+                        unused-failed? (and strict? (boolean (seq unused)))
+                        passed? (not (or drift-failed? synth-failed? ledger-failed? unused-failed?))
+                        failures (cond-> []
+                                   (contains? failed-drift-statuses :quote-drift)
+                                   (conj :quote-drift)
+                                   (contains? failed-drift-statuses :context-drift)
+                                   (conj :context-drift)
+                                   (contains? failed-drift-statuses :ambient-update)
+                                   (conj :ambient-update)
+                                   (contains? failed-drift-statuses :fresh)
+                                   (conj :fresh)
+                                   (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
+                                   (conj :watch-gaps)
+                                   synth-failed? (conj :stale-synth)
+                                   (some #(pos? (get-in % [:summary :changed] 0)) ledgers)
+                                   (conj :ledger-changed)
+                                   (some #(pos? (get-in % [:summary :expired] 0)) ledgers)
+                                   (conj :ledger-expired)
+                                   (and strict? (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers))
+                                   (conj :ledger-inconclusive)
+                                   unused-failed? (conj :unused-witnesses))
+                        payload {:passed? passed?
+                                 :strict? strict?
+                                 :drift_skipped? skip-drift?
+                                 :exit_code (if passed? 0 1)
+                                 :failures failures
+                                 :unused_witnesses unused
+                                 :drift drift-report
+                                 :synth synth
+                                 :ledgers ledgers}]
+                    (result/ok
+                     (scrub-for-project proj
+                                        (privacy/redact-provenance payload {:show-private show-private})
+                                        show-private))))))))))))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or

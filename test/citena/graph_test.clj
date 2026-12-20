@@ -3,6 +3,7 @@
    [citena.defaults :as defaults]
    [citena.graph :as graph]
    [citena.result :as result]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
@@ -118,7 +119,7 @@
                                         {:source_id "src-alt"
                                          :mode :cite}]}}
    :synthesis_locks {"lock-main" {:node_ids ["node-grandchild"]
-                                  :outputs ["OUTPUT.md"]}
+                                  :outputs ["output.md"]}
                      "lock-unrelated" {:node_ids ["node-original"]
                                        :outputs ["OTHER.md"]}}})
 
@@ -431,6 +432,79 @@
     (is (= excerpt-placeholder (get-in book-pair [:span :exact])))
     (is (= "public quote" (get-in git-pair [:span :exact])))
     (is (not (:redacted git-pair)))))
+
+(deftest unused-witnesses-and-public-only-policy-test
+  (let [g {:sources {"used-cite" {:witness {:witness_id "w-cite"
+                                            :kind :web_doc
+                                            :url "https://example.org/cite"}}
+                     "used-trace" {:witness {:witness_id "w-trace"
+                                             :kind :local_cli
+                                             :command ["true"]}}
+                     "used-wid" {:witness {:witness_id "w-wid"
+                                           :kind :bibliographic
+                                           :title "Book"}}
+                     "used-alt" {:witness {:witness_id "w-alt"
+                                           :kind :web_doc
+                                           :url "https://example.org/alt"}}
+                     "used-ledger" {:witness {:witness_id "w-ledger"
+                                              :kind :local_cli
+                                              :command ["rustc" "--version"]}}
+                     "used-excerpt" {:witness {:witness_id "w-excerpt"
+                                               :kind :web_doc
+                                               :url "https://example.org/excerpt"}}
+                     "used-bib" {:witness {:witness_id "w-bib"
+                                           :kind :bibliographic
+                                           :title "Bib Ref"}}
+                     "used-doc-cit" {:witness {:witness_id "w-doc-cit"
+                                               :kind :web_doc
+                                               :url "https://example.org/doc-cit"}}
+                     "unused-pub" {:witness {:witness_id "w-unused-pub"
+                                             :kind :web_doc
+                                             :visibility :public
+                                             :url "https://example.org/orphan"}}
+                     "unused-priv" {:witness {:witness_id "w-unused-priv"
+                                              :kind :local_file
+                                              :path "/secret/orphan.md"}}}
+           :nodes {"n1" {:verification_status :verified
+                         :citations [{:source_id "used-cite" :mode :cite}]
+                         :traces_to ["used-trace"]
+                         :witness_ids ["w-wid"]
+                         :rejected_alternatives [{:option "Old"
+                                                  :reasons [{:audience :maintainer :text "no"}]
+                                                  :witness_ids ["w-alt"]}]}
+                   "n-excerpt" {:source_id "used-excerpt"}
+                   "n-bib" {:witness_id "w-bib"}}}
+        ledgers [{:schema_version 1
+                  :entries [{:observed_at "2026-01-01"
+                             :outcome :confirmed
+                             :artifact_hashes {"a" sha-a}
+                             :witness_ids ["w-ledger"]}]}]
+        extra-cits [{:source_id "used-doc-cit" :mode :cite}]]
+    (testing "detects only unreferenced sources across citations, nodes, ledgers, and doc-level citations"
+      (let [unused (graph/unused-witnesses g {:ledgers ledgers :extra-citations extra-cits})
+            unused-raw (graph/unused-witnesses g {:ledgers ledgers :extra-citations extra-cits :show-private true})]
+        (is (= ["unused-priv" "unused-pub"] (mapv :source_id unused)))
+        (is (= path-placeholder (get-in (first unused) [:witness :path])))
+        (is (= "/secret/orphan.md" (get-in (first unused-raw) [:witness :path])))))
+
+    (testing "check-public-only rejects local_file, private, copyrighted, and non-public visibility (including non-keyword)"
+      (let [bad-g {:sources {"pub" {:witness {:witness_id "w-pub" :kind :web_doc :url "https://example.org/ok"}}
+                             "loc" {:witness {:witness_id "w-loc" :kind :local_file :path "/secret/a.md"}}
+                             "prv" {:witness {:witness_id "w-prv" :kind :web_doc :url "https://example.org/p" :private true}}
+                             "vis" {:witness {:witness_id "w-vis" :kind :web_doc :url "https://example.org/v" :visibility :private}}
+                             "vis-int" {:witness {:witness_id "w-vis-int" :kind :web_doc :url "https://example.org/vi" :visibility 42}}
+                             "cpy" {:witness {:witness_id "w-cpy" :kind :bibliographic :title "Book" :visibility :copyrighted}}}}
+            bad-res (graph/check-public-only bad-g)
+            ok-res (graph/check-public-only {:sources {"pub" (get-in bad-g [:sources "pub"])
+                                                       "explicit" {:witness {:witness_id "w-exp"
+                                                                             :kind :web_doc
+                                                                             :visibility :public
+                                                                             :url "https://example.org/exp"}}}})]
+        (is (result/err? bad-res))
+        (is (= 5 (count (:errors bad-res))))
+        (is (every? #(= :policy/non-public-witness (:code %)) (:errors bad-res)))
+        (is (not (string/includes? (pr-str (:errors bad-res)) "/secret/a.md")))
+        (is (result/ok? ok-res))))))
 
 (defspec acyclic-chain-graphs-validate-and-match-blast-radius 40
   (prop/for-all [len (gen/choose 1 8)]

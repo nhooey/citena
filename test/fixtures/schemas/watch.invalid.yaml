@@ -1,0 +1,6 @@
+schema_version: 1
+watch:
+  - source: src-docs
+    pattern:
+      - docs/**/*.md
+extra_sibling: true

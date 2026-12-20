@@ -192,9 +192,9 @@
         (is (result/ok? build-res))
         (let [files (get-in build-res [:value :files])
               skill-md (get files "SKILL.md")
-              rationale-md (get files "RATIONALE.md")
-              prov-json (get files "PROVENANCE.json")]
-          (is (= ["PROVENANCE.json" "RATIONALE.md" "SKILL.md" "extra/info.txt"]
+              rationale-md (get files "rationale.md")
+              prov-json (get files "provenance.json")]
+          (is (= ["SKILL.md" "extra/info.txt" "provenance.json" "rationale.md"]
                  (vec (keys files))))
           (is (string/starts-with? skill-md "---\nname: mock-skill\n---\n\n"))
           (is (string/includes? skill-md "Rule: Always verify claims against primary sources."))
@@ -213,7 +213,7 @@
             high-res (api/compose proj (assoc base-opts :ctx {:tier "high"}))]
         (is (result/ok? low-res))
         (is (result/ok? high-res))
-        (is (not (contains? (get-in low-res [:value :files]) "OUTPUT.md")))
+        (is (not (contains? (get-in low-res [:value :files]) "output.md")))
         (let [low-md (emit-md/render (get-in low-res [:value :context]))
               high-md (emit-md/render (:value high-res))]
           (is (not (string/includes? low-md "high-tier models only")))
@@ -246,7 +246,7 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 7 (count (:value schemas-res))))))))
+        (is (= 8 (count (:value schemas-res))))))))
 
 (deftest api-synth-plan-and-lock-in-memory-test
   (let [proj {:document {:schema_version 1
@@ -273,7 +273,7 @@
       (is (result/ok? verify-res))
       (is (true? (get-in verify-res [:value :passed?])))
       (is (result/ok? build-res))
-      (is (string/includes? (get-in build-res [:value :files "OUTPUT.md"])
+      (is (string/includes? (get-in build-res [:value :files "output.md"])
                             "Synthesized s1."))
       (is (= (synth/canonical-lock-json (get-in lock-res [:value :lock]))
              (get-in lock-res [:value :lock-json]))))))
@@ -312,7 +312,7 @@
     (testing "two :transclude citations sharing source_id with distinct :span overlays resolve independently"
       (let [res (api/build proj {:source-store store})]
         (is (result/ok? res))
-        (is (string/includes? (get-in res [:value :files "OUTPUT.md"])
+        (is (string/includes? (get-in res [:value :files "output.md"])
                               "First=Alpha excerpt one; Second=Beta excerpt two."))))
 
     (testing "containment ex-info returns citena.result error in synth-plan, synth-lock, and provenance"
@@ -433,3 +433,80 @@
                (privacy/scrub-private-strings {:claim (str "Derived from " secret-path)}
                                               [secret-path]
                                               "[redacted-local-file]")))))))
+
+(deftest api-watch-validation-graph-only-public-only-and-unused-witnesses-test
+  (let [base-proj {:sources {:schema_version 1
+                             :sources {"web-used" {:witness {:witness_id "w-web"
+                                                             :kind :web_doc
+                                                             :url "https://example.org/spec"}}
+                                       "cli-unused" {:witness {:witness_id "w-cli"
+                                                               :kind :local_cli
+                                                               :command ["git" "--version"]}}}}
+                   :citations {:schema_version 1
+                               :citations [{:source_id "web-used" :mode :cite}]}}]
+    (testing "fails closed on invalid watch.yaml sibling keys, misspelled keys, and malformed globs"
+      (is (result/err? (api/load-project (assoc base-proj :watch-yaml "watch:\n  - patterns:\n      - '*.md'\nextra: true\n"))))
+      (is (result/err? (api/load-project (assoc base-proj :watch-yaml "- source: web-used\n  pattern:\n    - '*.md'\n"))))
+      (is (result/err? (api/load-project (assoc base-proj :watch-yaml ""))))
+      (let [bad-glob (api/load-project (assoc base-proj :watch-yaml "- source_id: web-used\n  patterns:\n    - 'docs/[unclosed.md'\n"))]
+        (is (result/err? bad-glob))
+        (is (= :watch/invalid-glob (-> bad-glob :errors first :code)))
+        (is (= [:watch 0 :patterns 0] (-> bad-glob :errors first :path))))
+      (is (result/ok? (api/load-project (assoc base-proj :watch-yaml "schema_version: 1\nwatch:\n  - source_id: web-used\n    patterns:\n      - 'docs/**/*.md'\n")))))
+
+    (testing "witnesses referenced via ledger witness_ids, doc-level citations, excerpt :source_id, and bibliographic :witness_id are not flagged unused"
+      (let [rich-proj {:sources {:schema_version 1
+                                 :sources {"src-ledger" {:witness {:witness_id "w-ledger"
+                                                                   :kind :local_cli
+                                                                   :command ["true"]}}
+                                           "src-doc" {:witness {:witness_id "w-doc"
+                                                                :kind :web_doc
+                                                                :url "https://example.org/doc"}}
+                                           "src-excerpt" {:witness {:witness_id "w-excerpt"
+                                                                    :kind :web_doc
+                                                                    :url "https://example.org/ex"}}
+                                           "src-bib" {:witness {:witness_id "w-bib"
+                                                                :kind :bibliographic
+                                                                :title "Book"}}}}
+                       :ledger {:schema_version 1
+                                :entries [{:observed_at "2026-01-01"
+                                           :outcome :confirmed
+                                           :artifact_hashes {"a" (hash/sha256-string "ok")}
+                                           :witness_ids ["w-ledger"]}]}
+                       :ir {:schema_version 1
+                            :id "rich-doc"
+                            :citations [{:source_id "src-doc" :mode :cite}]
+                            :nodes [{:id "ex1"
+                                     :kind :excerpt
+                                     :source_id "src-excerpt"
+                                     :quote "hello"}
+                                    {:id "bib1"
+                                     :kind :bibliographic
+                                     :witness_id "w-bib"}]}}
+            strict-res (api/verify rich-proj {:skip-drift? true :strict? true})]
+        (is (result/ok? strict-res))
+        (is (true? (get-in strict-res [:value :passed?])))
+        (is (empty? (get-in strict-res [:value :unused_witnesses])))))
+
+    (testing ":skip-drift? / :graph-only? validates unanchored registries and surfaces unused witnesses"
+      (let [non-strict (api/verify base-proj {:skip-drift? true :strict? false})
+            strict (api/verify base-proj {:graph-only? true :strict? true})]
+        (is (result/ok? non-strict))
+        (is (true? (get-in non-strict [:value :passed?])))
+        (is (true? (get-in non-strict [:value :drift_skipped?])))
+        (is (= ["cli-unused"] (mapv :source_id (get-in non-strict [:value :unused_witnesses]))))
+        (is (result/ok? strict))
+        (is (false? (get-in strict [:value :passed?])))
+        (is (some #{:unused-witnesses} (get-in strict [:value :failures])))))
+
+    (testing ":public-only? accepts public witnesses and rejects local_file or non-public witnesses"
+      (let [ok-res (api/verify base-proj {:skip-drift? true :strict? false :public-only? true})
+            priv-proj (assoc-in base-proj [:sources :sources "local-bad"]
+                                {:witness {:witness_id "w-local"
+                                           :kind :local_file
+                                           :path "/secret/notes.md"}})
+            bad-res (api/verify priv-proj {:skip-drift? true :public-only? true})]
+        (is (result/ok? ok-res))
+        (is (result/err? bad-res))
+        (is (= :policy/non-public-witness (-> bad-res :errors first :code)))
+        (is (not (string/includes? (pr-str (:errors bad-res)) "/secret/notes.md")))))))

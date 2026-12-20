@@ -1,0 +1,40 @@
+schema_version: 1
+origin: derived
+disposition: included
+verification_status: verified
+traces_to:
+  - claim-1
+reasons:
+  - audience: maintainer
+    text: Backed by a canonical structural Markdown citation.
+  - audience: agent
+    text: Preserve exact quote phrasing.
+citations:
+  - source_id: src-guide
+    mode: transclude
+    verification_status: verified
+    path: docs/guide.md
+    container:
+      kind: heading_section
+      heading_path:
+        - Overview
+        - Goals
+    span:
+      exact: quoted text
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  - source_id: src-config
+    mode: cite
+    verification_status: partial
+    path: config/app.toml
+    span:
+      start: '[section]'
+      end: flag = true
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

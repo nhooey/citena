@@ -7,7 +7,8 @@
    [citena.graph :as graph]
    [citena.hash :as hash]
    [citena.privacy :as privacy]
-   [citena.schema :as schema]))
+   [citena.schema :as schema]
+   [medley.core :as medley]))
 
 (def provenance-schema-key
   "Root Malli schema key for `provenance.json`."
@@ -26,8 +27,7 @@
   [citation sources]
   (if (and (map? citation) (nil? (:witness citation)))
     (if-let [entry (get sources (:source_id citation))]
-      (cond-> citation
-        (some? (:witness entry)) (assoc :witness (:witness entry)))
+      (medley/assoc-some citation :witness (:witness entry))
       citation)
     citation))
 
@@ -42,16 +42,16 @@
               :citation_reasons (vec (or (:citation_reasons rec) []))
               :non_included_citations (vec (or (:non_included_citations rec) []))
               :rejected_alternatives (vec (or (:rejected_alternatives rec) []))}]
-    (cond-> base
-      (some? (:kind rec)) (assoc :kind (name (:kind rec)))
-      (some? (:classifier_reason rec)) (assoc :classifier_reason (:classifier_reason rec))
-      (some? (:origin rec)) (assoc :origin (:origin rec))
-      (some? (:verification_status rec)) (assoc :verification_status (:verification_status rec))
-      (seq (:traces_to rec)) (assoc :traces_to (vec (:traces_to rec)))
-      (seq (:witness_ids rec)) (assoc :witness_ids (vec (:witness_ids rec)))
-      (seq cits) (assoc :citations cits)
-      (true? (:collapsed rec)) (assoc :collapsed true)
-      (true? (:omitted_by_renderer rec)) (assoc :omitted_by_renderer true))))
+    (medley/assoc-some base
+                       :kind (some-> (:kind rec) name)
+                       :classifier_reason (:classifier_reason rec)
+                       :origin (:origin rec)
+                       :verification_status (:verification_status rec)
+                       :traces_to (when (seq (:traces_to rec)) (vec (:traces_to rec)))
+                       :witness_ids (when (seq (:witness_ids rec)) (vec (:witness_ids rec)))
+                       :citations (when (seq cits) cits)
+                       :collapsed (when (true? (:collapsed rec)) true)
+                       :omitted_by_renderer (when (true? (:omitted_by_renderer rec)) true))))
 
 (defn- collect-trace-edges
   [records]
@@ -77,15 +77,15 @@
                      (:synth_nodes resolved-ctx)))]
     (->> raw
          (map (fn [entry]
-                (cond-> {:node_id (or (:node_id entry) (:id entry))
-                         :status (or (:status entry) :missing-lock)}
-                  (some? (:input_hash entry)) (assoc :input_hash (:input_hash entry))
-                  (some? (:prompt_hash entry)) (assoc :prompt_hash (:prompt_hash entry))
-                  (some? (:config_hash entry)) (assoc :config_hash (:config_hash entry))
-                  (some? (:output_hash entry)) (assoc :output_hash (:output_hash entry))
-                  (and (string? (:model entry)) (pos? (count (:model entry))))
-                  (assoc :model (:model entry))
-                  (true? (:redacted entry)) (assoc :redacted true))))
+                (medley/assoc-some {:node_id (or (:node_id entry) (:id entry))
+                                    :status (or (:status entry) :missing-lock)}
+                                   :input_hash (:input_hash entry)
+                                   :prompt_hash (:prompt_hash entry)
+                                   :config_hash (:config_hash entry)
+                                   :output_hash (:output_hash entry)
+                                   :model (when (and (string? (:model entry)) (pos? (count (:model entry))))
+                                            (:model entry))
+                                   :redacted (when (true? (:redacted entry)) true))))
          (sort-by :node_id)
          vec)))
 
@@ -93,12 +93,12 @@
   [resolved-ctx]
   (->> (or (:ledgers resolved-ctx) [])
        (map (fn [l]
-              (cond-> {:summary (select-keys (:summary l)
-                                             [:total :confirmed :changed :inconclusive
-                                              :expired :hash_drifted :hash_missing
-                                              :release_triggered])}
-                (some? (:ledger_id l)) (assoc :ledger_id (:ledger_id l))
-                (some? (:as_of l)) (assoc :as_of (:as_of l)))))
+              (medley/assoc-some {:summary (select-keys (:summary l)
+                                                        [:total :confirmed :changed :inconclusive
+                                                         :expired :hash_drifted :hash_missing
+                                                         :release_triggered])}
+                                 :ledger_id (:ledger_id l)
+                                 :as_of (:as_of l))))
        (sort-by #(or (:ledger_id %) ""))
        vec))
 
@@ -110,14 +110,14 @@
    :nodes (into (sorted-map)
                 (map (fn [rec]
                        [(:id rec)
-                        (cond-> {:id (:id rec)
-                                 :disposition (or (:disposition rec) :included)
-                                 :citations (vec (or (:citations rec) []))}
-                          (some? (:origin rec)) (assoc :origin (:origin rec))
-                          (seq (:traces_to rec)) (assoc :traces_to (vec (:traces_to rec)))
-                          (seq (:witness_ids rec)) (assoc :witness_ids (vec (:witness_ids rec)))
-                          (seq (:rejected_alternatives rec))
-                          (assoc :rejected_alternatives (vec (:rejected_alternatives rec))))]))
+                        (medley/assoc-some {:id (:id rec)
+                                            :disposition (or (:disposition rec) :included)
+                                            :citations (vec (or (:citations rec) []))}
+                                           :origin (:origin rec)
+                                           :traces_to (when (seq (:traces_to rec)) (vec (:traces_to rec)))
+                                           :witness_ids (when (seq (:witness_ids rec)) (vec (:witness_ids rec)))
+                                           :rejected_alternatives (when (seq (:rejected_alternatives rec))
+                                                                    (vec (:rejected_alternatives rec))))]))
                 records)})
 
 (defn build-report

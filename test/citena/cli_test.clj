@@ -551,6 +551,30 @@
           (is (= 2 (:exit bad-opt)))
           (is (string/includes? (:err bad-opt) "error [cli/invalid-args]"))))
 
+      (testing "unknown or misplaced flags at root and group commands fail closed with exit 2 while help exits 0"
+        (doseq [bad-argv [["--bogus"]
+                          ["--bogus" "verify"]
+                          ["--strict" "verify"]
+                          ["schema" "--bogus"]
+                          ["schema" "--bogus" "export"]
+                          ["snapshot" "--bogus"]]]
+          (let [res (cli/run-cli bad-argv)]
+            (is (= 2 (:exit res)) (pr-str bad-argv))
+            (is (string/includes? (:err res) "error [cli/invalid-args]") (pr-str bad-argv))))
+        (doseq [help-argv [[]
+                           ["help"]
+                           ["-h"]
+                           ["--help"]
+                           ["schema"]
+                           ["schema" "help"]
+                           ["schema" "--help"]
+                           ["snapshot"]
+                           ["snapshot" "help"]
+                           ["snapshot" "--help"]]]
+          (let [res (cli/run-cli help-argv)]
+            (is (= 0 (:exit res)) (pr-str help-argv))
+            (is (string/includes? (:out res) "Usage: citena") (pr-str help-argv)))))
+
       (testing "auto-discovered citena.yaml and --config override defaults while CLI flags override config"
         (write-file! srcs "guide.md" rewrap-md)
         (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))

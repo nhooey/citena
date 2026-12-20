@@ -7,7 +7,8 @@
   (:require
    [citena.result :as result]
    [citena.schema :as schema]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.math BigInteger)
    (java.time Duration LocalDate OffsetDateTime ZoneOffset)
@@ -304,20 +305,20 @@
         (compare-artifact-hashes (:artifact_hashes entry) target-hashes)
         release (evaluate-release-range (:release_range entry) target-release)
         flags (entry-flags (:outcome entry) age_status mismatched_hashes missing_artifacts (:status release))]
-    (cond-> {:index idx
-             :observed_at (:observed_at entry)
-             :outcome (:outcome entry)
-             :age_days age_days
-             :age_status age_status
-             :expired? expired?
-             :hash_status hash_status
-             :mismatched_hashes mismatched_hashes
-             :missing_artifacts missing_artifacts
-             :release release
-             :flags flags}
-      (some? (:id entry)) (assoc :id (:id entry))
-      (some? (:subject entry)) (assoc :subject (:subject entry))
-      (some? (:max_age_days entry)) (assoc :max_age_days (:max_age_days entry))
+    (cond-> (medley/assoc-some {:index idx
+                                :observed_at (:observed_at entry)
+                                :outcome (:outcome entry)
+                                :age_days age_days
+                                :age_status age_status
+                                :expired? expired?
+                                :hash_status hash_status
+                                :mismatched_hashes mismatched_hashes
+                                :missing_artifacts missing_artifacts
+                                :release release
+                                :flags flags}
+                               :id (:id entry)
+                               :subject (:subject entry)
+                               :max_age_days (:max_age_days entry))
       (contains? entry :details) (assoc :details (:details entry)))))
 
 (defn validate-ledger
@@ -461,8 +462,8 @@
          (if (seq (:errors outcome))
            (result/errors (:errors outcome))
            (let [evaluated (:evaluated outcome)]
-             (result/ok (cond-> {:as_of (:raw as-of-parsed)
-                                 :target_release target-release
-                                 :entries evaluated
-                                 :summary (summarize-entries evaluated)}
-                          (some? ledger-id) (assoc :ledger_id ledger-id))))))))))
+             (result/ok (medley/assoc-some {:as_of (:raw as-of-parsed)
+                                            :target_release target-release
+                                            :entries evaluated
+                                            :summary (summarize-entries evaluated)}
+                                           :ledger_id ledger-id)))))))))

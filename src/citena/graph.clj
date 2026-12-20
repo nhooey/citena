@@ -11,7 +11,8 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.set :as set]
-   [clojure.string :as string]))
+   [clojure.string :as string]
+   [medley.core :as medley]))
 
 (def ^:private disposition-keys
   [:included :omitted :rejected :superseded])
@@ -44,12 +45,6 @@
    [:work_ids :works]
    [:works :works]
    [:traces_to :all]])
-
-(defn- assoc-some
-  [m k v]
-  (if (some? v)
-    (assoc m k v)
-    m))
 
 (defn- non-empty-string?
   [x]
@@ -197,22 +192,22 @@
                             span-changed? (dissoc :quote_sha256))
          merged-hashes (merge inherited-hashes (:hashes citation))
          hashes (when (seq merged-hashes) merged-hashes)
-         anchor (cond-> {:source_id (:source_id citation)}
-                  (some? path) (assoc :path path)
-                  (some? output-scope) (assoc :output_scope output-scope)
-                  (some? container) (assoc :container container)
-                  (some? span) (assoc :span span)
-                  (some? hashes) (assoc :hashes hashes))]
+         anchor (medley/assoc-some {:source_id (:source_id citation)}
+                                   :path path
+                                   :output_scope output-scope
+                                   :container container
+                                   :span span
+                                   :hashes hashes)]
      (-> citation
-         (assoc-some :path path)
-         (assoc-some :output_scope output-scope)
-         (assoc-some :container container)
-         (assoc-some :span span)
-         (assoc-some :hashes hashes)
-         (assoc-some :witness witness)
-         (assoc-some :work_id (:work_id witness))
-         (assoc-some :work work)
-         (assoc-some :effective_policy citation-policy)
+         (medley/assoc-some :path path
+                            :output_scope output-scope
+                            :container container
+                            :span span
+                            :hashes hashes
+                            :witness witness
+                            :work_id (:work_id witness)
+                            :work work
+                            :effective_policy citation-policy)
          (assoc :anchor anchor)))))
 
 (defn- resolve-citation-with-index
@@ -727,10 +722,10 @@
                                                       :disposition disp
                                                       :source-id sid
                                                       :witness-id wid}
-                                                 src-base (cond-> {:source_id sid}
-                                                            (some? wid) (assoc :witness_id wid)
-                                                            (some? wk-id) (assoc :work_id wk-id)
-                                                            (some? w) (assoc :witness w))]
+                                                 src-base (medley/assoc-some {:source_id sid}
+                                                                             :witness_id wid
+                                                                             :work_id wk-id
+                                                                             :witness w)]
                                              (cond-> (update st :sources record-cluster-hit sid src-base hit)
                                                (some? wk-id)
                                                (update :works record-cluster-hit
@@ -750,10 +745,10 @@
                                                                     (fn [st2 sid]
                                                                       (let [entry (get sources sid)
                                                                             sw (:witness entry)
-                                                                            src-base (cond-> {:source_id sid
-                                                                                              :witness_id wid}
-                                                                                       (some? (:work_id sw)) (assoc :work_id (:work_id sw))
-                                                                                       (some? sw) (assoc :witness sw))]
+                                                                            src-base (medley/assoc-some {:source_id sid
+                                                                                                         :witness_id wid}
+                                                                                                        :work_id (:work_id sw)
+                                                                                                        :witness sw)]
                                                                         (update st2 :sources record-cluster-hit
                                                                                 sid
                                                                                 src-base
@@ -1054,25 +1049,23 @@
                                           resolved (if entry
                                                      (overlay-citation entry witness work citation)
                                                      citation)]
-                                      (cond-> {:node_id node-id
-                                               :citation_index idx
-                                               :source_id (:source_id citation)
-                                               :mode (:mode citation)}
-                                        (some? claim) (assoc :claim claim)
-                                        (some? (:disposition node)) (assoc :disposition (:disposition node))
-                                        (some? (:origin node)) (assoc :origin (:origin node))
-                                        (some? (or (:verification_status citation)
-                                                   (:verification_status node)))
-                                        (assoc :verification_status (or (:verification_status citation)
-                                                                        (:verification_status node)))
-                                        (some? (:work_id witness)) (assoc :work_id (:work_id witness))
-                                        (some? work) (assoc :work work)
-                                        (some? witness) (assoc :witness witness)
-                                        (some? (:path resolved)) (assoc :path (:path resolved))
-                                        (some? (:container resolved)) (assoc :container (:container resolved))
-                                        (some? (:span resolved)) (assoc :span (:span resolved))
-                                        (some? (:hashes resolved)) (assoc :hashes (:hashes resolved))
-                                        (some? (:notes citation)) (assoc :notes (:notes citation)))))
+                                      (medley/assoc-some {:node_id node-id
+                                                          :citation_index idx
+                                                          :source_id (:source_id citation)
+                                                          :mode (:mode citation)}
+                                                         :claim claim
+                                                         :disposition (:disposition node)
+                                                         :origin (:origin node)
+                                                         :verification_status (or (:verification_status citation)
+                                                                                  (:verification_status node))
+                                                         :work_id (:work_id witness)
+                                                         :work work
+                                                         :witness witness
+                                                         :path (:path resolved)
+                                                         :container (:container resolved)
+                                                         :span (:span resolved)
+                                                         :hashes (:hashes resolved)
+                                                         :notes (:notes citation))))
                                   (:citations node)))))
                      (sort (keys nodes)))]
      (privacy/redact-provenance {:pairs pairs} opts))))
@@ -1148,10 +1141,10 @@
                                 (when-not (or (contains? referenced-sources sid)
                                               (and (some? wid)
                                                    (contains? referenced-witnesses wid)))
-                                  (cond-> {:source_id sid}
-                                    (some? wid) (assoc :witness_id wid)
-                                    (some? (:kind w)) (assoc :kind (:kind w))
-                                    (some? w) (assoc :witness w))))))
+                                  (medley/assoc-some {:source_id sid}
+                                                     :witness_id wid
+                                                     :kind (:kind w)
+                                                     :witness w)))))
                       (sort (keys sources)))]
      (privacy/redact-provenance unused opts))))
 

@@ -11,7 +11,8 @@
    [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.utf8 :as utf8]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)
    (org.commonmark.ext.gfm.strikethrough Strikethrough StrikethroughExtension)
@@ -366,7 +367,7 @@
   [^Document doc ^bytes raw-bytes headings]
   (let [top-children (node-children doc)
         last-doc-end (alength raw-bytes)
-        heading-by-node (into {} (map (juxt :node identity) headings))
+        heading-by-node (medley/index-by :node headings)
         total-children (count top-children)]
     (into []
           (keep-indexed
@@ -456,23 +457,23 @@
                             slice-text (String. sliced StandardCharsets/UTF_8)
                             lang (when (instance? FencedCodeBlock child)
                                    (fenced-code-lang child))
-                            address (cond-> {:kind kind
-                                             :heading_path h-path
-                                             :index idx}
-                                      (some? lang) (assoc :lang lang))]
+                            address (medley/assoc-some {:kind kind
+                                                        :heading_path h-path
+                                                        :index idx}
+                                                       :lang lang)]
                         (swap! out conj
-                               (cond-> {:kind kind
-                                        :address address
-                                        :heading-path h-path
-                                        :base-slug-path b-path
-                                        :index idx
-                                        :nested? nested?
-                                        :byte-start bstart
-                                        :byte-end bend
-                                        :raw-bytes sliced
-                                        :text slice-text
-                                        :rendered-text (render-node-plain child)}
-                                 (some? lang) (assoc :lang lang))))))
+                               (medley/assoc-some {:kind kind
+                                                   :address address
+                                                   :heading-path h-path
+                                                   :base-slug-path b-path
+                                                   :index idx
+                                                   :nested? nested?
+                                                   :byte-start bstart
+                                                   :byte-end bend
+                                                   :raw-bytes sliced
+                                                   :text slice-text
+                                                   :rendered-text (render-node-plain child)}
+                                                  :lang lang)))))
                   (let [next-ancestors (if-let [entry (ancestor-entry child)]
                                          (conj ancestors entry)
                                          ancestors)]

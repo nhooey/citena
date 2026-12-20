@@ -13,6 +13,16 @@
       "hash": "sha256-WUXPjq14D3SX6G8piWPyeGgdUZrpshvpSfrFQg8F01A="
     },
     {
+      "mvn-path": "babashka/fs/0.5.35/fs-0.5.35.jar",
+      "mvn-repo": "https://repo.clojars.org/",
+      "hash": "sha256-5BiQgXaRel2Z8i6R01SOeCKIgzTSc27KM6sWJAgy1ps="
+    },
+    {
+      "mvn-path": "babashka/fs/0.5.35/fs-0.5.35.pom",
+      "mvn-repo": "https://repo.clojars.org/",
+      "hash": "sha256-0a8lTwaPO+2x1Lgwzv64OLQJLytg/YEw1QurqBmcUJk="
+    },
+    {
       "mvn-path": "borkdude/dynaload/0.3.5/dynaload-0.3.5.jar",
       "mvn-repo": "https://repo.clojars.org/",
       "hash": "sha256-CIfAzbmvzs18SW6iWKMuQ6py52bz8GMuG9D1JFyowkw="
@@ -246,6 +256,16 @@
       "mvn-path": "dev/weavejester/cljfmt/0.13.0/cljfmt-0.13.0.pom",
       "mvn-repo": "https://repo.clojars.org/",
       "hash": "sha256-M+OK7KqWzeLkgCwUlM+vQV/GKhxKYDYHbBqlJ8VtHMM="
+    },
+    {
+      "mvn-path": "dev/weavejester/medley/1.10.0/medley-1.10.0.jar",
+      "mvn-repo": "https://repo.clojars.org/",
+      "hash": "sha256-FVAABSn3ANFPlRhFHYEeE3FK3xlYtExpFRhbbwpB60A="
+    },
+    {
+      "mvn-path": "dev/weavejester/medley/1.10.0/medley-1.10.0.pom",
+      "mvn-repo": "https://repo.clojars.org/",
+      "hash": "sha256-i7tBM49ihLW1wsAUbuUbQu9M2eq0/J5r6CPXfvcO6yo="
     },
     {
       "mvn-path": "expound/expound/0.9.0/expound-0.9.0.jar",

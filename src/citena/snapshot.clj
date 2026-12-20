@@ -16,7 +16,8 @@
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
-   [citena.source-cache :as source-cache]))
+   [citena.source-cache :as source-cache]
+   [medley.core :as medley]))
 
 (def ^:private snapshot-witness-kinds
   #{:web_doc :local_cli})
@@ -106,17 +107,17 @@
                        candidate-bytes))
         cache0 (source-cache/new-cache cache-opts)
         [cache1 _] (source-cache/load-source cache0 cand-store source-id target-path source-entry)
-        base-report (cond-> {:schema_version 1
-                             :source_id source-id
-                             :outer_churn source-outer-churn
-                             :kernel_only (boolean kernel-only?)
-                             :observed_file_sha256 observed-file-sha
-                             :citations_checked citations-checked
-                             :affected_citation_ids []
-                             :results (vec results)}
-                      (some? target-path) (assoc :path target-path)
-                      (some? baseline-file-sha) (assoc :baseline_file_sha256 baseline-file-sha)
-                      (some? witness) (assoc :witness (witness-summary witness)))]
+        base-report (medley/assoc-some {:schema_version 1
+                                        :source_id source-id
+                                        :outer_churn source-outer-churn
+                                        :kernel_only (boolean kernel-only?)
+                                        :observed_file_sha256 observed-file-sha
+                                        :citations_checked citations-checked
+                                        :affected_citation_ids []
+                                        :results (vec results)}
+                                       :path target-path
+                                       :baseline_file_sha256 baseline-file-sha
+                                       :witness (when (some? witness) (witness-summary witness)))]
     (if (and (some? baseline-file-sha) (= observed-file-sha baseline-file-sha))
       (let [cache2 (source-cache/record-stat cache1 :short_circuited_file)
             report (assoc base-report
@@ -166,14 +167,14 @@
                                   (level2-kernel-digest (:value cand-l2-res) has-container?))]
             (cond
               (nil? base-kernel-sha)
-              (let [report (cond-> (assoc base-report
-                                          :verdict :kernel-changed
-                                          :raw_changed true
-                                          :kernel_changed true
-                                          :should_update true
-                                          :message "No mounted baseline snapshot kernel available for comparison"
-                                          :stats (source-cache/stats cache2))
-                             (some? cand-kernel-sha) (assoc :observed_kernel_sha256 cand-kernel-sha))]
+              (let [report (medley/assoc-some (assoc base-report
+                                                     :verdict :kernel-changed
+                                                     :raw_changed true
+                                                     :kernel_changed true
+                                                     :should_update true
+                                                     :message "No mounted baseline snapshot kernel available for comparison"
+                                                     :stats (source-cache/stats cache2))
+                                              :observed_kernel_sha256 cand-kernel-sha)]
                 (privacy/redact-provenance report {:show-private show-private}))
 
               (result/err? cand-l2-res)
@@ -419,23 +420,23 @@
                                                 [:outer-churn-only false
                                                  (and (not kernel-only?) any-report-outer?)
                                                  "Outer bytes changed while all scoped Level 2 kernels remained identical"])
-                                              report (cond-> {:schema_version 1
-                                                              :source_id source-id
-                                                              :verdict verdict
-                                                              :raw_changed raw-changed?
-                                                              :kernel_changed kernel-changed?
-                                                              :should_update should-update?
-                                                              :outer_churn effective-outer-churn
-                                                              :kernel_only kernel-only?
-                                                              :observed_file_sha256 observed-file-sha
-                                                              :citations_checked (count matching)
-                                                              :affected_citation_ids affected-ids
-                                                              :message msg
-                                                              :stats (:stats drift-report)
-                                                              :results enriched-items}
-                                                       (some? target-path) (assoc :path target-path)
-                                                       (some? baseline-file-sha) (assoc :baseline_file_sha256 baseline-file-sha)
-                                                       (some? witness) (assoc :witness (witness-summary witness)))]
+                                              report (medley/assoc-some {:schema_version 1
+                                                                         :source_id source-id
+                                                                         :verdict verdict
+                                                                         :raw_changed raw-changed?
+                                                                         :kernel_changed kernel-changed?
+                                                                         :should_update should-update?
+                                                                         :outer_churn effective-outer-churn
+                                                                         :kernel_only kernel-only?
+                                                                         :observed_file_sha256 observed-file-sha
+                                                                         :citations_checked (count matching)
+                                                                         :affected_citation_ids affected-ids
+                                                                         :message msg
+                                                                         :stats (:stats drift-report)
+                                                                         :results enriched-items}
+                                                                        :path target-path
+                                                                        :baseline_file_sha256 baseline-file-sha
+                                                                        :witness (when (some? witness) (witness-summary witness)))]
                                           (result/ok
                                            (privacy/redact-provenance report {:show-private show-private})))))))))]
                          (result/bind

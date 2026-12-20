@@ -9,7 +9,8 @@
    [citena.privacy :as privacy]
    [citena.rationale :as rationale]
    [citena.result :as result]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)))
 
@@ -469,13 +470,13 @@
                           (result/map-ok
                            (rebase-to-target-level rendered-raw node-level rebase-opts)
                            (fn [rebased]
-                             {:visible (cond-> {:id nid
-                                                :kind kind
-                                                :level node-level
-                                                :rendered rebased}
-                                         (some? (:title node)) (assoc :title (:title node))
-                                         (and include-agent-reasons? (seq inline-agent))
-                                         (assoc :agent_reasons inline-agent))
+                             {:visible (medley/assoc-some {:id nid
+                                                           :kind kind
+                                                           :level node-level
+                                                           :rendered rebased}
+                                                          :title (:title node)
+                                                          :agent_reasons (when (and include-agent-reasons? (seq inline-agent))
+                                                                           inline-agent))
                               :records (into [base-record] child-records)
                               :collapsed_ids child-collapsed
                               :omitted_by_renderer child-omitted-render
@@ -495,14 +496,14 @@
                           :collapsed_ids (conj child-collapsed nid)
                           :omitted_by_renderer child-omitted-render
                           :synth_nodes child-synth}
-                         {:visible (cond-> {:id nid
-                                            :kind :section
-                                            :level (max 1 (min 6 (long node-level)))
-                                            :rendered final-body
-                                            :children visible-children}
-                                     (some? (:title node)) (assoc :title (:title node))
-                                     (and include-agent-reasons? (seq inline-agent))
-                                     (assoc :agent_reasons inline-agent))
+                         {:visible (medley/assoc-some {:id nid
+                                                       :kind :section
+                                                       :level (max 1 (min 6 (long node-level)))
+                                                       :rendered final-body
+                                                       :children visible-children}
+                                                      :title (:title node)
+                                                      :agent_reasons (when (and include-agent-reasons? (seq inline-agent))
+                                                                       inline-agent))
                           :records (into [base-record] child-records)
                           :collapsed_ids child-collapsed
                           :omitted_by_renderer child-omitted-render
@@ -522,15 +523,15 @@
                           :collapsed_ids (conj child-collapsed nid)
                           :omitted_by_renderer child-omitted-render
                           :synth_nodes child-synth}
-                         {:visible (cond-> {:id nid
-                                            :kind :combine
-                                            :level (max 1 (min 6 (long node-level)))
-                                            :separator (or (:separator node) "\n\n")
-                                            :rendered final-body
-                                            :children visible-children}
-                                     (some? (:title node)) (assoc :title (:title node))
-                                     (and include-agent-reasons? (seq inline-agent))
-                                     (assoc :agent_reasons inline-agent))
+                         {:visible (medley/assoc-some {:id nid
+                                                       :kind :combine
+                                                       :level (max 1 (min 6 (long node-level)))
+                                                       :separator (or (:separator node) "\n\n")
+                                                       :rendered final-body
+                                                       :children visible-children}
+                                                      :title (:title node)
+                                                      :agent_reasons (when (and include-agent-reasons? (seq inline-agent))
+                                                                       inline-agent))
                           :records (into [base-record] child-records)
                           :collapsed_ids child-collapsed
                           :omitted_by_renderer child-omitted-render
@@ -582,14 +583,14 @@
                        (rebase-to-target-level locked-out body-level rebase-opts)
                        (fn [rebased]
                          (let [final-body (append-agent-reasons rebased inline-agent)]
-                           {:visible (cond-> {:id nid
-                                              :kind :synthesize
-                                              :level (max 1 (min 6 (long node-level)))
-                                              :synth_status :fresh
-                                              :rendered final-body}
-                                       (some? (:title node)) (assoc :title (:title node))
-                                       (and include-agent-reasons? (seq inline-agent))
-                                       (assoc :agent_reasons inline-agent))
+                           {:visible (medley/assoc-some {:id nid
+                                                         :kind :synthesize
+                                                         :level (max 1 (min 6 (long node-level)))
+                                                         :synth_status :fresh
+                                                         :rendered final-body}
+                                                        :title (:title node)
+                                                        :agent_reasons (when (and include-agent-reasons? (seq inline-agent))
+                                                                         inline-agent))
                             :records (into [base-record] child-records)
                             :collapsed_ids child-collapsed
                             :omitted_by_renderer child-omitted-render
@@ -616,13 +617,13 @@
                             :collapsed_ids child-collapsed
                             :omitted_by_renderer child-omitted-render
                             :synth_nodes child-synth}
-                           {:visible (cond-> {:id nid
-                                              :kind kind
-                                              :level (max 1 (min 6 (long node-level)))
-                                              :rendered final-body}
-                                       (some? (:title node)) (assoc :title (:title node))
-                                       (and include-agent-reasons? (seq inline-agent))
-                                       (assoc :agent_reasons inline-agent))
+                           {:visible (medley/assoc-some {:id nid
+                                                         :kind kind
+                                                         :level (max 1 (min 6 (long node-level)))
+                                                         :rendered final-body}
+                                                        :title (:title node)
+                                                        :agent_reasons (when (and include-agent-reasons? (seq inline-agent))
+                                                                         inline-agent))
                             :records (into [base-record] child-records)
                             :collapsed_ids child-collapsed
                             :omitted_by_renderer child-omitted-render

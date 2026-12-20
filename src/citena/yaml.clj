@@ -8,7 +8,7 @@
   (:require
    [citena.result :as result])
   (:import
-   (java.util ArrayList LinkedHashMap List Map Set)
+   (java.util ArrayList Collection LinkedHashMap List Map Set)
    (org.snakeyaml.engine.v2.api Dump DumpSettings Load LoadSettings)
    (org.snakeyaml.engine.v2.api.lowlevel Parse)
    (org.snakeyaml.engine.v2.common FlowStyle)
@@ -242,24 +242,13 @@
                  (recur (rest rem))))
              (result/ok lhm))))))
 
-    (set? value)
-    (result/map-ok
-     (result/collect
-      (map-indexed (fn [i item] (prepare-for-dump item (conj path i)))
-                   (sort-by pr-str value)))
-     (fn [items]
-       (let [al (ArrayList. (count items))]
-         (doseq [item items] (.add al item))
-         al)))
-
-    (sequential? value)
-    (result/map-ok
-     (result/collect
-      (map-indexed (fn [i item] (prepare-for-dump item (conj path i))) value))
-     (fn [items]
-       (let [al (ArrayList. (count items))]
-         (doseq [item items] (.add al item))
-         al)))
+    (or (set? value) (sequential? value))
+    (let [xs (if (set? value) (sort-by pr-str value) value)]
+      (result/map-ok
+       (result/collect
+        (map-indexed (fn [i item] (prepare-for-dump item (conj path i))) xs))
+       (fn [items]
+         (ArrayList. ^Collection items))))
 
     :else
     (result/err :yaml/emit-error

@@ -16,7 +16,8 @@
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)
    (org.bitbucket.cowwoc.diffmatchpatch DiffMatchPatch DiffMatchPatch$Diff DiffMatchPatch$Operation)))
@@ -144,11 +145,11 @@
         total-hits (count-occurrences text candidate-quote)
         occ (when (> total-hits 1)
               (occurrence-index-of text candidate-quote match-idx))]
-    (cond-> {:exact candidate-quote
-             :match_mode match-mode}
-      (seq prefix) (assoc :prefix prefix)
-      (seq suffix) (assoc :suffix suffix)
-      (some? occ) (assoc :occurrence occ))))
+    (medley/assoc-some {:exact candidate-quote
+                        :match_mode match-mode}
+                       :prefix (when (seq prefix) prefix)
+                       :suffix (when (seq suffix) suffix)
+                       :occurrence occ)))
 
 (defn- evaluate-candidate
   [threshold explicit-distance raw-bytes file-sha label pattern match-mode witness show-private container-node ^String search-text ignore-span-counts]
@@ -250,12 +251,11 @@
                           (some? (:base-profiles opts))
                           (some? (:check_policy anchor-spec)))
                       (policy/resolve-effective-policy
-                       (cond-> {:profiles (:profiles opts)
-                                :base-profiles (:base-profiles opts)
-                                :source-entry (:source-entry opts)
-                                :citation anchor-spec}
-                         (some? max-ignore-span-chars)
-                         (assoc :max-ignore-span-chars max-ignore-span-chars)))
+                       (medley/assoc-some {:profiles (:profiles opts)
+                                           :base-profiles (:base-profiles opts)
+                                           :source-entry (:source-entry opts)
+                                           :citation anchor-spec}
+                                          :max-ignore-span-chars max-ignore-span-chars))
 
                       :else
                       (result/ok nil))]

@@ -23,12 +23,18 @@
 (def ^:private hex-format
   (HexFormat/of))
 
+(defn format-sha256-digest
+  "Formats a raw 32-byte SHA-256 digest byte array as
+  `\"sha256:<64 lowercase hex>\"`."
+  [^bytes digest-bytes]
+  (str "sha256:" (.formatHex ^HexFormat hex-format digest-bytes)))
+
 (defn sha256-bytes
   "Returns `\"sha256:<64 lowercase hex>\"` over raw byte array `bs`."
   [^bytes bs]
   (let [digest (MessageDigest/getInstance "SHA-256")]
     (.update digest bs)
-    (str "sha256:" (.formatHex ^HexFormat hex-format (.digest digest)))))
+    (format-sha256-digest (.digest digest))))
 
 (defn sha256-string
   "Returns `\"sha256:<64 lowercase hex>\"` over UTF-8 bytes of `s`."

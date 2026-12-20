@@ -9,7 +9,8 @@
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.schema :as schema]
-   [clojure.string :as string]))
+   [clojure.string :as string]
+   [medley.core :as medley]))
 
 (def volatile-sentinel
   "Fixed canonical visible sentinel substituted for bounded `ignore_spans`
@@ -31,57 +32,19 @@
     (keyword? k) (name k)
     :else (str k)))
 
-(defn- normalize-kw
-  [v]
-  (cond
-    (keyword? v) v
-    (string? v) (keyword v)
-    :else v))
-
-(defn- dedup-preserving-order
-  [coll]
-  (loop [xs coll
-         seen #{}
-         acc []]
-    (if-let [x (first xs)]
-      (if (contains? seen x)
-        (recur (rest xs) seen acc)
-        (recur (rest xs) (conj seen x) (conj acc x)))
-      acc)))
-
-(defn- normalize-ignore-span
-  [span]
-  (if-not (map? span)
-    span
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (if (string? k) (keyword k) k) v))
-               {}
-               span)))
+(def ^:private policy-layer-keys
+  [:extends :outer_churn :html_exclude :html_exclude_extra :ignore_spans])
 
 (defn normalize-policy-layer
   "Normalizes a sparse `CheckPolicy` or `SourceProfile` map into canonical
   keyword-keyed form."
   [m]
   (when (map? m)
-    (let [kw-map (reduce-kv (fn [acc k v]
-                              (assoc acc (if (string? k) (keyword k) k) v))
-                            {}
-                            m)]
-      (cond-> {}
-        (contains? kw-map :extends)
-        (assoc :extends (:extends kw-map))
-
-        (and (contains? kw-map :outer_churn) (some? (:outer_churn kw-map)))
-        (assoc :outer_churn (normalize-kw (:outer_churn kw-map)))
-
-        (and (contains? kw-map :html_exclude) (some? (:html_exclude kw-map)))
-        (assoc :html_exclude (vec (:html_exclude kw-map)))
-
-        (and (contains? kw-map :html_exclude_extra) (some? (:html_exclude_extra kw-map)))
-        (assoc :html_exclude_extra (vec (:html_exclude_extra kw-map)))
-
-        (and (contains? kw-map :ignore_spans) (some? (:ignore_spans kw-map)))
-        (assoc :ignore_spans (mapv normalize-ignore-span (:ignore_spans kw-map)))))))
+    (let [decoded (select-keys (schema/decode :citena/SourceProfile m) policy-layer-keys)]
+      (cond-> (-> (medley/remove-vals nil? (dissoc decoded :extends))
+                  (medley/update-existing :html_exclude vec)
+                  (medley/update-existing :html_exclude_extra vec))
+        (contains? decoded :extends) (assoc :extends (:extends decoded))))))
 
 (defn normalize-profile-map
   "Normalizes a map of profile names (string or keyword keys) to normalized
@@ -89,10 +52,9 @@
   [profiles]
   (if-not (map? profiles)
     {}
-    (reduce-kv (fn [acc k v]
-                 (assoc acc (key->str k) (normalize-policy-layer v)))
-               {}
-               profiles)))
+    (-> profiles
+        (update-keys key->str)
+        (update-vals normalize-policy-layer))))
 
 (defn shipped-profiles
   "Returns the normalized baseline volatility profiles loaded from
@@ -118,10 +80,10 @@
                        (assoc acc :outer_churn (:outer_churn layer))
                        acc)
           with-replace (if (contains? layer :html_exclude)
-                         (assoc with-outer :html_exclude (dedup-preserving-order (:html_exclude layer)))
+                         (assoc with-outer :html_exclude (into [] (distinct) (:html_exclude layer)))
                          with-outer)
           with-extra (if (seq (:html_exclude_extra layer))
-                       (update with-replace :html_exclude #(dedup-preserving-order (concat % (:html_exclude_extra layer))))
+                       (update with-replace :html_exclude #(into [] (distinct) (concat % (:html_exclude_extra layer))))
                        with-replace)]
       (if (contains? layer :ignore_spans)
         (assoc with-extra :ignore_spans (vec (:ignore_spans layer)))
@@ -177,20 +139,6 @@
             (recur (rest remaining) visited' cycles')))
         (vec (sort cycles))))))
 
-(defn- normalize-raw-policy-for-schema
-  [raw]
-  (if-not (map? raw)
-    raw
-    (reduce-kv (fn [acc k v]
-                 (let [nk (if (string? k) (keyword k) k)]
-                   (assoc acc nk
-                          (cond
-                            (and (= nk :outer_churn) (string? v)) (keyword v)
-                            (and (= nk :ignore_spans) (vector? v)) (mapv normalize-ignore-span v)
-                            :else v))))
-               {}
-               raw)))
-
 (defn validate-ignore-spans-bounds
   "Validates that every rule in `ignore-spans` declaring `:max_chars` does not
   exceed `max-limit` (`limits.max_ignore_span_chars`), returning a vector of
@@ -217,7 +165,7 @@
     (into []
           (mapcat (fn [pid]
                     (let [raw-prof (get profiles-map pid)
-                          norm-prof (normalize-raw-policy-for-schema raw-prof)
+                          norm-prof (schema/decode :citena/SourceProfile raw-prof)
                           res (schema/validate :citena/SourceProfile norm-prof)]
                       (if (result/err? res)
                         (:errors (result/map-error-path res [:profiles (key->str pid)]))
@@ -347,7 +295,7 @@
   [raw-policy error-path max-limit]
   (if (nil? raw-policy)
     (result/ok nil)
-    (let [norm (normalize-raw-policy-for-schema raw-policy)
+    (let [norm (schema/decode :citena/CheckPolicy raw-policy)
           res (schema/validate :citena/CheckPolicy norm)]
       (if (result/err? res)
         (result/map-error-path res error-path)
@@ -406,7 +354,7 @@
     (let [inherit? (not (false? (:inherit_exclude container)))
           policy-excludes (if inherit? (:html_exclude effective-policy) [])
           local-excludes (or (:exclude container) [])
-          merged (dedup-preserving-order (concat policy-excludes local-excludes))]
+          merged (into [] (distinct) (concat policy-excludes local-excludes))]
       (if (seq merged)
         (assoc container :exclude merged)
         (dissoc container :exclude)))))
@@ -576,7 +524,7 @@
 
      :else
      (let [max-limit (max-ignore-span-chars (:max-ignore-span-chars opts))
-           norm-rules (mapv normalize-ignore-span ignore-spans)
+           norm-rules (mapv #(schema/decode :citena/IgnoreSpan %) ignore-spans)
            schema-errs (into []
                              (mapcat (fn [[idx rule]]
                                        (let [res (schema/validate :citena/IgnoreSpan rule)]

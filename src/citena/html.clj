@@ -10,7 +10,8 @@
    [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.utf8 :as utf8]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
    (java.io IOException)
    (java.nio.charset StandardCharsets)
@@ -26,7 +27,7 @@
    (org.jsoup Jsoup)
    (org.jsoup.nodes Comment DataNode Document DocumentType Element Node TextNode XmlDeclaration)
    (org.jsoup.parser Parser)
-   (org.jsoup.select Evaluator QueryParser Selector$SelectorParseException)))
+   (org.jsoup.select Evaluator NodeFilter NodeFilter$FilterResult QueryParser Selector$SelectorParseException)))
 
 (def non-content-tags
   "HTML element tags always stripped alongside HTML comments before plain-text
@@ -207,14 +208,11 @@
                          (str "Invalid CSS selector " (pr-str selector) ": " (.getMessage ex))
                          error-path))))))))
 
-(defn- count-dom-nodes
-  [^Node root]
-  (loop [stack [root]
-         total 0]
-    (if-let [^Node node (peek stack)]
-      (let [children (.childNodes node)]
-        (recur (into (pop stack) children) (inc total)))
-      total)))
+(defn- exceeds-dom-node-limit?
+  [^Node root node-limit]
+  (when (some? node-limit)
+    (let [limit (long node-limit)]
+      (> (-> root .nodeStream (.limit (inc limit)) .count) limit))))
 
 (defn- parse-html-document
   [doc-input {:keys [max-file-bytes max-ast-nodes]}]
@@ -229,9 +227,8 @@
         (fn [^String html-str]
           (let [parser (doto (Parser/htmlParser)
                          (.setTrackPosition true))
-                ^Document doc (Jsoup/parse html-str "" parser)
-                node-count (count-dom-nodes doc)]
-            (if (and (some? node-limit) (> node-count (long node-limit)))
+                ^Document doc (Jsoup/parse html-str "" parser)]
+            (if (exceeds-dom-node-limit? doc node-limit)
               (result/err :html/ast-too-large
                           (str "Parsed HTML DOM exceeds max_ast_nodes limit of " node-limit)
                           [:container])
@@ -542,39 +539,29 @@
   [^Element el]
   (string/join "\n\n" (collect-blocks-from-nodes [el])))
 
-(defn- collect-comments-and-non-content
-  "Collects all non-content descendant elements (`<script>`, `<style>`,
-  `<noscript>`, `<template>`) and HTML comment nodes strictly inside `root`."
-  [^Element root]
-  (let [to-remove (ArrayList.)]
-    (loop [stack (vec (.childNodes root))]
-      (if-let [^Node node (peek stack)]
-        (let [rest-stack (pop stack)]
-          (cond
-            (or (instance? Comment node)
-                (instance? XmlDeclaration node)
-                (instance? DocumentType node))
-            (do
-              (.add to-remove node)
-              (recur rest-stack))
-
-            (instance? Element node)
-            (if (contains? non-content-tags (.normalName ^Element node))
-              (do
-                (.add to-remove node)
-                (recur rest-stack))
-              (recur (into rest-stack (.childNodes node))))
-
-            :else
-            (recur rest-stack)))
-        to-remove))))
+(def ^:private ^NodeFilter non-content-filter
+  "Reusable `jsoup` `NodeFilter` removing non-content descendant elements
+  (`<script>`, `<style>`, `<noscript>`, `<template>`) and HTML comment,
+  XML declaration, and doctype nodes strictly inside a cloned root (`depth > 0`)."
+  (reify NodeFilter
+    (head [_ node depth]
+      (if (and (pos? depth)
+               (or (instance? Comment node)
+                   (instance? XmlDeclaration node)
+                   (instance? DocumentType node)
+                   (and (instance? Element node)
+                        (contains? non-content-tags (.normalName ^Element node)))))
+        NodeFilter$FilterResult/REMOVE
+        NodeFilter$FilterResult/CONTINUE))
+    (tail [_ _ _]
+      NodeFilter$FilterResult/CONTINUE)))
 
 (defn- prune-and-extract
   "Clones `selected-el`, checks that no `exclude` selector matches the selected
-  root itself, collects all default non-content nodes and `exclude`-matched
-  descendants against the intact cloned subtree before detaching
-  (order-independent across sibling selectors), and runs the normative HTML
-  plain-text walker."
+  root itself, collects all `exclude`-matched descendants against the intact
+  cloned subtree before detaching (order-independent across sibling selectors),
+  strips default non-content nodes via `non-content-filter`, and runs the
+  normative HTML plain-text walker."
   [^Element selected-el exclude-specs]
   (let [^Element cloned (.clone selected-el)
         root-hit (some (fn [{:keys [selector ^Evaluator evaluator]}]
@@ -586,8 +573,7 @@
                   (str "HTML exclude selector matched the selected container root element itself: "
                        (pr-str root-hit))
                   [:container :exclude])
-      (let [default-removals (collect-comments-and-non-content cloned)
-            ;; Collect all exclude matches against the intact cloned subtree
+      (let [;; Collect all exclude matches against the intact cloned subtree
             ;; before detaching anything so sibling selector order cannot matter.
             exclude-results (mapv (fn [{:keys [selector ^Evaluator evaluator]}]
                                     (let [matched (.select cloned evaluator)]
@@ -595,13 +581,11 @@
                                        :matches (.size matched)
                                        :elements matched}))
                                   exclude-specs)]
-        (doseq [^Node n default-removals]
-          (when (.hasParent n)
-            (.remove n)))
         (doseq [{:keys [elements]} exclude-results
                 ^Element el elements]
           (when (.hasParent el)
             (.remove el)))
+        (.filter cloned non-content-filter)
         (let [rendered (render-element-plain-text cloned)
               exclude-counts (mapv #(select-keys % [:selector :matches]) exclude-results)]
           (if (string/blank? rendered)
@@ -683,6 +667,16 @@
      :text rendered-text
      :rendered-text rendered-text}))
 
+(defn- extract-matched-element
+  [^Element el sel-str excl-strs resolved-occ explicit-occ total inherit-exclude
+   exclude-specs ^ints byte-table ^bytes raw-bytes]
+  (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
+    (result/map-ok
+     (prune-and-extract el exclude-specs)
+     (fn [{:keys [rendered-text exclude-counts]}]
+       (build-container-node sel-str excl-strs resolved-occ explicit-occ total
+                             inherit-exclude b-start b-end rendered-text exclude-counts)))))
+
 (defn inspect-containers
   "Parses `doc-input` offline as HTML5, validates `selector` and `exclude`
   against the standard CSS subset, and inspects every matched element
@@ -706,24 +700,23 @@
                (mapv (fn [zero-idx]
                        (let [^Element el (.get matches (int zero-idx))
                              occ (inc zero-idx)
-                             [b-start b-end] (element-byte-bounds el byte-table raw-bytes)
-                             pruned (prune-and-extract el exclude-specs)]
-                         (if (result/ok? pruned)
-                           (let [{:keys [rendered-text exclude-counts]} (:value pruned)]
-                             (assoc (build-container-node sel-str excl-strs occ (when (> total 1) occ) total
-                                                          inherit-exclude
-                                                          b-start b-end rendered-text exclude-counts)
-                                    :valid? true))
-                           {:kind :html_element
-                            :address (canonical-address sel-str excl-strs (when (> total 1) occ) total inherit-exclude)
-                            :selector sel-str
-                            :exclude excl-strs
-                            :occurrence occ
-                            :match-count total
-                            :byte-start b-start
-                            :byte-end b-end
-                            :valid? false
-                            :error (first (:errors pruned))})))
+                             explicit-occ (when (> total 1) occ)
+                             extracted (extract-matched-element el sel-str excl-strs occ explicit-occ
+                                                                total inherit-exclude exclude-specs
+                                                                byte-table raw-bytes)]
+                         (if (result/ok? extracted)
+                           (assoc (:value extracted) :valid? true)
+                           (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
+                             {:kind :html_element
+                              :address (canonical-address sel-str excl-strs explicit-occ total inherit-exclude)
+                              :selector sel-str
+                              :exclude excl-strs
+                              :occurrence occ
+                              :match-count total
+                              :byte-start b-start
+                              :byte-end b-end
+                              :valid? false
+                              :error (first (:errors extracted))}))))
                      (range total))]
            (result/ok {:selector sel-str
                        :exclude excl-strs
@@ -746,14 +739,9 @@
 
       (some? occurrence)
       (if (<= 1 occurrence total)
-        (let [^Element el (.get matches (int (dec occurrence)))
-              [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-          (result/map-ok
-           (prune-and-extract el exclude-specs)
-           (fn [{:keys [rendered-text exclude-counts]}]
-             (build-container-node sel-str excl-strs occurrence occurrence total
-                                   inherit-exclude
-                                   b-start b-end rendered-text exclude-counts))))
+        (extract-matched-element (.get matches (int (dec occurrence)))
+                                 sel-str excl-strs occurrence occurrence total
+                                 inherit-exclude exclude-specs byte-table raw-bytes)
         (result/err :anchor/missing-container
                     (str "HTML container occurrence " occurrence " out of range (found " total ")")
                     [:container :occurrence]))
@@ -767,10 +755,10 @@
                           pruned (prune-and-extract el exclude-specs)
                           preview (when (result/ok? pruned)
                                     (utf8/surrogate-safe-preview (:rendered-text (:value pruned)) 120))]
-                      (cond-> {:occurrence occ
-                               :byte_start b-start
-                               :byte_end b-end}
-                        (some? preview) (assoc :preview preview))))
+                      (medley/assoc-some {:occurrence occ
+                                          :byte_start b-start
+                                          :byte_end b-end}
+                                         :preview preview)))
                   (range total))]
         (result/errors
          [(assoc (result/error :anchor/ambiguous-container
@@ -780,14 +768,9 @@
                  :candidates candidates)]))
 
       :else
-      (let [^Element el (.get matches 0)
-            [b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-        (result/map-ok
-         (prune-and-extract el exclude-specs)
-         (fn [{:keys [rendered-text exclude-counts]}]
-           (build-container-node sel-str excl-strs 1 nil total
-                                 inherit-exclude
-                                 b-start b-end rendered-text exclude-counts)))))))
+      (extract-matched-element (.get matches 0)
+                               sel-str excl-strs 1 nil total
+                               inherit-exclude exclude-specs byte-table raw-bytes))))
 
 (defn resolve-container-from-doc
   "Resolves a single unambiguous `:html_element` container from an already-parsed
@@ -821,9 +804,7 @@
   [{:keys [^Document doc]}]
   (let [^Element root (or (.body doc) doc)
         ^Element cloned (.clone root)]
-    (doseq [^Node n (collect-comments-and-non-content cloned)]
-      (when (.hasParent n)
-        (.remove n)))
+    (.filter cloned non-content-filter)
     (render-element-plain-text cloned)))
 
 (defn render-document-text

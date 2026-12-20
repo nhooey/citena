@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - unanchored-witness-drift-classification
 touches:

@@ -7,7 +7,10 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.string :as string]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [clojure.test.check.clojure-test :refer [defspec]]
+   [clojure.test.check.generators :as gen]
+   [clojure.test.check.properties :as prop]))
 
 (def ^:private base-doc
   (str "# Guide\n\n"
@@ -382,3 +385,263 @@
                            (set))]
     (is (not (contains? required-syms 'citena.recovery)))
     (is (not (some #(string/includes? % "diffmatchpatch") imported-syms)))))
+
+(deftest unanchored-non-local-witness-classification-test
+  (let [sources {"src-web" {:witness {:witness_id "w-web"
+                                      :kind :web_doc
+                                      :url "https://example.org/spec"}}
+                 "src-cli" {:witness {:witness_id "w-cli"
+                                      :kind :local_cli
+                                      :command ["tool" "--help"]}}
+                 "src-exp" {:witness {:witness_id "w-exp"
+                                      :kind :experiment
+                                      :experiment_id "exp-1"
+                                      :observed_at "2026-04-01"}}
+                 "src-bib" {:witness {:witness_id "w-bib"
+                                      :kind :bibliographic
+                                      :title "Design Handbook"}}
+                 "src-git" {:witness {:witness_id "w-git"
+                                      :kind :git_span
+                                      :repo "https://example.org/repo.git"
+                                      :rev "0123456789abcdef"
+                                      :path "docs/guide.md"}}
+                 "src-local" {:witness {:witness_id "w-local"
+                                        :kind :local_file
+                                        :path "notes/local.md"}}}
+        unanchored-cits [{:citation_id "c-web" :source_id "src-web" :mode :cite}
+                         {:citation_id "c-cli" :source_id "src-cli" :mode :cite}
+                         {:citation_id "c-exp" :source_id "src-exp" :mode :cite}
+                         {:citation_id "c-bib" :source_id "src-bib" :mode :cite}]]
+    (testing "unanchored non-local witnesses classify as :unanchored with :failed false even under --strict"
+      (let [report (drift/evaluate-drift unanchored-cits
+                                         {:sources sources
+                                          :strict? true
+                                          :source-store nil})
+            by-id (into {} (map (juxt :citation_id identity)) (:results report))]
+        (is (result/ok? (schema/validate :citena/DriftReport report)))
+        (is (= 4 (get-in report [:summary :total])))
+        (is (= 4 (get-in report [:summary :unanchored])))
+        (is (= 0 (get-in report [:summary :failed])))
+        (is (= :unanchored (:status (get by-id "c-web"))))
+        (is (= :no-local-snapshot (:reason (get by-id "c-web"))))
+        (is (false? (:failed (get by-id "c-web"))))
+        (is (= :unanchored (:status (get by-id "c-cli"))))
+        (is (= :no-local-snapshot (:reason (get by-id "c-cli"))))
+        (is (= :unanchored (:status (get by-id "c-exp"))))
+        (is (= :unanchored-witness (:reason (get by-id "c-exp"))))
+        (is (= :unanchored (:status (get by-id "c-bib"))))
+        (is (= :unanchored-witness (:reason (get by-id "c-bib"))))))
+
+    (testing "opting :unanchored into :fail-on marks unanchored items as failed"
+      (let [report (drift/evaluate-drift unanchored-cits
+                                         {:sources sources
+                                          :strict? false
+                                          :fail-on [:quote-drift :unanchored]
+                                          :source-store nil})]
+        (is (= 4 (get-in report [:summary :unanchored])))
+        (is (= 4 (get-in report [:summary :failed])))
+        (is (every? :failed (:results report)))
+        (is (result/ok? (schema/validate :citena/DriftReport report)))))
+
+    (testing "missing git_span, local_file, and anchored web_doc citations still fail as quote-drift / missing-file"
+      (let [span {:exact "pinned quote" :match_mode :raw_markdown}
+            hashes (pin-anchor base-doc nil span)
+            anchored-cits [{:citation_id "c-git" :source_id "src-git" :span span :hashes hashes}
+                           {:citation_id "c-local" :source_id "src-local" :span span :hashes hashes}
+                           {:citation_id "c-web-anchored" :source_id "src-web" :path "snap.md" :span span :hashes hashes}]
+            report (drift/evaluate-drift anchored-cits
+                                         {:sources sources
+                                          :strict? false
+                                          :source-store nil})]
+        (is (= 3 (get-in report [:summary :quote-drift])))
+        (is (= 0 (get-in report [:summary :unanchored])))
+        (is (= 3 (get-in report [:summary :failed])))
+        (is (every? #(and (= :quote-drift (:status %))
+                          (= :missing-file (:reason %))
+                          (true? (:failed %)))
+                    (:results report)))))))
+
+(deftest offline-web-and-cli-snapshot-drift-test
+  (let [container {:kind :paragraph :heading_path ["guide"] :index 0}
+        span {:exact "pinned quote" :match_mode :raw_markdown}
+        pinned (pin-anchor base-doc container span)
+        base-sha (hash/sha256-string base-doc)
+        churned-doc (str "<!-- Updated 2m ago -->\n\n" base-doc "\nFooter cookie banner.\n")
+        context-doc (string/replace base-doc "First line of prose" "Revised intro line")
+        quote-doc (string/replace base-doc "pinned quote" "altered quote")
+        cli-stdout "feature_a  beta   enabled\nfeature_b  stable disabled\n"
+        cli-sha (hash/sha256-string cli-stdout)
+        cli-churned (str "header banner\n" cli-stdout)
+        cli-span {:exact "feature_a  beta" :match_mode :raw_markdown}
+        cli-hashes (pin-anchor cli-stdout nil cli-span)
+        sources {"web-anchored" {:path "snapshots/guide.md"
+                                 :witness {:witness_id "w-web-1"
+                                           :kind :web_doc
+                                           :url "https://example.org/guide"
+                                           :snapshot_sha256 base-sha
+                                           :etag "\"v1\""
+                                           :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}}
+                 "web-snap-only" {:path "snapshots/guide.md"
+                                  :witness {:witness_id "w-web-2"
+                                            :kind :web_doc
+                                            :url "https://example.org/guide"
+                                            :snapshot_sha256 base-sha}}
+                 "web-no-digest" {:path "snapshots/guide.md"
+                                  :witness {:witness_id "w-web-3"
+                                            :kind :web_doc
+                                            :url "https://example.org/guide"}}
+                 "cli-anchored" {:path "snapshots/cli.txt"
+                                 :witness {:witness_id "w-cli-1"
+                                           :kind :local_cli
+                                           :command ["tool" "features" "list"]
+                                           :snapshot_sha256 cli-sha}}
+                 "cli-snap-only" {:path "snapshots/cli.txt"
+                                  :witness {:witness_id "w-cli-2"
+                                            :kind :local_cli
+                                            :command ["tool" "features" "list"]
+                                            :snapshot_sha256 cli-sha}}
+                 "web-private" {:path "private/internal-doc.md"
+                                :witness {:witness_id "w-web-priv"
+                                          :kind :web_doc
+                                          :url "https://internal.example/doc"
+                                          :private true
+                                          :snapshot_sha256 base-sha}}}
+        anchored-web-cit {:source_id "web-anchored" :container container :span span :hashes pinned}
+        anchored-cli-cit {:source_id "cli-anchored" :span cli-span :hashes cli-hashes}]
+
+    (testing "anchored mounted web_doc snapshot evaluates 4-state drift with ambient-update on outer chrome churn"
+      (let [border-span {:start "with the " :end " here." :match_mode :raw_markdown}
+            border-pinned (pin-anchor base-doc container border-span)
+            border-cit {:source_id "web-anchored" :container container :span border-span :hashes border-pinned}
+            fresh (drift/evaluate-drift [anchored-web-cit]
+                                        {:sources sources :strict? true :source-store (constantly base-doc)})
+            ambient (drift/evaluate-drift [anchored-web-cit]
+                                          {:sources sources :strict? true :source-store (constantly churned-doc)})
+            ambient-fail (drift/evaluate-drift [anchored-web-cit]
+                                               {:sources sources
+                                                :fail-on [:quote-drift :ambient-update]
+                                                :source-store (constantly churned-doc)})
+            ctx (drift/evaluate-drift [anchored-web-cit]
+                                      {:sources sources :strict? true :source-store (constantly context-doc)})
+            quote-d (drift/evaluate-drift [anchored-web-cit]
+                                          {:sources sources :strict? false :source-store (constantly quote-doc)})
+            border-quote-d (drift/evaluate-drift [border-cit]
+                                                 {:sources sources :strict? false :source-store (constantly quote-doc)})]
+        (is (= :fresh (get-in fresh [:results 0 :status])))
+        (is (= :unchanged (get-in fresh [:results 0 :reason])))
+        (is (false? (get-in fresh [:results 0 :failed])))
+        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (false? (get-in ambient [:results 0 :failed])))
+        (is (= :ambient-update (get-in ambient-fail [:results 0 :status])))
+        (is (true? (get-in ambient-fail [:results 0 :failed])))
+        (is (= :context-drift (get-in ctx [:results 0 :status])))
+        (is (= :semantic-edit (get-in ctx [:results 0 :reason])))
+        (is (true? (get-in ctx [:results 0 :failed])))
+        (is (= :quote-drift (get-in quote-d [:results 0 :status])))
+        (is (= :missing-span (get-in quote-d [:results 0 :reason])))
+        (is (true? (get-in quote-d [:results 0 :failed])))
+        (is (= :quote-drift (get-in border-quote-d [:results 0 :status])))
+        (is (= :quote-changed (get-in border-quote-d [:results 0 :reason])))
+        (is (true? (get-in border-quote-d [:results 0 :failed])))))
+
+    (testing "anchored mounted snapshot folds witness.snapshot_sha256 into Level 1 file-match?"
+      (let [pinned-to-churned (pin-anchor churned-doc container span)
+            cit {:source_id "web-anchored" :container container :span span :hashes pinned-to-churned}
+            report (drift/evaluate-drift [cit]
+                                         {:sources sources :strict? true :source-store (constantly churned-doc)})]
+        ;; hashes.file_sha256 matches churned-doc, but witness.snapshot_sha256 holds base-sha -> ambient-update
+        (is (= :ambient-update (get-in report [:results 0 :status])))
+        (is (= :ambient-edit (get-in report [:results 0 :reason])))
+        (is (false? (get-in report [:results 0 :failed])))))
+
+    (testing "anchored mounted local_cli whole-file snapshot preserves ambient-update on unrelated output lines"
+      (let [fresh (drift/evaluate-drift [anchored-cli-cit]
+                                        {:sources sources :strict? true :source-store (constantly cli-stdout)})
+            ambient (drift/evaluate-drift [anchored-cli-cit]
+                                          {:sources sources :strict? true :source-store (constantly cli-churned)})]
+        (is (= :fresh (get-in fresh [:results 0 :status])))
+        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (false? (get-in ambient [:results 0 :failed])))))
+
+    (testing "unanchored snapshot-only witnesses verify raw bytes against snapshot_sha256"
+      (let [web-ok (drift/evaluate-drift [{:source_id "web-snap-only" :mode :cite}]
+                                         {:sources sources :strict? true :source-store (constantly base-doc)})
+            web-bad (drift/evaluate-drift [{:source_id "web-snap-only" :mode :cite}]
+                                          {:sources sources :strict? false :source-store (constantly churned-doc)})
+            cli-ok (drift/evaluate-drift [{:source_id "cli-snap-only" :mode :cite}]
+                                         {:sources sources :strict? true :source-store (constantly cli-stdout)})
+            cli-bad (drift/evaluate-drift [{:source_id "cli-snap-only" :mode :cite}]
+                                          {:sources sources :strict? false :source-store (constantly cli-churned)})]
+        (is (= :fresh (get-in web-ok [:results 0 :status])))
+        (is (= :unchanged (get-in web-ok [:results 0 :reason])))
+        (is (false? (get-in web-ok [:results 0 :failed])))
+        (is (= :quote-drift (get-in web-bad [:results 0 :status])))
+        (is (= :snapshot-mismatch (get-in web-bad [:results 0 :reason])))
+        (is (true? (get-in web-bad [:results 0 :failed])))
+        (is (= :fresh (get-in cli-ok [:results 0 :status])))
+        (is (= :quote-drift (get-in cli-bad [:results 0 :status])))
+        (is (= :snapshot-mismatch (get-in cli-bad [:results 0 :reason])))
+        (is (true? (get-in cli-bad [:results 0 :failed])))
+        (is (result/ok? (schema/validate :citena/DriftReport web-bad)))))
+
+    (testing "mounted snapshot with neither snapshot_sha256 nor anchor hashes stays :unanchored"
+      (let [report (drift/evaluate-drift [{:source_id "web-no-digest" :mode :cite}]
+                                         {:sources sources :strict? true :source-store (constantly base-doc)})]
+        (is (= :unanchored (get-in report [:results 0 :status])))
+        (is (= :unanchored-witness (get-in report [:results 0 :reason])))
+        (is (false? (get-in report [:results 0 :failed])))))
+
+    (testing "malformed partial anchors fail deterministically as quote-drift / invalid-anchor"
+      (doseq [partial-cit [{:source_id "web-snap-only" :container container}
+                           {:source_id "web-snap-only" :span span}
+                           {:source_id "web-snap-only" :hashes pinned}
+                           {:source_id "web-snap-only" :container container :span span}]]
+        (let [mounted (drift/evaluate-drift [partial-cit]
+                                            {:sources sources :source-store (constantly base-doc)})
+              unmounted (drift/evaluate-drift [partial-cit]
+                                              {:sources sources :source-store nil})]
+          (is (= :quote-drift (get-in mounted [:results 0 :status])) (pr-str partial-cit))
+          (is (= :invalid-anchor (get-in mounted [:results 0 :reason])) (pr-str partial-cit))
+          (is (= :quote-drift (get-in unmounted [:results 0 :status])) (pr-str partial-cit))
+          (is (= :invalid-anchor (get-in unmounted [:results 0 :reason])) (pr-str partial-cit)))))
+
+    (testing "private web_doc snapshot redacts :path in drift items on mismatch and when unanchored"
+      (let [path-placeholder (:redacted_path_placeholder (defaults/section :privacy))
+            mismatch (drift/evaluate-drift [{:source_id "web-private" :mode :cite}]
+                                           {:sources sources :source-store (constantly churned-doc)})
+            unmounted (drift/evaluate-drift [{:source_id "web-private" :mode :cite}]
+                                            {:sources sources :source-store nil})]
+        (is (= path-placeholder (get-in mismatch [:results 0 :path])))
+        (is (true? (get-in mismatch [:results 0 :redacted])))
+        (is (not (string/includes? (pr-str mismatch) "private/internal-doc.md")))
+        (is (= path-placeholder (get-in unmounted [:results 0 :path])))
+        (is (true? (get-in unmounted [:results 0 :redacted])))
+        (is (not (string/includes? (pr-str unmounted) "private/internal-doc.md")))))))
+
+(defspec anchored-truth-table-and-unanchored-fail-on-properties 50
+  (prop/for-all [f gen/boolean
+                 ce gen/boolean
+                 cn gen/boolean
+                 q gen/boolean
+                 strict? gen/boolean
+                 non-local-kind (gen/elements [:web_doc :local_cli :experiment :bibliographic])
+                 fail-on-unanchored? gen/boolean]
+                (let [{:keys [status]} (drift/classify-hashes f ce cn q)
+                      w (case non-local-kind
+                          :web_doc {:witness_id "w" :kind :web_doc :url "https://example.org/p"}
+                          :local_cli {:witness_id "w" :kind :local_cli :command ["true"]}
+                          :experiment {:witness_id "w" :kind :experiment :experiment_id "e1" :observed_at "2026-04-01"}
+                          :bibliographic {:witness_id "w" :kind :bibliographic :title "Book"})
+                      fail-on (if fail-on-unanchored? [:quote-drift :unanchored] [:quote-drift])
+                      rep (drift/evaluate-drift [{:source_id "s" :mode :cite}]
+                                                {:sources {"s" {:witness w}}
+                                                 :strict? strict?
+                                                 :fail-on fail-on
+                                                 :source-store nil})
+                      item (first (:results rep))]
+                  (and (contains? #{:fresh :ambient-update :context-drift :quote-drift} status)
+                       (= :unanchored (:status item))
+                       (= fail-on-unanchored? (:failed item))
+                       (result/ok? (schema/validate :citena/DriftReport rep))))))

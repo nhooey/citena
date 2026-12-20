@@ -1,7 +1,7 @@
 # Decisions — Registry ergonomics and schema composition
 
-This document records the settled posture and open cross-repository design trade-offs between `citena`, `agent-harness-specs`, and `agent-skills-citena` for [Registry ergonomics and schema composition](_0-overview.md).
-Each open decision states a reversible recommended default and the serious alternatives considered so reviewers can approve or redirect before implementation lands.
+This document records the settled posture and cross-repository design decisions between `citena`, `agent-harness-specs`, and `agent-skills-citena` for [Registry ergonomics and schema composition](_0-overview.md).
+Each entry records the chosen design, its driving constraints, and the serious alternatives considered.
 
 ## Pre-1.0 unstable-API evolution posture
 
@@ -18,8 +18,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Unanchored witness classification
 
-- **Status:** Open (blocks `unanchored-witness-drift-classification`).
-- **Recommended default:** Add `:unanchored` as a fifth value on `:citena/DriftStatus` alongside `:no-local-snapshot` and `:unanchored-witness` on `:citena/DriftReason`, add an `:unanchored` counter to `:citena/DriftSummary`, keep `:unanchored` non-failing (`failed: false`, exit `0`) by default even under `--strict`, and let strict consumers opt into failing via `drift.fail_on: [quote-drift, unanchored]`.
+- **Status:** Settled.
+- **Decision:** Add `:unanchored` as a fifth value on `:citena/DriftStatus` alongside `:no-local-snapshot` and `:unanchored-witness` on `:citena/DriftReason`, add an `:unanchored` counter to `:citena/DriftSummary`, keep `:unanchored` non-failing (`failed: false`, exit `0`) by default even under `--strict`, and let strict consumers opt into failing via `drift.fail_on: [quote-drift, unanchored]`.
 - **Drivers:** Specification registries like `agent-harness-specs` routinely mix anchored `git_span` / `local_file` citations with non-local `web_doc`, `local_cli`, `experiment`, and `bibliographic` witnesses in the same project and run `citena verify --strict` in CI.
   Classifying unanchored non-local witnesses as `quote-drift` / `missing-file` produces false verification failures and forces mixed downstream registries to suppress drift globally via `--no-drift` / `--graph-only`, hiding genuine anchored drift.
 - **Anchored invariant:** Any witness of kind `git_span` or `local_file`, or any citation declaring local anchor `span` + `hashes` with a mounted `--source` root, still resolves strictly through the 4-state hash truth table and fails with `quote-drift` / `missing-file` when its source file is absent.
@@ -32,8 +32,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Offline vendored-snapshot layout and `snapshot_sha256` semantics
 
-- **Status:** Open (blocks `offline-snapshot-sources-for-web-and-cli-witnesses`).
-- **Recommended default:** Reuse `citena`'s read-only `--source <id>=<dir>` mount plus optional relative `path` on `SourceEntry` (or `Citation`), extend `:citena/WebDocWitness` with optional `etag` and `last_modified` metadata, extend `:citena/LocalCliWitness` with optional `snapshot_sha256` (and optional `stderr_sha256`), and treat `snapshot_sha256` as the Level 1 whole-snapshot provenance baseline rather than a pre-anchor failure gate:
+- **Status:** Settled.
+- **Decision:** Reuse `citena`'s read-only `--source <id>=<dir>` mount plus optional relative `path` on `SourceEntry` (or `Citation`), extend `:citena/WebDocWitness` with optional `etag` and `last_modified` metadata, extend `:citena/LocalCliWitness` with optional `snapshot_sha256` (and optional `stderr_sha256`), and treat `snapshot_sha256` as the Level 1 whole-snapshot provenance baseline rather than a pre-anchor failure gate:
   - **Anchored snapshot citations** (mounted `web_doc` or `local_cli` snapshots declaring `span` + `hashes` and optional `container` or `output_scope`) evaluate through the standard 4-state nested-envelope hash truth table so whole-file or `snapshot_sha256` divergence with unchanged container and quote hashes classifies as `ambient-update` (exit `0`).
   - **Unanchored snapshot-only witnesses** (mounted snapshots with `snapshot_sha256` and no `container`/`span` + `hashes` anchor) verify raw mounted bytes directly against `snapshot_sha256`, returning `fresh` on match and `quote-drift` with reason `:snapshot-mismatch` (exit `1`) on divergence.
 - **Drivers:** Reusing `--source <id>=<dir>` preserves `Path.toRealPath()` containment, `/nix/store` allowlisting, `limits.max_file_bytes`, and `:watch` glob inventory checks with zero extra CLI flags and zero network I/O.
@@ -48,8 +48,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Webpage DOM-subset scoping
 
-- **Status:** Open (blocks `html-dom-subset-container-anchoring`).
-- **Recommended default:** Support a two-tier webpage snapshot model centered on minimal-kernel content hashing:
+- **Status:** Settled.
+- **Decision:** Support a two-tier webpage snapshot model centered on minimal-kernel content hashing:
   - **Tier 1 (zero added dependencies, default preference):** Capture clean Markdown snapshots (upstream `.md` / `llms.txt` endpoints or external capture-time article extraction) and anchor them via Markdown AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) plus border `span` selectors.
   - **Tier 2 (optional raw HTML minimal-kernel container):** Add a closed `:citena/HtmlElementContainer` variant (`{:kind :html_element :selector "<css-selector>" :exclude [...] :occurrence pos-int?}`) to `:citena/Container` backed by `org.jsoup/jsoup` (`1.24.1`, MIT license, zero mandatory runtime transitive dependencies; compile-time `org.jspecify/jspecify` `provided` only) on JVM and paired with Rust `scraper` (`0.29.0`, ISC license, built on Servo `html5ever` and `selectors`) in [Native Rust port](../Native%20Rust%20port/_0-overview.md).
     Restrict both `selector` and optional `exclude` to the deterministic standard CSS selector subset common to `org.jsoup/jsoup` and Rust `scraper`, strip `<script>`, `<style>`, `<noscript>`, `<template>`, HTML comments, and `exclude`-matched descendants (for example, `[".copy-button", "nav.toc", ".last-updated", "time"]`) on a cloned subtree, and walk the pruned subtree with a normative HTML plain-text walker that separates block boundaries cleanly and flattens transparent wrappers and inline tags seamlessly.
@@ -68,8 +68,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Local CLI output scoping
 
-- **Status:** Open (blocks `local-cli-output-scoping-selectors`).
-- **Recommended default:** Add an optional closed discriminated union `output_scope` on `:citena/LocalCliWitness` (overridable on `SourceEntry` / `Citation` when multiple claims inspect different slices of one captured stdout) supporting three deterministic, regex-free projection modes:
+- **Status:** Settled.
+- **Decision:** Add an optional closed discriminated union `output_scope` on `:citena/LocalCliWitness` (overridable on `SourceEntry` / `Citation` when multiple claims inspect different slices of one captured stdout) supporting three deterministic, regex-free projection modes:
   - `columns`: tabular projection selecting 1-based column indices or named header columns with explicit delimiter mode (`whitespace` or literal single-character `delimiter`), optional `header_row`, and optional literal row-key match (`row_key` / `key_column`) so commands like `codex features list` project `[feature, stage]` while dropping host-local `enabled` state.
   - `json_pointer`: RFC 6901 JSON Pointer (`pointer`) over UTF-8 JSON stdout serialized via RFC 8785 JCS before hashing so unrelated JSON keys or key ordering never cause false drift.
   - `border_section`: literal `start` / `end` line markers (matching `BorderSpan`'s regex-free semantics) for structured `--help` or plain-text CLI output.
@@ -85,8 +85,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Negative-evidence citation semantics
 
-- **Status:** Open (blocks `negative-evidence-citation-semantics`).
-- **Recommended default:** Extend `:citena/Mode` from `transclude | cite | diverge` to `transclude | cite | diverge | absence`, enforce in `citena.graph` that `mode: absence` is permitted on `verification_status: unsupported` (and `partial` when documenting an unsupported sub-capability), rejected on `verified` and `unverified`, and never transcluded in `citena.compose`, while still drift-checking the cited exhaustive catalog so maintainers re-verify whenever upstream adds rows or sections.
+- **Status:** Settled.
+- **Decision:** Extend `:citena/Mode` from `transclude | cite | diverge` to `transclude | cite | diverge | absence`, enforce in `citena.graph` that `mode: absence` is permitted on `verification_status: unsupported` (and `partial` when documenting an unsupported sub-capability), rejected on `verified` and `unverified`, and never transcluded in `citena.compose`, while still drift-checking the cited exhaustive catalog so maintainers re-verify whenever upstream adds rows or sections.
 - **Drivers:** In `agent-harness-specs`, proving a harness lacks a hook, flag, or feature often relies on citing an exhaustive upstream table, enum doc, or `local_cli` listing that omits the capability.
   Distinguishing `mode: absence` mechanically prevents audit reports, `pairs`, and provenance graphs from misrepresenting an absence-from-enumeration citation as positive upstream documentation of non-support.
 
@@ -98,8 +98,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Cross-bundle offline JSON Schema composition
 
-- **Status:** Open (blocks `offline-json-schema-composition-and-bundling`).
-- **Recommended default:** Provide a deterministic offline `citena schema bundle` CLI subcommand (and `citena.schema/bundle-schema` library function) plus a canonical `defs.schema.json` artifact in `packages.<system>.schemas` that resolves `urn:citena:schema:<name>#/$defs/<Def>` references inside a consumer's Draft 2020-12 schema template and emits a single self-contained Draft 2020-12 JSON Schema with sorted keys, inlined `#/$defs/citena.*`, and zero `/nix/store` paths or remote `$id` URLs.
+- **Status:** Settled.
+- **Decision:** Provide a deterministic offline `citena schema bundle` CLI subcommand (and `citena.schema/bundle-schema` library function) plus a canonical `defs.schema.json` artifact in `packages.<system>.schemas` that resolves `urn:citena:schema:<name>#/$defs/<Def>` references inside a consumer's Draft 2020-12 schema template and emits a single self-contained Draft 2020-12 JSON Schema with sorted keys, inlined `#/$defs/citena.*`, and zero `/nix/store` paths or remote `$id` URLs.
   For object extension, recommend property-level `$ref` composition as the primary closed-schema pattern and provide an opt-in `--open-allof` / `:closure-mode :unevaluated-properties` option emitting Draft 2020-12 `unevaluatedProperties: false` only for bundled extension targets while keeping standalone `citena` schemas strictly `additionalProperties: false`.
 - **Drivers:** Downstream Nix flakes (`agent-harness-specs`, `agent-skills-citena`) validate domain YAML files offline with `check-jsonschema` and want to embed `citena.Citation`, `citena.Reasons`, `citena.ReleaseRange`, and `citena.ObservationEntry` without copying schema fragments by hand or embedding impure `/nix/store/<hash>` file URIs in tracked Git files.
   Emitting a bundled self-contained Draft 2020-12 file (verified by `--check` in downstream `nix flake check`) works directly with stock `check-jsonschema`, `com.networknt/json-schema-validator`, and YAML editors with zero custom URI resolver plugins.
@@ -112,8 +112,8 @@ Each open decision states a reversible recommended default and the serious alter
 
 ## Agent citation pinning and kernel inspection
 
-- **Status:** Open (blocks `citation-pinning-and-minimal-kernel-inspection`).
-- **Recommended default:** Add one offline, read-only `citena pin` CLI subcommand (backed by pure `citena.pin`, `citena.api/inspect-source`, `citena.api/pin`, and a deterministic `citena.yaml/emit-string` serializer over `org.snakeyaml/snakeyaml-engine`'s `Dump` with zero added dependencies) supporting `--list-containers`, `--preview`, optional deterministic `--auto-borders` (only when paired with explicit `--occurrence N`), structured ambiguity diagnostics, and `--format yaml|json|human` (defaulting to `yaml` snippet emission on stdout), with schema validation and round-trip `:fresh` verification before returning exit `0`.
+- **Status:** Settled.
+- **Decision:** Add one offline, read-only `citena pin` CLI subcommand (backed by pure `citena.pin`, `citena.api/inspect-source`, `citena.api/pin`, and a deterministic `citena.yaml/emit-string` serializer over `org.snakeyaml/snakeyaml-engine`'s `Dump` with zero added dependencies) supporting `--list-containers`, `--preview`, optional deterministic `--auto-borders` (only when paired with explicit `--occurrence N`), structured ambiguity diagnostics, and `--format yaml|json|human` (defaulting to `yaml` snippet emission on stdout), with schema validation and round-trip `:fresh` verification before returning exit `0`.
 - **Drivers:** Agents saving citations exercise judgment over which structural container, `html_element` + `exclude` subset, or `local_cli` `output_scope` backs a claim, but cannot reliably compute `citena`'s four SHA-256 digests, heading slugs, or stripped `rendered_text` kernels by hand.
   Exposing container discovery, kernel preview (including per-selector `exclude` match counts), ambiguity diagnostics, and verified YAML 1.2 snippet emission behind one read-only subcommand closes the save → verify → feedback loop cleanly while keeping the pure-core / thin-shell boundary intact.
 

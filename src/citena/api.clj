@@ -589,27 +589,40 @@
                                                 (= target-source (:source_id cit)))
                                             (or (nil? target-citation)
                                                 (= target-citation (:citation_id cit)))))))
+               empty-proposal
+               (fn [cit item overlay default-reason]
+                 (privacy/redact-provenance
+                  (cond-> {:citation_id (:citation_id cit)
+                           :source_id (or (:source_id overlay) (:source_id cit))
+                           :status (:status item)
+                           :reason (or (:reason item) default-reason)
+                           :mutated false
+                           :candidates []}
+                    (some? (:witness overlay))
+                    (assoc :witness (:witness overlay)))
+                  {:show-private show-private}))
                proposals-res
                (result/collect
                 (map (fn [[cit item]]
                        (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit)]
                          (if (result/err? overlay-res)
-                           (result/ok {:citation_id (:citation_id cit)
-                                       :source_id (:source_id cit)
-                                       :status (:status item)
-                                       :reason (:reason item)
-                                       :mutated false
-                                       :candidates []})
+                           (result/ok (empty-proposal cit item nil (:reason item)))
                            (let [overlay (:value overlay-res)
                                  raw-source (when store
-                                              (store (:source_id overlay) (:path overlay) overlay))]
-                             (if (nil? raw-source)
-                               (result/ok {:citation_id (:citation_id cit)
-                                           :source_id (:source_id overlay)
-                                           :status (:status item)
-                                           :reason :missing-file
-                                           :mutated false
-                                           :candidates []})
+                                              (store (:source_id overlay) (:path overlay) overlay))
+                                 span (:span overlay)
+                                 has-pattern? (boolean (or (seq (:pinned_text cit))
+                                                           (seq (:exact span))
+                                                           (and (seq (:start span))
+                                                                (seq (:end span)))))]
+                             (cond
+                               (nil? raw-source)
+                               (result/ok (empty-proposal cit item overlay :missing-file))
+
+                               (not has-pattern?)
+                               (result/ok (empty-proposal cit item overlay (:reason item)))
+
+                               :else
                                (result/map-ok
                                 (recovery/propose-candidates
                                  raw-source
@@ -1000,6 +1013,8 @@
                                    (conj :context-drift)
                                    (contains? failed-drift-statuses :ambient-update)
                                    (conj :ambient-update)
+                                   (contains? failed-drift-statuses :unanchored)
+                                   (conj :unanchored)
                                    (contains? failed-drift-statuses :fresh)
                                    (conj :fresh)
                                    (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))

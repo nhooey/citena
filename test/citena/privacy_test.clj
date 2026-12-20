@@ -191,3 +191,46 @@
         (is (= excerpt-placeholder (get-in r [:changes 0 :expected])))
         (is (= excerpt-placeholder (get-in r [:changes 0 :actual])))
         (is (= excerpt-placeholder (get-in r [:details :excerpt])))))))
+
+(deftest redact-private-web-and-cli-snapshot-paths-test
+  (let [priv-web {:witness {:witness_id "w-web"
+                            :kind :web_doc
+                            :url "https://internal.example/spec"
+                            :private true}
+                  :path "snapshots/internal-spec.md"
+                  :span {:exact "internal rule"}}
+        priv-cli {:witness {:witness_id "w-cli"
+                            :kind :local_cli
+                            :command ["internal-tool" "dump"]
+                            :visibility :private}
+                  :path "snapshots/internal-cli.txt"
+                  :span {:exact "secret flag"}}
+        pub-web {:witness {:witness_id "w-web-pub"
+                           :kind :web_doc
+                           :url "https://example.org/spec"
+                           :visibility :public}
+                 :path "snapshots/public-spec.md"
+                 :span {:exact "public rule"}}
+        cpy-book {:witness {:witness_id "w-book"
+                            :kind :bibliographic
+                            :title "Reference Book"
+                            :copyrighted true}
+                  :path "refs/book.md"
+                  :span {:exact "protected passage"}}]
+    (testing "redacts :path and excerpts on private web_doc and local_cli snapshot entries"
+      (let [rw (privacy/redact-witness priv-web)
+            rc (privacy/redact-witness priv-cli)]
+        (is (= path-placeholder (:path rw)))
+        (is (= excerpt-placeholder (get-in rw [:span :exact])))
+        (is (true? (:redacted rw)))
+        (is (= path-placeholder (:path rc)))
+        (is (= excerpt-placeholder (get-in rc [:span :exact])))
+        (is (true? (:redacted rc)))))
+
+    (testing "preserves paths on public web_doc snapshots and copyrighted bibliographic entries"
+      (let [rp (privacy/redact-witness pub-web)
+            rb (privacy/redact-witness cpy-book)]
+        (is (= "snapshots/public-spec.md" (:path rp)))
+        (is (= "public rule" (get-in rp [:span :exact])))
+        (is (= "refs/book.md" (:path rb)))
+        (is (= excerpt-placeholder (get-in rb [:span :exact])))))))

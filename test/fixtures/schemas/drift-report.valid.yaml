@@ -1,12 +1,13 @@
 schema_version: 1
 strict: true
 summary:
-  total: 2
+  total: 4
   fresh: 1
   ambient-update: 0
   context-drift: 0
-  quote-drift: 1
-  failed: 1
+  quote-drift: 2
+  unanchored: 1
+  failed: 2
   rejected_alerts: 0
   watch_gaps: 1
 results:
@@ -47,6 +48,27 @@ results:
     redacted: true
     reason: quote-changed
     source_id: src-local
+  - witness:
+      witness_id: w-web
+      kind: web_doc
+    failed: false
+    status: unanchored
+    reason: no-local-snapshot
+    message: No local snapshot mounted for web_doc witness src-web
+    source_id: src-web
+  - witness:
+      witness_id: w-cli
+      kind: local_cli
+    whole_file: true
+    failed: true
+    path: snapshots/cli.txt
+    observed_hashes:
+      file_sha256: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    rewrap_only: false
+    status: quote-drift
+    reason: snapshot-mismatch
+    message: Snapshot digest mismatch for src-cli:snapshots/cli.txt
+    source_id: src-cli
 watch_gaps:
   - source_id: src-guide
     path: docs/new-guide.md

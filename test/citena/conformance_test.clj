@@ -158,6 +158,20 @@
       (when (contains? case-spec :expected_watch_gaps)
         (is (= (:expected_watch_gaps case-spec) (get-in v [:drift :summary :watch_gaps]))
             (str label " watch_gaps")))
+      (when (contains? case-spec :expected_unanchored_count)
+        (is (= (:expected_unanchored_count case-spec) (get-in v [:drift :summary :unanchored]))
+            (str label " unanchored count")))
+      (when-let [exp-results (:expected_results case-spec)]
+        (is (= (count exp-results) (count (get-in v [:drift :results])))
+            (str label " drift result count"))
+        (doseq [[idx exp] (map-indexed vector exp-results)]
+          (let [actual (get-in v [:drift :results idx])]
+            (when-let [st (:status exp)]
+              (is (= (keyword st) (:status actual)) (str label " result[" idx "] status")))
+            (when-let [rsn (:reason exp)]
+              (is (= (keyword rsn) (:reason actual)) (str label " result[" idx "] reason")))
+            (when (contains? exp :failed)
+              (is (= (:failed exp) (:failed actual)) (str label " result[" idx "] failed"))))))
       (when-let [sst (:expected_synth_status case-spec)]
         (is (= (keyword sst) (get-in v [:synth :results 0 :status]))
             (str label " synth status")))
@@ -330,6 +344,28 @@
               (assert-eq! (str "CLI verify watch_gaps mismatch in " label)
                           (:expected_watch_gaps case-spec)
                           (get-in parsed [:drift :summary :watch_gaps])))
+            (when (contains? case-spec :expected_unanchored_count)
+              (assert-eq! (str "CLI verify unanchored count mismatch in " label)
+                          (:expected_unanchored_count case-spec)
+                          (get-in parsed [:drift :summary :unanchored])))
+            (when-let [exp-results (:expected_results case-spec)]
+              (assert-eq! (str "CLI verify drift result count mismatch in " label)
+                          (count exp-results)
+                          (count (get-in parsed [:drift :results])))
+              (doseq [[idx exp] (map-indexed vector exp-results)]
+                (let [actual (get-in parsed [:drift :results idx])]
+                  (when (contains? exp :status)
+                    (assert-eq! (str "CLI verify result[" idx "] status mismatch in " label)
+                                (:status exp)
+                                (:status actual)))
+                  (when (contains? exp :reason)
+                    (assert-eq! (str "CLI verify result[" idx "] reason mismatch in " label)
+                                (:reason exp)
+                                (:reason actual)))
+                  (when (contains? exp :failed)
+                    (assert-eq! (str "CLI verify result[" idx "] failed mismatch in " label)
+                                (:failed exp)
+                                (:failed actual))))))
             (when (contains? case-spec :expected_synth_status)
               (assert-eq! (str "CLI verify synth status mismatch in " label)
                           (:expected_synth_status case-spec)

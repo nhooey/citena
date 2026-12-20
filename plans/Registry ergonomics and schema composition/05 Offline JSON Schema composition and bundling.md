@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - Clojure core engine/goal
 touches:

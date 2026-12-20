@@ -29,6 +29,9 @@
 (def ^:private local-file-kinds
   #{:local_file "local_file"})
 
+(def ^:private snapshot-witness-kinds
+  #{:web_doc "web_doc" :local_cli "local_cli"})
+
 (def ^:private private-visibilities
   #{:private "private" :copyrighted "copyrighted"})
 
@@ -73,6 +76,11 @@
   (and (map? m)
        (contains? local-file-kinds (fetch m :kind))))
 
+(defn- snapshot-witness?
+  [m]
+  (and (map? m)
+       (contains? snapshot-witness-kinds (fetch m :kind))))
+
 (defn private-witness?
   "Returns true when witness or entry `m` references a `local_file` or marks
   itself as private or copyrighted."
@@ -84,17 +92,21 @@
            (contains? private-visibilities (fetch m :visibility)))))
 
 (defn- effective-context
-  [m parent-private? parent-local?]
+  [m parent-private? parent-redact-path?]
   (let [nested-witness (when (map? m) (fetch m :witness))
-        local? (boolean (or parent-local?
-                            (local-file-witness? m)
+        local? (boolean (or (local-file-witness? m)
                             (local-file-witness? nested-witness)))
         private? (boolean (or parent-private?
                               local?
                               (private-witness? m)
-                              (private-witness? nested-witness)))]
+                              (private-witness? nested-witness)))
+        snapshot? (boolean (or (snapshot-witness? m)
+                               (snapshot-witness? nested-witness)))
+        redact-path? (boolean (or parent-redact-path?
+                                  local?
+                                  (and private? snapshot?)))]
     {:private? private?
-     :local? local?}))
+     :redact-path? redact-path?}))
 
 (defn- structured-drift-diff?
   [k v]
@@ -120,9 +132,9 @@
     (assoc m redacted-key true)))
 
 (defn- redact-map-fields
-  [m local? path-placeholder excerpt-placeholder force-mark?]
+  [m redact-path? path-placeholder excerpt-placeholder force-mark?]
   (let [updated (-> m
-                    (cond-> local? (replace-present-keys path-fields path-placeholder))
+                    (cond-> redact-path? (replace-present-keys path-fields path-placeholder))
                     (replace-present-keys excerpt-fields excerpt-placeholder)
                     (replace-present-keys excerpt-collection-fields [excerpt-placeholder]))]
     (if (or force-mark? (not= updated m))
@@ -130,33 +142,33 @@
       updated)))
 
 (defn- redact-tree
-  [node opts parent-private? parent-local? root-mark?]
+  [node opts parent-private? parent-redact-path? root-mark?]
   (let [{:keys [path-placeholder excerpt-placeholder]} opts]
     (cond
       (map? node)
-      (let [{:keys [private? local?]} (effective-context node parent-private? parent-local?)
+      (let [{:keys [private? redact-path?]} (effective-context node parent-private? parent-redact-path?)
             redacted-here (if private?
-                            (redact-map-fields node local? path-placeholder excerpt-placeholder root-mark?)
+                            (redact-map-fields node redact-path? path-placeholder excerpt-placeholder root-mark?)
                             node)]
         (if (sorted? redacted-here)
           (reduce-kv (fn [acc k v]
-                       (assoc acc k (redact-tree v opts private? local? false)))
+                       (assoc acc k (redact-tree v opts private? redact-path? false)))
                      (empty redacted-here)
                      redacted-here)
           (persistent!
            (reduce-kv (fn [acc k v]
-                        (assoc! acc k (redact-tree v opts private? local? false)))
+                        (assoc! acc k (redact-tree v opts private? redact-path? false)))
                       (transient {})
                       redacted-here))))
 
       (vector? node)
-      (mapv #(redact-tree % opts parent-private? parent-local? false) node)
+      (mapv #(redact-tree % opts parent-private? parent-redact-path? false) node)
 
       (sequential? node)
-      (mapv #(redact-tree % opts parent-private? parent-local? false) node)
+      (mapv #(redact-tree % opts parent-private? parent-redact-path? false) node)
 
       (set? node)
-      (into #{} (map #(redact-tree % opts parent-private? parent-local? false)) node)
+      (into #{} (map #(redact-tree % opts parent-private? parent-redact-path? false)) node)
 
       :else node)))
 

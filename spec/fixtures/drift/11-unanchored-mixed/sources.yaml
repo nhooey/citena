@@ -1,0 +1,32 @@
+schema_version: 1
+sources:
+  git-guide:
+    witness:
+      witness_id: w-git
+      kind: git_span
+      repo: https://example.org/org/guide.git
+      rev: 0123456789abcdef
+      path: docs/guide.md
+    container:
+      kind: paragraph
+      heading_path:
+        - guide
+      index: 0
+    span:
+      exact: Anchored rule quote
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:28a349c5f083eb265b6cc0ca0481544e16f1dbe383053f7d1ac4a55b776a89e7
+      container_exact_sha256: sha256:4ce2d661e1de18114c9f138e84e23a8ffc178ca998f992bb6cf45da15a6d4ae4
+      container_norm_sha256: sha256:4ce2d661e1de18114c9f138e84e23a8ffc178ca998f992bb6cf45da15a6d4ae4
+      quote_sha256: sha256:2bbd1806567adbc5e54b346240791b8e788bbe2924a624aef74141395da8d264
+  web-remote:
+    witness:
+      witness_id: w-web
+      kind: web_doc
+      url: https://example.org/spec/remote
+  bib-ref:
+    witness:
+      witness_id: w-bib
+      kind: bibliographic
+      title: Reference Specification

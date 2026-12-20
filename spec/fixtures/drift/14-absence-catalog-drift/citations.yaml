@@ -1,0 +1,7 @@
+schema_version: 1
+verification_status: unsupported
+citations:
+  - source_id: cli-catalog
+    mode: absence
+    verification_status: unsupported
+    notes: Exhaustive upstream flag catalog omits --gamma in pinned revision.

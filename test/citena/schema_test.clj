@@ -343,3 +343,40 @@
 (defspec verification-statuses-are-closed 20
   (prop/for-all [status (gen/elements [:verified :partial :unverified :unsupported])]
                 (result/ok? (schema/validate :citena/VerificationStatus status))))
+
+(deftest registry-ergonomics-schema-extensions-test
+  (testing "WebDocWitness accepts optional etag and last_modified and rejects empty strings"
+    (let [ok-w {:witness_id "w-web"
+                :kind :web_doc
+                :url "https://example.org/doc"
+                :snapshot_sha256 sha-a
+                :etag "\"abc-123\""
+                :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}]
+      (is (result/ok? (schema/validate :citena/WebDocWitness ok-w)))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :etag ""))))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :last_modified ""))))))
+
+  (testing "LocalCliWitness accepts optional snapshot_sha256 and stderr_sha256 and validates digest format"
+    (let [ok-w {:witness_id "w-cli"
+                :kind :local_cli
+                :command ["tool" "--version"]
+                :snapshot_sha256 sha-a
+                :stderr_sha256 sha-b}]
+      (is (result/ok? (schema/validate :citena/LocalCliWitness ok-w)))
+      (is (result/err? (schema/validate :citena/LocalCliWitness (assoc ok-w :snapshot_sha256 "not-a-sha"))))
+      (is (result/err? (schema/validate :citena/LocalCliWitness (assoc ok-w :stderr_sha256 "sha256:short"))))))
+
+  (testing "DriftStatus, DriftReason, DriftSummary, and Mode include PR 1 extensions"
+    (is (result/ok? (schema/validate :citena/DriftStatus :unanchored)))
+    (doseq [r [:no-local-snapshot :unanchored-witness :snapshot-mismatch]]
+      (is (result/ok? (schema/validate :citena/DriftReason r))))
+    (is (result/ok? (schema/validate :citena/Mode :absence)))
+    (is (result/err? (schema/validate :citena/Mode :unknown_mode)))
+    (is (result/ok? (schema/validate :citena/DriftSummary
+                                     {:total 1 :fresh 0 :ambient-update 0 :context-drift 0
+                                      :quote-drift 0 :unanchored 1 :failed 0 :rejected_alerts 0
+                                      :watch_gaps 0})))
+    (is (result/err? (schema/validate :citena/DriftSummary
+                                      {:total 1 :fresh 1 :ambient-update 0 :context-drift 0
+                                       :quote-drift 0 :failed 0 :rejected_alerts 0
+                                       :watch_gaps 0})))))

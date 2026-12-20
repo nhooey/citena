@@ -1,6 +1,7 @@
 (ns citena.graph-test
   (:require
    [citena.defaults :as defaults]
+   [citena.emit.provenance :as emit-prov]
    [citena.graph :as graph]
    [citena.result :as result]
    [clojure.string :as string]
@@ -537,3 +538,107 @@
                        (= :graph/cycle (:code cycle-err))
                        (= (first cpath) (last cpath))
                        (= (inc len) (count cpath))))))
+
+(deftest negative-evidence-absence-mode-invariants-test
+  (let [sources {"src-catalog" {:witness {:witness_id "w-cat"
+                                          :kind :web_doc
+                                          :url "https://example.org/flags"}}
+                 "src-doc" {:witness {:witness_id "w-doc"
+                                      :kind :web_doc
+                                      :url "https://example.org/doc"}}}
+        valid-g {:sources sources
+                 :nodes {"n-unsupported" {:id "n-unsupported"
+                                          :claim "Flag --foo is unsupported."
+                                          :verification_status :unsupported
+                                          :citations [{:source_id "src-catalog"
+                                                       :mode :absence
+                                                       :verification_status :unsupported
+                                                       :notes "Omitted from exhaustive flag catalog."}]}
+                         "n-partial" {:id "n-partial"
+                                      :claim "Supports A, lacks B."
+                                      :verification_status :partial
+                                      :citations [{:source_id "src-doc"
+                                                   :mode :cite
+                                                   :verification_status :verified}
+                                                  {:source_id "src-catalog"
+                                                   :mode :absence
+                                                   :verification_status :unsupported}]}
+                         "n-omitted-status" {:id "n-omitted-status"
+                                             :claim "Status omitted on both node and citation."
+                                             :citations [{:source_id "src-catalog"
+                                                          :mode :absence}]}}}]
+    (testing "allows mode: absence on unsupported, partial, and omitted status and preserves mode in pairs and provenance"
+      (let [res (graph/validate-graph valid-g)
+            pairs (graph/claim-source-pairs valid-g)
+            prov (emit-prov/build-report {:works {}
+                                          :sources sources
+                                          :witnesses {}
+                                          :records [{:id "n-unsupported"
+                                                     :kind :prose
+                                                     :declared_disposition :included
+                                                     :disposition :included
+                                                     :verification_status :unsupported
+                                                     :citations [{:source_id "src-catalog"
+                                                                  :mode :absence
+                                                                  :verification_status :unsupported}]}]})]
+        (is (result/ok? res) (pr-str res))
+        (is (= :absence (some #(when (= "n-unsupported" (:node_id %)) (:mode %)) (:pairs pairs))))
+        (is (= :absence (some #(when (and (= "n-partial" (:node_id %))
+                                          (= "src-catalog" (:source_id %)))
+                                 (:mode %))
+                              (:pairs pairs))))
+        (is (= :absence (some #(when (= "n-omitted-status" (:node_id %)) (:mode %)) (:pairs pairs))))
+        (is (= :absence (get-in prov [:nodes 0 :citations 0 :mode])))
+        (is (result/ok? (emit-prov/validate-report prov)))))
+
+    (testing "rejects mode: absence on verified and unverified nodes and citations"
+      (let [verified-node (graph/validate-graph
+                           {:sources sources
+                            :nodes {"n-v" {:id "n-v"
+                                           :verification_status :verified
+                                           :citations [{:source_id "src-catalog"
+                                                        :mode :absence}]}}})
+            verified-cit (graph/validate-graph
+                          {:sources sources
+                           :nodes {"n-p" {:id "n-p"
+                                          :verification_status :partial
+                                          :citations [{:source_id "src-catalog"
+                                                       :mode :absence
+                                                       :verification_status :verified}]}}})
+            unverified-node (graph/validate-graph
+                             {:sources sources
+                              :nodes {"n-u" {:id "n-u"
+                                             :verification_status :unverified
+                                             :citations [{:source_id "src-catalog"
+                                                          :mode :absence}]}}})
+            unverified-cit (graph/validate-graph
+                            {:sources sources
+                             :nodes {"n-u-cit" {:id "n-u-cit"
+                                                :citations [{:source_id "src-catalog"
+                                                             :mode :absence
+                                                             :verification_status :unverified}]}}})
+            resolve-bad (graph/resolve-citation {:sources sources}
+                                                {:source_id "src-catalog"
+                                                 :mode :absence
+                                                 :verification_status :verified})
+            resolve-bad-unverified (graph/resolve-citation {:sources sources}
+                                                           {:source_id "src-catalog"
+                                                            :mode :absence
+                                                            :verification_status :unverified})
+            resolve-ok (graph/resolve-citation {:sources sources}
+                                               {:source_id "src-catalog"
+                                                :mode :absence
+                                                :verification_status :unsupported})]
+        (is (result/err? verified-node))
+        (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors verified-node)))
+        (is (result/err? verified-cit))
+        (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors verified-cit)))
+        (is (result/err? unverified-node))
+        (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors unverified-node)))
+        (is (result/err? unverified-cit))
+        (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors unverified-cit)))
+        (is (result/err? resolve-bad))
+        (is (= :graph/invalid-absence-mode (-> resolve-bad :errors first :code)))
+        (is (result/err? resolve-bad-unverified))
+        (is (= :graph/invalid-absence-mode (-> resolve-bad-unverified :errors first :code)))
+        (is (result/ok? resolve-ok))))))

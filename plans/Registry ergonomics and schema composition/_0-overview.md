@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - Clojure core engine/goal
   - unanchored-witness-drift-classification
@@ -27,18 +27,6 @@ Every extension preserves strict 4-state drift invariants for anchored citations
 | Agents authoring citations must manually guess container addresses, stripped `rendered_text` or `output_scope` projections, and four SHA-256 digests without kernel preview | Offline `citena pin` and `citena.api/pin` discover containers, preview stripped minimal kernels and `exclude` match counts, diagnose ambiguous spans, and emit round-trip-verified YAML 1.2 or JSON citation snippets with zero file mutation |
 
 **Scope:** API / schema change · Targets `citena` canonical schemas, drift/graph/anchor/recovery/pin engine, CLI, and `spec/SPEC.md` conformance suite for downstream consumers (`agent-harness-specs`, `agent-skills-citena`) · Hard constraints: strictly offline verification and pinning, unweakened 4-state anchored drift invariants, zero remote JSON Schema `$id` URLs, and an intentional pre-1.0 (`0.x`) unstable API era embracing clean breaking schema and minimal-kernel improvements with zero backwards-compatibility shims until v1 freezes.
-
-## Decisions needed
-
-| Decision | Recommended default | Blocks | Details in `_1-decisions.md` |
-| --- | --- | --- | --- |
-| Unanchored witness status modeling and `--strict` exit behavior | Add `:unanchored` to `:citena/DriftStatus` (`failed: false` by default, including under `--strict`, opt-in via `drift.fail_on`) | `unanchored-witness-drift-classification` | [Unanchored witness classification](_1-decisions.md#unanchored-witness-classification) |
-| Offline vendored-snapshot binding and `snapshot_sha256` churn semantics | Reuse `--source ID=DIR` + relative `path` with optional `etag` / `last_modified` metadata; treat `snapshot_sha256` as the Level 1 whole-snapshot baseline for anchored citations (`ambient-update`, exit `0`) and reserve `:snapshot-mismatch` (`quote-drift`) strictly for unanchored snapshot-only witnesses | `offline-snapshot-sources-for-web-and-cli-witnesses` | [Offline vendored-snapshot layout and `snapshot_sha256` semantics](_1-decisions.md#offline-vendored-snapshot-layout-and-snapshot_sha256-semantics) |
-| Webpage DOM-subset scoping: capture-time Markdown extraction only vs. minimal-kernel `html_element` containers | Two-tier model: prefer Tier 1 clean Markdown snapshots (zero added deps), and add optional Tier 2 closed `html_element` container (`selector`, optional `exclude`, optional `occurrence`, `org.jsoup/jsoup` `1.24.1` MIT on JVM, Rust `scraper` `0.29.0` ISC in Phase 2) hashing only the stripped `rendered_text` kernel with zero canonical HTML markup serializer | `html-dom-subset-container-anchoring` | [Webpage DOM-subset scoping](_1-decisions.md#webpage-dom-subset-scoping) |
-| Output-scoping selector primitives and schema placement | Optional regex-free `output_scope` (`columns`, `json_pointer`, `border_section`) on `LocalCliWitness` with optional citation-level override | `local-cli-output-scoping-selectors` | [Local CLI output scoping](_1-decisions.md#local-cli-output-scoping) |
-| Negative-evidence encoding on citations | Add `:absence` to `:citena/Mode` (`transclude \| cite \| diverge \| absence`) with `verification_status` graph invariants | `negative-evidence-citation-semantics` | [Negative-evidence citation semantics](_1-decisions.md#negative-evidence-citation-semantics) |
-| Offline consumer schema composition and `allOf` closure | `citena schema bundle` resolving `urn:citena:schema:` refs into self-contained `#/$defs/` plus optional `defs.schema.json` and property-level `$ref` guidance | `offline-json-schema-composition-and-bundling` | [Cross-bundle offline JSON Schema composition](_1-decisions.md#cross-bundle-offline-json-schema-composition) |
-| Agent citation-pinning CLI surface and read-only boundary | Single offline, zero-mutation `citena pin` subcommand (`--list-containers`, `--preview`, `--auto-borders`, `--format yaml \| json \| human` defaulting to `yaml` via `snakeyaml-engine` `Dump`) with ambiguity diagnostics and round-trip `:fresh` verification | `citation-pinning-and-minimal-kernel-inspection` | [Agent citation pinning and kernel inspection](_1-decisions.md#agent-citation-pinning-and-kernel-inspection) |
 
 ## Desired state
 
@@ -115,4 +103,4 @@ flowchart LR
 | HTML DOM scoping | Optional Tier 2 `html_element` CSS-selector container with `exclude` widget stripping and pure minimal-kernel `rendered_text` hashing (`org.jsoup/jsoup` on JVM, Rust `scraper` parity in Phase 2) across `anchor`, `drift`, and `recovery` | [06 HTML DOM-subset container anchoring](06%20HTML%20DOM-subset%20container%20anchoring.md) |
 | Citation pinning | Offline read-only `citena pin` CLI, `citena.api/pin` and `citena.api/inspect-source`, `citena.yaml/emit-string`, minimal-kernel preview, ambiguity diagnostics, deterministic auto-borders, and round-trip `:fresh` YAML 1.2 snippet emission | [07 Citation pinning and minimal-kernel inspection](07%20Citation%20pinning%20and%20minimal-kernel%20inspection.md) |
 
-- **Design rationale, pre-1.0 posture, and open trade-offs:** [`_1-decisions.md`](_1-decisions.md)
+- **Design rationale, pre-1.0 posture, and settled trade-offs:** [`_1-decisions.md`](_1-decisions.md)

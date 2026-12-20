@@ -13,7 +13,7 @@
 (def prose-container-kinds
   "Container kinds where single soft line breaks and inline whitespace runs are
   folded during `container_norm_sha256` normalization."
-  #{:heading_section :paragraph :list_item :blockquote})
+  #{:heading_section :paragraph :list_item :blockquote :html_element})
 
 (def line-sensitive-container-kinds
   "Container kinds where newlines and indentation are preserved during
@@ -60,7 +60,8 @@
   "Applies container-kind-aware whitespace normalization for
   `container_norm_sha256`:
 
-  - Prose (`:heading_section`, `:paragraph`, `:list_item`, `:blockquote`):
+  - Prose (`:heading_section`, `:paragraph`, `:list_item`, `:blockquote`,
+    `:html_element`):
     CRLF/CR -> LF, trims trailing per-line spaces, collapses `\n\n+` to `\n\n`,
     folds single `\n` to a single space, and collapses inline horizontal
     whitespace runs.

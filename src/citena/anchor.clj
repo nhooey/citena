@@ -8,6 +8,7 @@
   (:require
    [citena.cli-scope :as cli-scope]
    [citena.hash :as hash]
+   [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result])
@@ -114,6 +115,112 @@
         :else
         (result/ok (first candidates))))))
 
+(def ^:private diagnostic-context-chars 24)
+
+(defn- surrogate-safe-start
+  [^String s idx]
+  (let [i (max 0 (min (.length s) (int idx)))]
+    (if (and (pos? i)
+             (< i (.length s))
+             (Character/isLowSurrogate (.charAt s i))
+             (Character/isHighSurrogate (.charAt s (dec i))))
+      (inc i)
+      i)))
+
+(defn- surrogate-safe-end
+  [^String s idx]
+  (let [i (max 0 (min (.length s) (int idx)))]
+    (if (and (pos? i)
+             (< i (.length s))
+             (Character/isLowSurrogate (.charAt s i))
+             (Character/isHighSurrogate (.charAt s (dec i))))
+      (dec i)
+      i)))
+
+(defn span-context
+  "Extracts surrogate-safe surrounding `:prefix` and `:suffix` context strings
+  (up to `context-chars` UTF-16 code units each) around `[start, end)`."
+  ([^String target-text start end]
+   (span-context target-text start end diagnostic-context-chars))
+  ([^String target-text start end context-chars]
+   (let [p-start (surrogate-safe-start target-text (- (int start) (int context-chars)))
+         s-end (surrogate-safe-end target-text (+ (int end) (int context-chars)))]
+     {:prefix (subs target-text p-start start)
+      :suffix (subs target-text end s-end)})))
+
+(defn find-span-matches
+  "Finds all deterministic matches of `span-spec` (`:exact` or `:start` + `:end`
+  with optional `:prefix` and `:suffix`) inside `target-text`, attaching 1-based
+  `:occurrence`, `:start`, `:end`, `:quote`, and surrogate-safe surrounding
+  `:prefix`/`:suffix` context diagnostics to every candidate match."
+  ([^String target-text span-spec]
+   (find-span-matches target-text span-spec {}))
+  ([^String target-text {:keys [exact start end prefix suffix]} {:keys [context-chars]
+                                                                 :or {context-chars diagnostic-context-chars}}]
+   (cond
+     (and (some? exact) (or (some? start) (some? end)))
+     (result/err :anchor/invalid-span
+                 "Span selector must specify either :exact or :start/:end, not both"
+                 [:span])
+
+     (some? exact)
+     (if (or (not (string? exact)) (empty? exact))
+       (result/err :anchor/invalid-span "Span :exact must be a non-empty string" [:span :exact])
+       (let [raw-hits (find-all-indices target-text exact 0)
+             elen (.length ^String exact)
+             filtered (into []
+                            (keep (fn [pos]
+                                    (let [end-pos (+ pos elen)]
+                                      (when (and (prefix-matches? target-text pos prefix)
+                                                 (suffix-matches? target-text end-pos suffix))
+                                        (merge {:start pos
+                                                :end end-pos
+                                                :quote exact}
+                                               (span-context target-text pos end-pos context-chars))))))
+                            raw-hits)
+             indexed (vec (map-indexed (fn [i m] (assoc m :occurrence (inc i))) filtered))]
+         (result/ok {:kind-label "exact text"
+                     :unbordered-count (count raw-hits)
+                     :matches indexed})))
+
+     (and (some? start) (some? end))
+     (if (or (not (string? start)) (empty? start)
+             (not (string? end)) (empty? end))
+       (result/err :anchor/invalid-span
+                   "Span :start and :end must be non-empty strings"
+                   [:span])
+       (let [start-hits (find-all-indices target-text start 0)
+             slen (.length ^String start)
+             elen (.length ^String end)
+             unbordered-pairs
+             (into []
+                   (keep (fn [s-pos]
+                           (let [after-start (+ s-pos slen)
+                                 e-pos (.indexOf target-text ^String end (int after-start))]
+                             (when (not (neg? e-pos))
+                               {:start s-pos
+                                :end (+ e-pos elen)}))))
+                   start-hits)
+             filtered
+             (into []
+                   (keep (fn [{:keys [start end]}]
+                           (when (and (prefix-matches? target-text start prefix)
+                                      (suffix-matches? target-text end suffix))
+                             (merge {:start start
+                                     :end end
+                                     :quote (subs target-text start end)}
+                                    (span-context target-text start end context-chars)))))
+                   unbordered-pairs)
+             indexed (vec (map-indexed (fn [i m] (assoc m :occurrence (inc i))) filtered))]
+         (result/ok {:kind-label "start/end borders"
+                     :unbordered-count (count unbordered-pairs)
+                     :matches indexed})))
+
+     :else
+     (result/err :anchor/invalid-span
+                 "Span selector must provide :exact or both :start and :end"
+                 [:span]))))
+
 (defn- select-occurrence
   [matches occurrence match-count-when-unbordered kind-label]
   (cond
@@ -128,80 +235,30 @@
 
     (some? occurrence)
     (if (and (integer? occurrence) (<= 1 occurrence (count matches)))
-      (let [chosen (nth matches (dec occurrence))]
-        (result/ok (assoc chosen :occurrence occurrence)))
+      (result/ok (nth matches (dec occurrence)))
       (result/err :anchor/missing-span
                   (str "Span occurrence " occurrence " out of range (found " (count matches) ")")
                   [:span :occurrence]))
 
     (> (count matches) 1)
-    (result/err :anchor/ambiguous-span
-                (str "Span selector matched " (count matches) " occurrences; specify :occurrence or tighter borders")
-                [:span])
+    (result/errors
+     [(assoc (result/error :anchor/ambiguous-span
+                           (str "Span selector matched " (count matches) " occurrences; specify :occurrence or tighter borders")
+                           [:span])
+             :candidates matches)])
 
     :else
-    (result/ok (assoc (first matches) :occurrence 1))))
+    (result/ok (first matches))))
 
 (defn resolve-span
   "Extracts a quoted substring deterministically from `target-text` using
   border selectors (`:exact` or `:start` + `:end`, optional `:prefix`,
   `:suffix`, and 1-based `:occurrence`)."
-  [^String target-text {:keys [exact start end prefix suffix occurrence]}]
-  (cond
-    (and (some? exact) (or (some? start) (some? end)))
-    (result/err :anchor/invalid-span
-                "Span selector must specify either :exact or :start/:end, not both"
-                [:span])
-
-    (some? exact)
-    (if (or (not (string? exact)) (empty? exact))
-      (result/err :anchor/invalid-span "Span :exact must be a non-empty string" [:span :exact])
-      (let [raw-hits (find-all-indices target-text exact 0)
-            elen (.length ^String exact)
-            filtered (into []
-                           (keep (fn [pos]
-                                   (let [end-pos (+ pos elen)]
-                                     (when (and (prefix-matches? target-text pos prefix)
-                                                (suffix-matches? target-text end-pos suffix))
-                                       {:start pos
-                                        :end end-pos
-                                        :quote exact}))))
-                           raw-hits)]
-        (select-occurrence filtered occurrence (count raw-hits) "exact text")))
-
-    (and (some? start) (some? end))
-    (if (or (not (string? start)) (empty? start)
-            (not (string? end)) (empty? end))
-      (result/err :anchor/invalid-span
-                  "Span :start and :end must be non-empty strings"
-                  [:span])
-      (let [start-hits (find-all-indices target-text start 0)
-            slen (.length ^String start)
-            elen (.length ^String end)
-            unbordered-pairs
-            (into []
-                  (keep (fn [s-pos]
-                          (let [after-start (+ s-pos slen)
-                                e-pos (.indexOf target-text ^String end (int after-start))]
-                            (when (not (neg? e-pos))
-                              {:start s-pos
-                               :end (+ e-pos elen)}))))
-                  start-hits)
-            filtered
-            (into []
-                  (keep (fn [{:keys [start end]}]
-                          (when (and (prefix-matches? target-text start prefix)
-                                     (suffix-matches? target-text end suffix))
-                            {:start start
-                             :end end
-                             :quote (subs target-text start end)})))
-                  unbordered-pairs)]
-        (select-occurrence filtered occurrence (count unbordered-pairs) "start/end borders")))
-
-    :else
-    (result/err :anchor/invalid-span
-                "Span selector must provide :exact or both :start and :end"
-                [:span])))
+  [^String target-text {:keys [occurrence] :as span-spec}]
+  (result/bind
+   (find-span-matches target-text span-spec)
+   (fn [{:keys [kind-label unbordered-count matches]}]
+     (select-occurrence matches occurrence unbordered-count kind-label))))
 
 (defn- resolve-target-for-mode
   [parser raw-bytes container-node match-mode]
@@ -226,10 +283,13 @@
            projection when `:output_scope` is present and `:span` is omitted."
   ([doc-input anchor-spec]
    (resolve-anchor doc-input anchor-spec {}))
-  ([doc-input {:keys [output_scope container span]} {:keys [parser] :or {parser (commonmark/parser)}}]
+  ([doc-input {:keys [output_scope container span]} {:keys [parser] :or {parser (commonmark/parser)} :as opts}]
    (let [has-scope? (some? output_scope)
          has-span? (some? span)
-         match-mode (if has-span? (:match_mode span) :raw_markdown)]
+         html-container? (and (map? container) (= :html_element (:kind container)))
+         match-mode (if has-span?
+                      (:match_mode span)
+                      (if html-container? :rendered_text :raw_markdown))]
      (cond
        (and (not has-scope?) (not (map? span)))
        (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
@@ -240,6 +300,11 @@
        (and has-span? (not (contains? valid-match-modes match-mode)))
        (result/err :anchor/invalid-match-mode
                    (str "Anchor :match_mode must be :raw_markdown or :rendered_text, got " (pr-str match-mode))
+                   [:span :match_mode])
+
+       (and html-container? (not= :rendered_text match-mode))
+       (result/err :anchor/invalid-match-mode
+                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
                    [:span :match_mode])
 
        :else
@@ -257,9 +322,17 @@
                      ^bytes effective-bytes (if has-scope?
                                               (.getBytes scoped-text StandardCharsets/UTF_8)
                                               raw-bytes)
-                     container-res (if (some? container)
+                     container-res (cond
+                                     html-container?
+                                     (html/resolve-container effective-bytes
+                                                             container
+                                                             (select-keys opts [:max-file-bytes :max-ast-nodes]))
+
+                                     (some? container)
                                      (result/bind (markdown/parse-containers parser effective-bytes)
                                                   #(locate-container % container))
+
+                                     :else
                                      (result/ok nil))]
                  (result/bind
                   container-res

@@ -1,0 +1,20 @@
+kind: pin
+mode: both
+source_id: cli-features
+sources_dir: sources
+path: snapshots/features.txt
+citation_mode: absence
+output_scope:
+  kind: columns
+  delimiter: whitespace
+  header_row: true
+  columns:
+    - feature
+    - stage
+  key_column: feature
+  row_key: shell_tool
+  join: space
+expected_exit: 0
+expected_quote: shell_tool stable
+expected_mode: absence
+expected_verified_status: fresh

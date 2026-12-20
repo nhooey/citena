@@ -374,3 +374,48 @@
                           (get-in r2 [:value :quote]))
                        (= (get-in r1 [:value :hashes :quote_sha256])
                           (get-in r2 [:value :hashes :quote_sha256]))))))
+
+(deftest html-element-anchor-and-span-candidates-test
+  (let [html-doc (str "<html><body><article id=\"guide\">"
+                      "<div class=\"copy-button\">Copy</div>"
+                      "<p>Alpha target one.</p>"
+                      "<p>Beta target two.</p>"
+                      "</article></body></html>")]
+    (testing "resolves multi-<p> html_element quote in rendered_text and rejects raw_markdown"
+      (let [ok-res (anchor/resolve-anchor
+                    html-doc
+                    {:container {:kind :html_element
+                                 :selector "article#guide"
+                                 :exclude [".copy-button"]}
+                     :span {:exact "Alpha target one.\n\nBeta target two."
+                            :match_mode :rendered_text}})
+            bad-mm (anchor/resolve-anchor
+                    html-doc
+                    {:container {:kind :html_element
+                                 :selector "article#guide"}
+                     :span {:exact "Alpha"
+                            :match_mode :raw_markdown}})]
+        (is (result/ok? ok-res))
+        (is (= (hash/sha256-string "Alpha target one.\n\nBeta target two.")
+               (get-in ok-res [:value :hashes :container_exact_sha256])))
+        (is (= (hash/container-norm-sha256 :html_element "Alpha target one.\n\nBeta target two.")
+               (get-in ok-res [:value :hashes :container_norm_sha256])))
+        (is (result/err? bad-mm))
+        (is (= :anchor/invalid-match-mode (-> bad-mm :errors first :code)))))
+
+    (testing "ambiguous span exposes candidate occurrences, offsets, and surrounding context"
+      (let [amb-res (anchor/resolve-anchor
+                     html-doc
+                     {:container {:kind :html_element
+                                  :selector "article#guide"
+                                  :exclude [".copy-button"]}
+                      :span {:exact "target"
+                             :match_mode :rendered_text}})
+            err (first (:errors amb-res))
+            cands (:candidates err)]
+        (is (result/err? amb-res))
+        (is (= :anchor/ambiguous-span (:code err)))
+        (is (= 2 (count cands)))
+        (is (= [1 2] (mapv :occurrence cands)))
+        (is (= "Alpha " (:prefix (first cands))))
+        (is (= " one.\n\nBeta target two." (:suffix (first cands))))))))

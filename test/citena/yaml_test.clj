@@ -2,7 +2,9 @@
   (:require
    [citena.defaults :as defaults]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.yaml :as yaml]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
@@ -134,3 +136,65 @@
                   (and (result/ok? res)
                        (vector? (:value res))
                        (= items (:value res))))))
+
+(deftest yaml-emit-string-roundtrip-and-determinism-test
+  (let [shared-hashes {:file_sha256 (str "sha256:" (apply str (repeat 64 "a")))
+                       :container_exact_sha256 (str "sha256:" (apply str (repeat 64 "b")))
+                       :container_norm_sha256 (str "sha256:" (apply str (repeat 64 "c")))
+                       :quote_sha256 (str "sha256:" (apply str (repeat 64 "d")))}
+        citation {:source_id "src-web"
+                  :mode :cite
+                  :path "snapshots/doc.html"
+                  :container {:kind :html_element
+                              :selector "article#api"
+                              :exclude [".copy-button" "time"]}
+                  :span {:exact "on\nyes\n2026-04-01T12:00:00Z"
+                         :match_mode :rendered_text}
+                  :hashes shared-hashes
+                  :notes "yes"}
+        manifest {:schema_version 1
+                  :citations [citation citation]}]
+    (testing "emits deterministic block-style YAML 1.2 without anchors or aliases even for shared refs"
+      (let [r1 (yaml/emit-string manifest)
+            r2 (yaml/emit-string manifest)]
+        (is (result/ok? r1))
+        (is (= (:value r1) (:value r2)))
+        (is (not (string/includes? (:value r1) "&")))
+        (is (not (string/includes? (:value r1) "*")))
+        (let [parsed (yaml/parse-string (:value r1))
+              decoded (schema/decode :citena/CitationsManifest (:value parsed))
+              validated (schema/validate :citena/CitationsManifest decoded)]
+          (is (result/ok? parsed))
+          (is (result/ok? validated))
+          (is (= manifest (:value validated))))))
+
+    (testing "preserves YAML 1.2 Core Schema scalar types on round-trip"
+      (let [doc {:flag_on "on"
+                 :flag_off "off"
+                 :flag_yes "yes"
+                 :flag_no "no"
+                 :date_str "2026-04-01"
+                 :ts_str "2026-04-01T12:34:56Z"
+                 :bool_str "true"
+                 :num_str "42"
+                 :real_bool true
+                 :real_int 42}
+            emitted (yaml/emit-string doc)
+            parsed (yaml/parse-string (:value emitted) {:key-fn keyword})]
+        (is (result/ok? emitted))
+        (is (result/ok? parsed))
+        (is (= doc (:value parsed)))))))
+
+(defspec yaml-emit-parse-roundtrip-preserves-scalars 50
+  (prop/for-all [s (gen/elements ["on" "off" "yes" "no" "true" "false" "null" "~"
+                                  "2026-04-01" "2026-04-01T00:00:00Z" "123" "0"
+                                  "key: value" "line1\nline2" "  padded  "])
+                 b gen/boolean
+                 n (gen/choose -1000 1000)]
+                (let [payload {"s" s "b" b "n" n "items" [s "yes" "on"]}
+                      emitted (yaml/emit-string payload)
+                      parsed (when (result/ok? emitted)
+                               (yaml/parse-string (:value emitted)))]
+                  (and (result/ok? emitted)
+                       (result/ok? parsed)
+                       (= payload (:value parsed))))))

@@ -10,6 +10,7 @@
    [citena.cli-scope :as cli-scope]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
+   [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
    [citena.privacy :as privacy]
@@ -57,6 +58,10 @@
    :anchor/invalid-container :invalid-anchor
    :anchor/invalid-span :invalid-anchor
    :anchor/invalid-match-mode :invalid-anchor
+   :html/ast-too-large :invalid-anchor
+   :html/file-too-large :invalid-anchor
+   :html/invalid-utf8 :missing-file
+   :html/invalid-input :invalid-anchor
    :scope/missing-border :missing-span
    :scope/ambiguous-border :ambiguous-span
    :scope/border-mismatch :border-mismatch
@@ -203,8 +208,10 @@
 (defn- current-container-text
   [parser raw-bytes container]
   (when (some? container)
-    (let [parsed (result/bind (markdown/parse-containers parser raw-bytes)
-                              #(anchor/locate-container % container))]
+    (let [parsed (if (= :html_element (:kind container))
+                   (html/resolve-container raw-bytes container)
+                   (result/bind (markdown/parse-containers parser raw-bytes)
+                                #(anchor/locate-container % container)))]
       (when (result/ok? parsed)
         (:text (:value parsed))))))
 
@@ -301,6 +308,8 @@
                                  raw-bytes)]
     (or (current-container-text parser effective-bytes container)
         scoped-text
+        (when (= :html_element (:kind container))
+          (result/unwrap-or (html/render-document-text effective-bytes) nil))
         (result/unwrap-or (markdown/decode-utf8 raw-bytes) ""))))
 
 (defn- evaluate-resolved-overlay

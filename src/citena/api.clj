@@ -19,6 +19,7 @@
    [citena.ir :as ir]
    [citena.ledger :as ledger]
    [citena.markdown.commonmark :as commonmark]
+   [citena.pin :as pin]
    [citena.privacy :as privacy]
    [citena.recovery :as recovery]
    [citena.result :as result]
@@ -1156,3 +1157,29 @@
                     (cond-> {:registry (resolve-registry opts)}
                       (some? (:closure-mode opts))
                       (assoc :closure-mode (:closure-mode opts))))))))
+
+(defn inspect-source
+  "Inspects offline UTF-8 `doc-input` (bytes or string) without filesystem or
+  network I/O, listing addressable Markdown AST containers, matched
+  `html_element` occurrences with per-selector `exclude` match counts, or
+  projected `local_cli` `output_scope` slices alongside `file_sha256`,
+  optional `container_exact_sha256`/`container_norm_sha256`, and
+  `snapshot_sha256` metadata."
+  ([doc-input]
+   (inspect-source doc-input {}))
+  ([doc-input opts]
+   (pin/inspect-source doc-input (assoc opts :parser (resolve-parser opts)))))
+
+(defn pin
+  "Deterministically pins a single unambiguous citation against offline UTF-8
+  `doc-input` (bytes or string) across Markdown AST containers, raw HTML
+  `html_element` + `exclude` containers, `local_cli` `output_scope`
+  projections, whole-file anchors, and `mode: absence` citations.
+
+  Validates the emitted map against `:citena/Citation` and round-trip verifies
+  `:fresh` (`:unchanged`) via `citena.drift/evaluate-citation` before returning
+  `{:ok true :value {:citation ... :resolved ... :inspect ... :snapshot_sha256 ...}}`."
+  ([doc-input spec]
+   (pin doc-input spec {}))
+  ([doc-input spec opts]
+   (pin/pin doc-input spec (assoc opts :parser (resolve-parser opts)))))

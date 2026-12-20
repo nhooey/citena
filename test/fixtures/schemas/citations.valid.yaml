@@ -56,3 +56,23 @@ citations:
     hashes:
       file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  - source_id: src-web-html
+    mode: cite
+    verification_status: verified
+    path: snapshots/spec.html
+    container:
+      kind: html_element
+      selector: article.docs > section#api
+      exclude:
+        - .copy-button
+        - nav.toc
+        - time
+      occurrence: 1
+    span:
+      exact: quoted html text
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

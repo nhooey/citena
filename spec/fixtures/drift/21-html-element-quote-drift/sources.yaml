@@ -1,0 +1,29 @@
+schema_version: 1
+sources:
+  web-spec:
+    path: snapshots/spec.html
+    witness:
+      witness_id: w-web-spec
+      kind: web_doc
+      url: https://example.org/spec
+      snapshot_sha256: sha256:f31025bc32a91e8a698c8d6a0033550b7f6aad09a1c1ae8831ca93c6999917ad
+      retrieved_at: '2026-04-01T12:00:00Z'
+    container:
+      kind: html_element
+      selector: article#spec
+      exclude:
+        - .copy-button
+        - nav.toc
+        - .last-updated
+        - time
+    span:
+      exact: |-
+        First pinned sentence.
+
+        Second pinned sentence.
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:f31025bc32a91e8a698c8d6a0033550b7f6aad09a1c1ae8831ca93c6999917ad
+      container_exact_sha256: sha256:f25d8b5400c5fed40acc29828d3e3eef41b5c6354901d884acdb8e96da7963f3
+      container_norm_sha256: sha256:f25d8b5400c5fed40acc29828d3e3eef41b5c6354901d884acdb8e96da7963f3
+      quote_sha256: sha256:cbacd9f9418a327bdd0f8192d5e8c43fd12e70e35aa2f63b18ddf451e586ff4c

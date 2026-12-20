@@ -8,9 +8,10 @@
   (:require
    [citena.result :as result])
   (:import
-   (java.util List Map Set)
-   (org.snakeyaml.engine.v2.api Load LoadSettings)
+   (java.util ArrayList LinkedHashMap List Map Set)
+   (org.snakeyaml.engine.v2.api Dump DumpSettings Load LoadSettings)
    (org.snakeyaml.engine.v2.api.lowlevel Parse)
+   (org.snakeyaml.engine.v2.common FlowStyle)
    (org.snakeyaml.engine.v2.events Event$ID NodeEvent ScalarEvent)
    (org.snakeyaml.engine.v2.exceptions DuplicateKeyException Mark YamlEngineException)
    (org.snakeyaml.engine.v2.schema CoreSchema)))
@@ -180,3 +181,121 @@
          (result/err :yaml/parse-error (.getMessage ex)))
        (catch IllegalArgumentException ex
          (result/err :yaml/parse-error (.getMessage ex)))))))
+
+(defn- keyword->yaml-string
+  [k]
+  (if-let [ns-part (namespace k)]
+    (str ns-part "/" (name k))
+    (name k)))
+
+(defn- normalize-dump-key
+  [k path]
+  (cond
+    (string? k) (result/ok k)
+    (keyword? k) (result/ok (keyword->yaml-string k))
+    (or (integer? k) (boolean? k)) (result/ok k)
+    :else (result/err :yaml/emit-error
+                      (str "Unsupported YAML mapping key type: " (pr-str (type k)))
+                      path)))
+
+(defn- prepare-for-dump
+  "Recursively converts Clojure data into fresh Java `LinkedHashMap` (with
+  lexicographically sorted keys) and `ArrayList` instances so SnakeYAML Engine
+  emits deterministic block-style YAML 1.2 with zero anchors or aliases."
+  [value path]
+  (cond
+    (nil? value) (result/ok nil)
+    (string? value) (result/ok value)
+    (boolean? value) (result/ok value)
+    (integer? value) (result/ok value)
+    (float? value) (if (or (Double/isNaN (double value))
+                           (Double/isInfinite (double value)))
+                     (result/err :yaml/emit-error
+                                 "YAML emitter does not allow NaN or Infinite floats"
+                                 path)
+                     (result/ok value))
+    (number? value) (result/ok value)
+    (keyword? value) (result/ok (keyword->yaml-string value))
+
+    (map? value)
+    (result/bind
+     (result/collect
+      (map (fn [[k v]]
+             (result/bind
+              (normalize-dump-key k path)
+              (fn [dk]
+                (result/map-ok
+                 (prepare-for-dump v (conj path dk))
+                 (fn [dv] [dk dv])))))
+           value))
+     (fn [entries]
+       (let [sorted-entries (sort-by (fn [[k _]] (str k)) entries)
+             lhm (LinkedHashMap.)]
+         (loop [rem sorted-entries]
+           (if-let [[k v] (first rem)]
+             (if (.containsKey lhm k)
+               (result/err :yaml/duplicate-key
+                           (str "Duplicate YAML key after keyword normalization: " (pr-str k))
+                           (conj path k))
+               (do
+                 (.put lhm k v)
+                 (recur (rest rem))))
+             (result/ok lhm))))))
+
+    (set? value)
+    (result/map-ok
+     (result/collect
+      (map-indexed (fn [i item] (prepare-for-dump item (conj path i)))
+                   (sort-by pr-str value)))
+     (fn [items]
+       (let [al (ArrayList. (count items))]
+         (doseq [item items] (.add al item))
+         al)))
+
+    (sequential? value)
+    (result/map-ok
+     (result/collect
+      (map-indexed (fn [i item] (prepare-for-dump item (conj path i))) value))
+     (fn [items]
+       (let [al (ArrayList. (count items))]
+         (doseq [item items] (.add al item))
+         al)))
+
+    :else
+    (result/err :yaml/emit-error
+                (str "Unsupported value type for YAML 1.2 emission: " (pr-str (type value)))
+                path)))
+
+(defn- build-dump-settings
+  ^DumpSettings []
+  (-> (DumpSettings/builder)
+      (.setSchema (CoreSchema.))
+      (.setDefaultFlowStyle FlowStyle/BLOCK)
+      (.setIndent 2)
+      (.setIndicatorIndent 2)
+      (.setIndentWithIndicator true)
+      (.setSplitLines false)
+      (.setMultiLineFlow false)
+      (.setUseUnicodeEncoding true)
+      (.setBestLineBreak "\n")
+      (.setDereferenceAliases Boolean/TRUE)
+      (.build)))
+
+(defn emit-string
+  "Serializes `value` into a deterministic YAML 1.2 Core Schema string in
+  canonical block style with sorted keys, keyword-to-string conversion, and
+  zero anchors, aliases, or merge keys, wrapped in a `citena.result` envelope."
+  [value]
+  (result/bind
+   (prepare-for-dump value [])
+   (fn [prepared]
+     (try
+       (let [dumped (.dumpToString (Dump. (build-dump-settings)) prepared)]
+         (result/ok (if (and (pos? (count dumped))
+                             (not= \newline (.charAt dumped (dec (count dumped)))))
+                      (str dumped "\n")
+                      dumped)))
+       (catch YamlEngineException ex
+         (result/err :yaml/emit-error (.getMessage ex)))
+       (catch Exception ex
+         (result/err :yaml/emit-error (.getMessage ex)))))))

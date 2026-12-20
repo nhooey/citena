@@ -78,3 +78,25 @@ sources:
       command:
         - tool
         - --help
+  src-web-html:
+    path: snapshots/spec-page.html
+    container:
+      kind: html_element
+      selector: main > article.docs
+      exclude:
+        - .copy-button
+        - .last-updated
+        - time
+    span:
+      exact: quoted html text
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    witness:
+      witness_id: w-web-html
+      kind: web_doc
+      url: https://example.org/spec/html-guide
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

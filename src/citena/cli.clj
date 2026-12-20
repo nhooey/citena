@@ -16,9 +16,11 @@
    [citena.defaults :as defaults]
    [citena.hash :as hash]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.shell.fs :as fs]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
+   [citena.yaml :as yaml]
    [clojure.string :as string]))
 
 (def ^:private exit-ok 0)
@@ -65,6 +67,25 @@
     (some? code) (str code)
     :else ""))
 
+(defn- format-candidate-line
+  [cand]
+  (cond
+    (contains? cand :start)
+    (str "  occurrence " (:occurrence cand)
+         " [" (:start cand) ".." (:end cand) "]:"
+         " prefix=" (pr-str (:prefix cand))
+         " quote=" (pr-str (:quote cand))
+         " suffix=" (pr-str (:suffix cand)))
+
+    (contains? cand :byte_start)
+    (str "  occurrence " (:occurrence cand)
+         " [bytes " (:byte_start cand) ".." (:byte_end cand) "]"
+         (when (some? (:preview cand))
+           (str ": " (pr-str (:preview cand)))))
+
+    :else
+    (str "  candidate " (pr-str cand))))
+
 (defn- format-error-output
   [fmt errors]
   (if (= "json" fmt)
@@ -72,10 +93,12 @@
      :err ""}
     {:out ""
      :err (str (string/join "\n"
-                            (map (fn [{:keys [code message path]}]
+                            (map (fn [{:keys [code message path candidates]}]
                                    (str "error [" (format-error-code code) "]"
                                         (when (seq path) (str " " (string/join "." (map str path))))
-                                        ": " message))
+                                        ": " message
+                                        (when (seq candidates)
+                                          (str "\n" (string/join "\n" (map format-candidate-line candidates))))))
                                  errors))
                "\n")}))
 
@@ -158,13 +181,58 @@
                     :check {:coerce :boolean :desc "Exit 1 if --out differs from bundled output without writing"}
                     :open-allof {:coerce :boolean :desc "Allow allOf extension of citena objects with unevaluatedProperties: false"}
                     :format {:ref "<human|json>" :default "human" :desc "Output format for status and errors"}
-                    :help {:coerce :boolean :alias :h :desc "Show help"}}})
+                    :help {:coerce :boolean :alias :h :desc "Show help"}}
+   "pin" {:file {:ref "<path>" :coerce :string :desc "Direct offline UTF-8 source file path"}
+          :source {:ref "<ID=PATH>" :coerce [:string] :desc "Read-only source directory mapping (repeatable)"}
+          :source-id {:ref "<ID>" :coerce :string :desc "Source ID for emitted citation (required with --source and for pinning with --file)"}
+          :path {:ref "<relpath>" :coerce :string :desc "Relative path inside --source root (or optional citation path with --file)"}
+          :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
+          :container-kind {:ref "<kind>" :coerce :string :desc "Markdown container kind (heading_section|paragraph|list_item|blockquote|fenced_code|table)"}
+          :heading-path {:ref "<heading>" :coerce [:string] :desc "Markdown heading path segment (repeatable)"}
+          :index {:ref "<N>" :coerce :long :desc "0-based Markdown container index"}
+          :lang {:ref "<lang>" :coerce :string :desc "Fenced code block language filter"}
+          :container-occurrence {:ref "<N>" :coerce :long :desc "1-based container occurrence"}
+          :html-selector {:ref "<css>" :coerce :string :desc "Standard CSS selector for html_element container"}
+          :exclude {:ref "<css>" :coerce [:string] :desc "Standard CSS selector for excluded descendant widget (repeatable)"}
+          :output-scope-file {:ref "<file>" :coerce :string :desc "YAML or JSON file declaring an output_scope map"}
+          :scope-pointer {:ref "<ptr>" :coerce :string :desc "RFC 6901 JSON Pointer for json_pointer output_scope"}
+          :scope-columns {:ref "<col>" :coerce [:string] :desc "1-based column index or header name for columns output_scope (repeatable or comma-separated)"}
+          :scope-delimiter {:ref "<char|whitespace>" :coerce :string :desc "Delimiter for columns output_scope (default whitespace)"}
+          :scope-header-row {:ref "<true|false|N>" :coerce :string :desc "Header row for columns output_scope (true, false, or 1-based row number)"}
+          :scope-key-column {:ref "<col>" :coerce :string :desc "1-based index or header name for columns row filtering"}
+          :scope-row-key {:ref "<value>" :coerce :string :desc "Exact literal row key value for columns row filtering"}
+          :scope-join {:ref "<space|tab>" :coerce :string :desc "Column joiner for columns output_scope (default space)"}
+          :scope-start {:ref "<marker>" :coerce :string :desc "Start marker for border_section output_scope"}
+          :scope-end {:ref "<marker>" :coerce :string :desc "End marker for border_section output_scope"}
+          :scope-prefix {:ref "<text>" :coerce :string :desc "Optional left border for border_section output_scope"}
+          :scope-suffix {:ref "<text>" :coerce :string :desc "Optional right border for border_section output_scope"}
+          :scope-occurrence {:ref "<N>" :coerce :long :desc "1-based occurrence for border_section output_scope"}
+          :exact {:ref "<text>" :coerce :string :desc "Exact quoted substring to pin"}
+          :start {:ref "<text>" :coerce :string :desc "Start border for border span"}
+          :end {:ref "<text>" :coerce :string :desc "End border for border span"}
+          :prefix {:ref "<text>" :coerce :string :desc "Optional left border context"}
+          :suffix {:ref "<text>" :coerce :string :desc "Optional right border context"}
+          :occurrence {:ref "<N>" :coerce :long :desc "1-based span occurrence"}
+          :match-mode {:ref "<raw_markdown|rendered_text>" :coerce :string :desc "Span match mode"}
+          :mode {:ref "<cite|transclude|diverge|absence>" :coerce :string :default "cite" :desc "Citation mode"}
+          :auto-borders {:coerce :boolean :desc "Derive minimal surrogate-safe prefix/suffix borders (requires --occurrence)"}
+          :list-containers {:coerce :boolean :desc "List addressable containers or matched HTML occurrences"}
+          :preview {:coerce :boolean :desc "Preview extracted minimal kernel and digests"}
+          :format {:ref "<yaml|json|human>" :coerce :string :default "yaml" :desc "Output format"}
+          :help {:coerce :boolean :alias :h :desc "Show help"}}})
+
+(def ^:private default-allowed-formats
+  #{"human" "json"})
+
+(def ^:private subcommand-allowed-formats
+  {"pin" #{"human" "json" "yaml"}})
 
 (def ^:private subcommand-summaries
   {"verify" "Verify graph, drift, watch gaps, synth.lock.json, and ledgers offline"
    "build" "Compose and atomically emit output artifacts (or --check)"
    "drift" "Inspect 4-state citation drift and watch gaps"
    "recover" "Propose non-mutating heuristic re-anchors"
+   "pin" "Inspect minimal kernels and emit verified YAML 1.2 or JSON citation snippets"
    "synth" "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
    "pairs" "Emit claim-versus-pinned-source review pairs"
    "provenance" "Query provenance report, clusters, frontier, or blast-radius"
@@ -176,6 +244,7 @@
    ["build" "build"]
    ["drift" "drift"]
    ["recover" "recover"]
+   ["pin" "pin"]
    ["synth" "synth"]
    ["pairs" "pairs"]
    ["provenance" "provenance"]
@@ -222,26 +291,37 @@
        "  bundle  " (get subcommand-summaries "schema-bundle") "\n\n"
        "Run 'citena schema <export|bundle> --help' for options.\n"))
 
+(defn- format-expected-label
+  [allowed-formats]
+  (let [ordered (vec (sort allowed-formats))]
+    (case (count ordered)
+      1 (first ordered)
+      2 (str (first ordered) " or " (second ordered))
+      (str (string/join ", " (pop ordered)) ", or " (peek ordered)))))
+
 (defn- parse-subcommand-opts
-  [spec raw-args]
-  (let [parse-err (volatile! nil)
-        parsed (try
-                 (cli/parse-opts raw-args
-                                 {:spec spec
-                                  :restrict true
-                                  :error-fn (fn [err]
-                                              (vreset! parse-err err))})
-                 (catch Exception ex
-                   (vreset! parse-err {:msg (.getMessage ex)})
-                   nil))]
-    (if-let [err @parse-err]
-      (result/err :cli/invalid-args
-                  (or (:msg err) (str "Invalid CLI option: " (:option err))))
-      (if (and (contains? spec :format)
-               (not (#{"human" "json"} (:format parsed))))
-        (result/err :cli/invalid-format
-                    (str "Invalid --format value (expected human or json): " (:format parsed)))
-        (result/ok parsed)))))
+  ([spec raw-args]
+   (parse-subcommand-opts spec raw-args default-allowed-formats))
+  ([spec raw-args allowed-formats]
+   (let [parse-err (volatile! nil)
+         parsed (try
+                  (cli/parse-opts raw-args
+                                  {:spec spec
+                                   :restrict true
+                                   :error-fn (fn [err]
+                                               (vreset! parse-err err))})
+                  (catch Exception ex
+                    (vreset! parse-err {:msg (.getMessage ex)})
+                    nil))]
+     (if-let [err @parse-err]
+       (result/err :cli/invalid-args
+                   (or (:msg err) (str "Invalid CLI option: " (:option err))))
+       (if (and (contains? spec :format)
+                (not (contains? allowed-formats (:format parsed))))
+         (result/err :cli/invalid-format
+                     (str "Invalid --format value (expected " (format-expected-label allowed-formats) "): "
+                          (:format parsed)))
+         (result/ok parsed))))))
 
 (defn- run-handler-with-fmt
   [fmt f]
@@ -758,11 +838,424 @@
                                              (str "Expected 'citena schema export' or 'citena schema bundle', got: "
                                                   (pr-str sub)))]))))
 
+(def ^:private pin-match-failure-codes
+  #{:anchor/missing-container
+    :anchor/ambiguous-container
+    :anchor/missing-span
+    :anchor/ambiguous-span
+    :anchor/border-mismatch
+    :scope/missing-border
+    :scope/ambiguous-border
+    :scope/border-mismatch
+    :scope/row-not-found
+    :scope/json-pointer-not-found
+    :pin/auto-borders-ambiguous})
+
+(defn- pin-error-response
+  [fmt errors]
+  (let [exit (if (and (seq errors)
+                      (every? #(contains? pin-match-failure-codes (:code %)) errors))
+               exit-check-failed
+               exit-usage-or-io)]
+    (merge {:exit exit}
+           (format-error-output fmt errors))))
+
+(defn- parse-column-token
+  [raw]
+  (let [s (string/trim (str raw))]
+    (if (re-matches #"^[1-9][0-9]*$" s)
+      (Long/parseLong s)
+      s)))
+
+(defn- parse-columns-flag
+  [raw-cols]
+  (->> raw-cols
+       (mapcat #(string/split (str %) #"," -1))
+       (map string/trim)
+       (remove empty?)
+       (mapv parse-column-token)))
+
+(defn- parse-header-row-flag
+  [raw]
+  (cond
+    (nil? raw) (result/ok nil)
+    (or (true? raw) (= "true" raw)) (result/ok true)
+    (or (false? raw) (= "false" raw)) (result/ok false)
+    (and (integer? raw) (pos? raw)) (result/ok (long raw))
+    (re-matches #"^[1-9][0-9]*$" (str raw)) (result/ok (Long/parseLong (str raw)))
+    :else (result/err :cli/invalid-args
+                      (str "Invalid --scope-header-row value (expected true, false, or 1-based positive integer): "
+                           (pr-str raw)))))
+
+(defn- build-pin-output-scope
+  [opts]
+  (let [has-file? (some? (:output-scope-file opts))
+        has-ptr? (some? (:scope-pointer opts))
+        has-cols? (boolean (or (seq (:scope-columns opts))
+                               (some? (:scope-delimiter opts))
+                               (some? (:scope-header-row opts))
+                               (some? (:scope-key-column opts))
+                               (some? (:scope-row-key opts))
+                               (some? (:scope-join opts))))
+        has-border? (or (some? (:scope-start opts))
+                        (some? (:scope-end opts))
+                        (some? (:scope-prefix opts))
+                        (some? (:scope-suffix opts))
+                        (some? (:scope-occurrence opts)))
+        mode-count (count (filter true? [has-file? has-ptr? has-cols? has-border?]))]
+    (cond
+      (> mode-count 1)
+      (result/err :cli/conflicting-flags
+                  "Specify at most one output_scope mode (--output-scope-file, --scope-pointer, --scope-columns, or --scope-start/--scope-end)")
+
+      has-file?
+      (let [fp (:output-scope-file opts)
+            lower (string/lower-case fp)
+            read-res (if (or (string/ends-with? lower ".yaml")
+                             (string/ends-with? lower ".yml"))
+                       (fs/read-yaml-file fp)
+                       (fs/read-json-file fp))]
+        (result/bind read-res
+                     (fn [raw]
+                       (let [decoded (schema/decode :citena/OutputScope raw)]
+                         (schema/validate :citena/OutputScope decoded)))))
+
+      has-ptr?
+      (let [scope {:kind :json_pointer
+                   :pointer (:scope-pointer opts)}]
+        (schema/validate :citena/OutputScope scope))
+
+      has-cols?
+      (let [cols (parse-columns-flag (:scope-columns opts))]
+        (if (empty? cols)
+          (result/err :cli/invalid-args "columns output_scope requires --scope-columns")
+          (result/bind
+           (parse-header-row-flag (:scope-header-row opts))
+           (fn [hdr]
+             (let [raw-delim (or (:scope-delimiter opts) "whitespace")
+                   delim (if (= "whitespace" raw-delim) :whitespace raw-delim)
+                   raw-join (:scope-join opts)
+                   scope (cond-> {:kind :columns
+                                  :delimiter delim
+                                  :columns cols}
+                           (some? hdr) (assoc :header_row hdr)
+                           (some? (:scope-key-column opts))
+                           (assoc :key_column (parse-column-token (:scope-key-column opts)))
+                           (some? (:scope-row-key opts))
+                           (assoc :row_key (:scope-row-key opts))
+                           (some? raw-join)
+                           (assoc :join (keyword raw-join)))]
+               (schema/validate :citena/OutputScope scope))))))
+
+      has-border?
+      (if (or (string/blank? (:scope-start opts))
+              (string/blank? (:scope-end opts)))
+        (result/err :cli/invalid-args
+                    "border_section output_scope requires both --scope-start and --scope-end")
+        (let [scope (cond-> {:kind :border_section
+                             :start (:scope-start opts)
+                             :end (:scope-end opts)}
+                      (some? (:scope-prefix opts)) (assoc :prefix (:scope-prefix opts))
+                      (some? (:scope-suffix opts)) (assoc :suffix (:scope-suffix opts))
+                      (some? (:scope-occurrence opts)) (assoc :occurrence (:scope-occurrence opts)))]
+          (schema/validate :citena/OutputScope scope)))
+
+      :else
+      (result/ok nil))))
+
+(def ^:private markdown-container-kinds-str
+  #{"heading_section" "paragraph" "list_item" "blockquote" "fenced_code" "table"})
+
+(defn- build-pin-container
+  [opts]
+  (let [has-html? (some? (:html-selector opts))
+        has-excl? (boolean (seq (:exclude opts)))
+        has-md? (boolean (or (some? (:container-kind opts))
+                             (seq (:heading-path opts))
+                             (some? (:index opts))
+                             (some? (:lang opts))))
+        list-mode? (boolean (:list-containers opts))]
+    (cond
+      (and has-excl? (not has-html?))
+      (result/err :cli/invalid-args "--exclude requires --html-selector")
+
+      (and (or has-html? has-excl?) has-md?)
+      (result/err :cli/conflicting-flags
+                  "Cannot combine --html-selector/--exclude with Markdown container flags (--container-kind, --heading-path, --index, --lang)")
+
+      has-html?
+      (result/ok
+       (cond-> {:kind :html_element
+                :selector (:html-selector opts)}
+         has-excl? (assoc :exclude (vec (:exclude opts)))
+         (some? (:container-occurrence opts)) (assoc :occurrence (:container-occurrence opts))))
+
+      has-md?
+      (let [ck (:container-kind opts)]
+        (cond
+          (and (nil? ck) (not list-mode?))
+          (result/err :cli/invalid-args
+                      "Markdown container selectors require --container-kind")
+
+          (and (some? ck) (not (contains? markdown-container-kinds-str ck)))
+          (result/err :cli/invalid-args
+                      (str "Invalid --container-kind (expected one of "
+                           (string/join ", " (sort markdown-container-kinds-str)) "): " ck))
+
+          :else
+          (result/ok
+           (cond-> {}
+             (some? ck) (assoc :kind (keyword ck))
+             (seq (:heading-path opts)) (assoc :heading_path (vec (:heading-path opts)))
+             (some? (:index opts)) (assoc :index (:index opts))
+             (some? (:lang opts)) (assoc :lang (:lang opts))
+             (some? (:container-occurrence opts)) (assoc :occurrence (:container-occurrence opts))))))
+
+      (some? (:container-occurrence opts))
+      (result/err :cli/invalid-args
+                  "--container-occurrence requires --html-selector or --container-kind")
+
+      :else
+      (result/ok nil))))
+
+(defn- build-pin-span
+  [opts]
+  (let [has-any? (or (some? (:exact opts))
+                     (some? (:start opts))
+                     (some? (:end opts))
+                     (some? (:prefix opts))
+                     (some? (:suffix opts))
+                     (some? (:occurrence opts))
+                     (some? (:match-mode opts)))]
+    (when has-any?
+      (cond-> {}
+        (some? (:exact opts)) (assoc :exact (:exact opts))
+        (some? (:start opts)) (assoc :start (:start opts))
+        (some? (:end opts)) (assoc :end (:end opts))
+        (some? (:prefix opts)) (assoc :prefix (:prefix opts))
+        (some? (:suffix opts)) (assoc :suffix (:suffix opts))
+        (some? (:occurrence opts)) (assoc :occurrence (:occurrence opts))
+        (some? (:match-mode opts)) (assoc :match_mode (keyword (:match-mode opts)))))))
+
+(defn- load-pin-source-bytes
+  [opts inspect-only?]
+  (let [has-file? (some? (:file opts))
+        has-source? (boolean (seq (:source opts)))]
+    (cond
+      (and has-file? has-source?)
+      (result/err :cli/conflicting-flags
+                  "Specify either --file or --source, not both")
+
+      (and (not has-file?) (not has-source?))
+      (result/err :cli/missing-source
+                  "citena pin requires either --file <PATH> or --source <ID=DIR> --source-id <ID> --path <RELPATH>")
+
+      has-file?
+      (if (and (not inspect-only?) (string/blank? (:source-id opts)))
+        (result/err :cli/missing-source-id
+                    "Citation pinning with --file requires --source-id <ID> (omit --source-id only with --list-containers or --preview)")
+        (result/map-ok
+         (fs/read-utf8-file (:file opts))
+         (fn [^String text]
+           {:bytes (.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+            :source-id (:source-id opts)
+            :path (:path opts)})))
+
+      :else
+      (let [sid (:source-id opts)
+            rel-path (:path opts)]
+        (cond
+          (string/blank? sid)
+          (result/err :cli/missing-source-id
+                      "citena pin with --source requires --source-id <ID>")
+
+          (string/blank? rel-path)
+          (result/err :cli/missing-path
+                      "citena pin with --source requires --path <RELPATH>")
+
+          :else
+          (result/bind
+           (sources/open-source-store (:source opts)
+                                      {:allowed-store-roots (:allow-store-root opts)
+                                       :include-inventory? false})
+           (fn [{:keys [source-store roots]}]
+             (if-not (contains? roots sid)
+               (result/err :cli/unknown-source-id
+                           (str "Source ID " (pr-str sid) " was not mounted via --source"))
+               (let [raw-bytes (source-store sid rel-path)]
+                 (if (nil? raw-bytes)
+                   (result/err :fs/not-found
+                               (str "Source file not found under --source " sid ": " rel-path))
+                   (result/ok {:bytes raw-bytes
+                               :source-id sid
+                               :path rel-path})))))))))))
+
+(defn- human-pin-inspect
+  [insp]
+  (let [mode (:mode insp)
+        header (str "snapshot_sha256: " (:snapshot_sha256 insp) "\n"
+                    (when (:container_exact_sha256 insp)
+                      (str "container_exact_sha256: " (:container_exact_sha256 insp) "\n"))
+                    (when (:container_norm_sha256 insp)
+                      (str "container_norm_sha256: " (:container_norm_sha256 insp) "\n"))
+                    (when (:quote_sha256 insp)
+                      (str "quote_sha256: " (:quote_sha256 insp) "\n")))]
+    (case mode
+      :markdown_document
+      (str header
+           "containers: " (count (:containers insp)) "\n"
+           (string/join
+            ""
+            (for [c (:containers insp)]
+              (str "  - " (name (:kind c))
+                   (when (seq (:heading_path c))
+                     (str " [" (string/join "/" (:heading_path c)) "]"))
+                   (when (some? (:index c)) (str " #" (:index c)))
+                   (when (some? (:lang c)) (str " (" (:lang c) ")"))
+                   " bytes=" (:byte_start c) ".." (:byte_end c)
+                   " preview=" (pr-str (:text_preview c))
+                   "\n"))))
+
+      :html_element
+      (if (contains? insp :occurrences)
+        (str header
+             "selector: " (:selector insp) " (matches=" (:match_count insp) ")\n"
+             (string/join
+              ""
+              (for [occ (:occurrences insp)]
+                (str "  - occurrence " (:occurrence occ)
+                     " valid=" (:valid occ)
+                     " bytes=" (:byte_start occ) ".." (:byte_end occ)
+                     (when (seq (:exclude_counts occ))
+                       (str " excludes="
+                            (string/join ", "
+                                         (map #(str (:selector %) ":" (:matches %))
+                                              (:exclude_counts occ)))))
+                     "\n"
+                     (if (:valid occ)
+                       (str "    kernel: " (pr-str (:rendered_text occ)) "\n")
+                       (str "    error: " (get-in occ [:error :message]) "\n"))))))
+        (str header
+             "selector: " (get-in insp [:container :selector])
+             " (occurrence=" (:occurrence insp) "/" (:match_count insp) ")\n"
+             (when (seq (:exclude_counts insp))
+               (str "excludes: "
+                    (string/join ", "
+                                 (map #(str (:selector %) ":" (:matches %))
+                                      (:exclude_counts insp)))
+                    "\n"))
+             "--- kernel ---\n"
+             (:kernel_text insp)
+             "\n"))
+
+      (str header
+           (when (:container insp)
+             (str "container: " (pr-str (:container insp)) "\n"))
+           (when (:output_scope insp)
+             (str "output_scope: " (pr-str (:output_scope insp)) "\n"))
+           "--- kernel ---\n"
+           (:kernel_text insp)
+           "\n"))))
+
+(defn- human-pin-result
+  [pin-val yaml-str]
+  (let [insp (:inspect pin-val)]
+    (str "snapshot_sha256: " (:snapshot_sha256 pin-val) "\n"
+         (when (:container_exact_sha256 insp)
+           (str "container_exact_sha256: " (:container_exact_sha256 insp) "\n"))
+         (when (:container_norm_sha256 insp)
+           (str "container_norm_sha256: " (:container_norm_sha256 insp) "\n"))
+         (when (seq (:exclude_counts insp))
+           (str "excludes: "
+                (string/join ", "
+                             (map #(str (:selector %) ":" (:matches %))
+                                  (:exclude_counts insp)))
+                "\n"))
+         "--- kernel ---\n"
+         (:kernel_text insp) "\n"
+         "--- citation ---\n"
+         yaml-str)))
+
+(defn- handle-pin
+  [raw-args]
+  (let [opts-res (parse-subcommand-opts (get subcommand-specs "pin")
+                                        raw-args
+                                        (get subcommand-allowed-formats "pin"))]
+    (if (result/err? opts-res)
+      (error-response "human" (:errors opts-res))
+      (let [opts (:value opts-res)
+            fmt (:format opts)]
+        (cond
+          (:help opts)
+          {:exit exit-ok :out (subcommand-usage-text "pin") :err ""}
+
+          (and (:list-containers opts) (:preview opts))
+          (error-response fmt [(result/error :cli/conflicting-flags
+                                             "Specify either --list-containers or --preview, not both")])
+
+          :else
+          (run-handler-with-fmt
+           fmt
+           (fn []
+             (let [inspect-only? (boolean (or (:list-containers opts) (:preview opts)))
+                   src-res (load-pin-source-bytes opts inspect-only?)]
+               (if (result/err? src-res)
+                 (pin-error-response fmt (:errors src-res))
+                 (let [{:keys [bytes source-id path]} (:value src-res)
+                       scope-res (build-pin-output-scope opts)
+                       cont-res (build-pin-container opts)
+                       prep-errs (vec (concat (when (result/err? scope-res) (:errors scope-res))
+                                              (when (result/err? cont-res) (:errors cont-res))))]
+                   (if (seq prep-errs)
+                     (pin-error-response fmt prep-errs)
+                     (let [output-scope (:value scope-res)
+                           container (:value cont-res)]
+                       (if inspect-only?
+                         (let [insp-opts (cond-> {:list-containers? (boolean (:list-containers opts))
+                                                  :preview? (boolean (:preview opts))}
+                                           (some? output-scope) (assoc :output_scope output-scope)
+                                           (some? container) (assoc :container container)
+                                           (some? (:match-mode opts)) (assoc :match_mode (keyword (:match-mode opts))))
+                               insp-res (api/inspect-source bytes insp-opts)]
+                           (if (result/err? insp-res)
+                             (pin-error-response fmt (:errors insp-res))
+                             (let [insp-val (:value insp-res)]
+                               (case fmt
+                                 "json" {:exit exit-ok :out (format-json insp-val) :err ""}
+                                 "human" {:exit exit-ok :out (human-pin-inspect insp-val) :err ""}
+                                 (let [emitted (yaml/emit-string insp-val)]
+                                   (if (result/err? emitted)
+                                     (pin-error-response fmt (:errors emitted))
+                                     {:exit exit-ok :out (:value emitted) :err ""}))))))
+                         (let [span (build-pin-span opts)
+                               pin-spec (cond-> {:source_id source-id
+                                                 :mode (keyword (:mode opts))
+                                                 :auto-borders (boolean (:auto-borders opts))}
+                                          (some? path) (assoc :path path)
+                                          (some? output-scope) (assoc :output_scope output-scope)
+                                          (some? container) (assoc :container container)
+                                          (some? span) (assoc :span span))
+                               pin-res (api/pin bytes pin-spec {})]
+                           (if (result/err? pin-res)
+                             (pin-error-response fmt (:errors pin-res))
+                             (let [pin-val (:value pin-res)]
+                               (case fmt
+                                 "json" {:exit exit-ok :out (format-json pin-val) :err ""}
+                                 (let [emitted (yaml/emit-string (:citation pin-val))]
+                                   (if (result/err? emitted)
+                                     (pin-error-response fmt (:errors emitted))
+                                     {:exit exit-ok
+                                      :out (if (= "human" fmt)
+                                             (human-pin-result pin-val (:value emitted))
+                                             (:value emitted))
+                                      :err ""})))))))))))))))))))
+
 (def ^:private dispatch-table
   {"verify" handle-verify
    "build" handle-build
    "drift" handle-drift
    "recover" handle-recover
+   "pin" handle-pin
    "synth" handle-synth
    "pairs" handle-pairs
    "provenance" handle-provenance

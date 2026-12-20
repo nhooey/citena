@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - Clojure core engine/goal
   - unanchored-witness-drift-classification

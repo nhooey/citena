@@ -627,3 +627,84 @@
              (-> (schema/bundle-schema {"type" "object"
                                         "definitions" {"Local" {"type" "string"}}})
                  :errors first :code))))))
+
+(deftest html-element-container-schema-validation-test
+  (let [exported (schema/export-json-schemas)
+        citations-schema (get exported "citations.schema.json")
+        sources-schema (get exported "sources.schema.json")
+        ir-schema (get exported "ir.schema.json")
+        defs-schema (get exported "defs.schema.json")
+        base-hashes {:file_sha256 sha-a
+                     :container_exact_sha256 sha-b
+                     :container_norm_sha256 sha-c
+                     :quote_sha256 sha-d}]
+    (testing "defs.schema.json exports citena.HtmlElementContainer"
+      (let [parsed (json/parse-string defs-schema)]
+        (is (contains? (get parsed "$defs") "citena.HtmlElementContainer"))))
+
+    (testing "validates html_element containers with and without exclude and occurrence across citations, sources, and ir"
+      (let [c-minimal {:kind :html_element :selector "article#main"}
+            c-full {:kind :html_element
+                    :selector "main > article.docs"
+                    :exclude [".copy-button" "nav.toc" "time"]
+                    :occurrence 2}]
+        (is (result/ok? (schema/validate :citena/Container c-minimal)))
+        (is (result/ok? (schema/validate :citena/Container c-full)))
+        (is (empty? (validate-draft-2020-12
+                     citations-schema
+                     (json/generate-string
+                      {:schema_version 1
+                       :citations [{:source_id "src-html"
+                                    :mode "cite"
+                                    :container {:kind "html_element"
+                                                :selector "article#main"
+                                                :exclude [".copy-button"]
+                                                :occurrence 1}
+                                    :span {:exact "hello" :match_mode "rendered_text"}
+                                    :hashes base-hashes}]}))))
+        (is (empty? (validate-draft-2020-12
+                     sources-schema
+                     (json/generate-string
+                      {:schema_version 1
+                       :sources {"src-html" {:witness {:witness_id "w-html"
+                                                       :kind "web_doc"
+                                                       :url "https://example.org/doc"}
+                                             :path "snapshots/doc.html"
+                                             :container {:kind "html_element"
+                                                         :selector "article#main"}
+                                             :span {:exact "hello" :match_mode "rendered_text"}
+                                             :hashes base-hashes}}}))))
+        (is (empty? (validate-draft-2020-12
+                     ir-schema
+                     (json/generate-string
+                      {:schema_version 1
+                       :nodes [{:id "n1"
+                                :kind "prose"
+                                :body "Claim."
+                                :citations [{:source_id "src-html"
+                                             :mode "cite"
+                                             :container {:kind "html_element"
+                                                         :selector "section#api"
+                                                         :exclude ["nav.toc"]}
+                                             :span {:exact "hello" :match_mode "rendered_text"}
+                                             :hashes base-hashes}]}]}))))))
+
+    (testing "rejects unknown keys, empty selectors, empty exclude vectors, and non-positive occurrences"
+      (doseq [bad-container [{:kind :html_element :selector ""}
+                             {:kind :html_element :selector "article" :exclude []}
+                             {:kind :html_element :selector "article" :exclude [""]}
+                             {:kind :html_element :selector "article" :occurrence 0}
+                             {:kind :html_element :selector "article" :occurrence -1}
+                             {:kind :html_element :selector "article" :extra "nope"}]]
+        (is (result/err? (schema/validate :citena/Container bad-container))
+            (str "Expected Malli rejection for " (pr-str bad-container)))
+        (is (seq (validate-draft-2020-12
+                  citations-schema
+                  (json/generate-string
+                   {:schema_version 1
+                    :citations [{:source_id "src-html"
+                                 :mode "cite"
+                                 :container (assoc bad-container :kind "html_element")
+                                 :span {:exact "hello" :match_mode "rendered_text"}
+                                 :hashes base-hashes}]})))
+            (str "Expected JSON Schema rejection for " (pr-str bad-container)))))))

@@ -1,0 +1,11 @@
+routes:
+  vendor-docs:
+    schemes:
+      - https
+    host: docs.vendor.com
+    path: /{*slug}
+    provider: git_blob
+    witness_kind: git_blob
+    target:
+      repo: https://github.com/vendor/docs.git
+      path: content/{slug}.md

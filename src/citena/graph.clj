@@ -310,6 +310,31 @@
                     (concat schema-errs key-err))))
         (sort (keys works))))
 
+(def ^:private code-ref-allowed-witness-kinds
+  #{:git_span :git_blob})
+
+(defn- validate-code-ref
+  [sources witness base-path]
+  (if-let [code-ref (:code_ref witness)]
+    (let [target-id (:source_id code-ref)
+          target-entry (get sources target-id)
+          target-kind (get-in target-entry [:witness :kind])]
+      (cond
+        (nil? target-entry)
+        [(result/error :graph/dangling-code-ref
+                       (str "code_ref references unknown source_id: " target-id)
+                       (conj base-path :code_ref :source_id))]
+
+        (not (contains? code-ref-allowed-witness-kinds target-kind))
+        [(result/error :graph/invalid-code-ref-target
+                       (str "code_ref target source " target-id
+                            " must have witness kind git_span or git_blob (got "
+                            (if target-kind (name target-kind) "nil") ")")
+                       (conj base-path :code_ref :source_id))]
+
+        :else []))
+    []))
+
 (defn- validate-sources
   [works sources all-profiles max-ignore-span-chars]
   (into []
@@ -322,6 +347,9 @@
                                    [(result/error :graph/dangling-work-id
                                                   (str "Witness references unknown work_id: " wid)
                                                   [:sources source-id :witness :work_id])])
+                        code-ref-errs (when (empty? schema-errs)
+                                        (validate-code-ref sources (:witness entry)
+                                                           [:sources source-id :witness]))
                         profile-name (:profile entry)
                         profile-err (when (and (string? profile-name)
                                                (not (contains? all-profiles profile-name)))
@@ -333,11 +361,11 @@
                                            (get-in entry [:check_policy :ignore_spans])
                                            max-ignore-span-chars
                                            [:sources source-id :check_policy :ignore_spans]))]
-                    (concat schema-errs work-err profile-err span-bound-errs))))
+                    (concat schema-errs work-err code-ref-errs profile-err span-bound-errs))))
         (sort (keys sources))))
 
 (defn- validate-top-witnesses
-  [works top-witnesses]
+  [works sources top-witnesses]
   (into []
         (mapcat (fn [witness-id]
                   (let [w (get top-witnesses witness-id)
@@ -347,8 +375,10 @@
                         work-err (when (and (some? wid) (not (contains? works wid)))
                                    [(result/error :graph/dangling-work-id
                                                   (str "Witness references unknown work_id: " wid)
-                                                  [:witnesses witness-id :work_id])])]
-                    (concat schema-errs work-err))))
+                                                  [:witnesses witness-id :work_id])])
+                        code-ref-errs (when (empty? schema-errs)
+                                        (validate-code-ref sources w [:witnesses witness-id]))]
+                    (concat schema-errs work-err code-ref-errs))))
         (sort (keys top-witnesses))))
 
 (defn- known-target-ids
@@ -535,7 +565,7 @@
            profile-errs (if (result/err? profile-res) (:errors profile-res) [])
            work-errs (validate-works works)
            source-errs (validate-sources works sources all-profiles max-ignore-span-chars)
-           top-witness-errs (validate-top-witnesses works top-witnesses)
+           top-witness-errs (validate-top-witnesses works sources top-witnesses)
            node-outcomes (reduce (fn [acc node-id]
                                    (let [{:keys [errors resolved]} (validate-node idx-map strict? node-id)]
                                      (-> acc
@@ -1030,6 +1060,11 @@
                                          (keep :source_id (:citations lock)))
                              :when (some? sid)]
                          sid)))
+         referenced-sources
+         (into referenced-sources
+               (keep (fn [sid]
+                       (get-in sources [sid :witness :code_ref :source_id])))
+               referenced-sources)
          referenced-witnesses
          (into #{}
                (concat (for [node (vals nodes)

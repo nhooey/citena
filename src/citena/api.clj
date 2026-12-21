@@ -24,6 +24,7 @@
    [citena.privacy :as privacy]
    [citena.recovery :as recovery]
    [citena.result :as result]
+   [citena.routes :as routes]
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
    [citena.synth :as synth]
@@ -440,7 +441,9 @@
       :no-suppress? (if (some? no-suppress?) no-suppress? (boolean (:no-suppress? opts)))
       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
       :show-private (if (some? show-private) show-private (resolve-show-private config opts))
-      :parsers (resolve-parsers opts)})))
+      :parsers (resolve-parsers opts)
+      :source-providers (:source-providers opts)
+      :providers (merge (:providers config) (:providers opts))})))
 
 (def ^:private empty-synth-result
   {:fresh? true
@@ -858,8 +861,15 @@
                          (assemble-with-synth proj opts false true)
                          (result/map-ok (evaluate-project-ledgers proj opts)
                                         #(empty-project-context proj %)))]
-         (let [failed-drift-statuses (into #{}
-                                           (keep #(when (:failed %) (:status %)))
+         (let [stale-code-ref? (boolean (some #(contains? #{:stale :missing}
+                                                          (get-in % [:code_ref_status :status]))
+                                              (:results drift-report)))
+               failed-drift-statuses (into #{}
+                                           (keep #(when (and (:failed %)
+                                                             (not (and (= :fresh (:status %))
+                                                                       (contains? #{:stale :missing}
+                                                                                  (get-in % [:code_ref_status :status])))))
+                                                    (:status %)))
                                            (:results drift-report))
                watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
                drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
@@ -868,7 +878,8 @@
                unused-failed? (and strict? (boolean (seq unused)))
                passed? (not (or drift-failed? synth-failed? ledger-failed? unused-failed?))
                extra-failure-checks
-               [[:watch-gaps watch-gaps?]
+               [[:stale-code-ref stale-code-ref?]
+                [:watch-gaps watch-gaps?]
                 [:stale-synth synth-failed?]
                 [:ledger-changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
                 [:ledger-expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
@@ -1036,3 +1047,24 @@
                                       :parsers (resolve-parsers opts)}
                                      :path (:path opts)))]
          (result/map-ok res #(scrub-for-project proj % show-private)))))))
+
+(defn route-url
+  "Resolves `url` strictly offline against the 3-layer route table
+  (`shipped` -> `:user-routes` -> `:project-routes`, or explicit `:routes`),
+  returning a `citena.result` envelope with `{:route_id :layer :provider
+  :witness_kind :params :presentation_url :target :private}`.
+
+  Redacts private routes unless `:show-private true`."
+  ([url]
+   (route-url url {}))
+  ([url opts]
+   (let [proj (:project opts)
+         proj-routes (or (:project-routes opts)
+                         (get-in proj [:config :routes])
+                         (get-in proj [:defaults :routes])
+                         (get-in proj [:defaults "routes"]))
+         route-opts (medley/assoc-some
+                     (select-keys opts [:routes :user-routes :show-private :redacted-path-placeholder])
+                     :project-routes proj-routes)]
+     (result/bind (routes/resolve-route-table route-opts)
+                  #(routes/match-url % url route-opts)))))

@@ -42,7 +42,8 @@
    [false true  false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}})
 
 (def ^:private non-local-witness-kinds
-  #{:web_doc :local_cli :experiment :bibliographic})
+  #{:web_doc :local_cli :experiment :bibliographic
+    :github_issue :github_pr :github_pr_comment :ci_run :code_experiment})
 
 (def ^:private anchor-error->reason
   {:anchor/missing-container :missing-container
@@ -152,7 +153,9 @@
       :profiles catalog-profiles
       :base-profiles base-profiles
       :all-profiles all-profiles
-      :parsers (parser/resolve-parsers opts)})))
+      :parsers (parser/resolve-parsers opts)
+      :source-providers (:source-providers opts)
+      :providers (:providers opts)})))
 
 (defn merge-source-overlay
   "Resolves a citation map against an optional `sources` catalog map
@@ -691,6 +694,90 @@
                                               :diff diff})
                                       opts)]))))))))))))))))))
 
+(defn- evaluate-code-ref
+  [cache code-ref sources-map source-store _opts]
+  (let [ref-source-id (:source_id code-ref)
+        ref-entry (get sources-map ref-source-id)]
+    (if (nil? ref-entry)
+      [cache {:source_id ref-source-id
+              :status :missing
+              :reason :missing-source
+              :message (str "code_ref references unknown source_id: " ref-source-id)}]
+      (let [ref-witness (:witness ref-entry)
+            pinned-rev (:rev code-ref)
+            observed-rev (:rev ref-witness)
+            ref-path (or (:path code-ref) (:path ref-entry) (:path ref-witness))
+            pinned-hashes (or (:hashes code-ref) (:hashes ref-entry))
+            pinned-file-sha (or (:file_sha256 pinned-hashes)
+                                (:snapshot_sha256 ref-witness))]
+        (cond
+          (and (some? pinned-rev) (some? observed-rev) (not= pinned-rev observed-rev))
+          [cache (medley/assoc-some
+                  {:source_id ref-source-id
+                   :status :stale
+                   :reason :rev-mismatch
+                   :pinned_rev pinned-rev
+                   :observed_rev observed-rev
+                   :message (str "code_ref revision mismatch for " ref-source-id
+                                 ": pinned " pinned-rev ", observed " observed-rev)}
+                  :pinned_file_sha256 pinned-file-sha)]
+
+          (some? pinned-file-sha)
+          (let [ref-overlay (medley/assoc-some {:source_id ref-source-id
+                                                :witness ref-witness}
+                                               :path ref-path)
+                [cache1 src-entry] (source-cache/load-source
+                                    cache source-store ref-source-id ref-path ref-overlay)]
+            (cond
+              (= :missing (:status src-entry))
+              [cache1 (medley/assoc-some
+                       {:source_id ref-source-id
+                        :status :missing
+                        :reason :missing-file
+                        :pinned_file_sha256 pinned-file-sha
+                        :message (str "code_ref source file unavailable for " ref-source-id)}
+                       :pinned_rev pinned-rev
+                       :observed_rev observed-rev)]
+
+              (= :invalid-input (:status src-entry))
+              [cache1 (medley/assoc-some
+                       {:source_id ref-source-id
+                        :status :stale
+                        :reason :hash-mismatch
+                        :pinned_file_sha256 pinned-file-sha
+                        :message (str "code_ref source document invalid for " ref-source-id)}
+                       :pinned_rev pinned-rev
+                       :observed_rev observed-rev)]
+
+              (not= pinned-file-sha (:file-sha256 src-entry))
+              [cache1 (medley/assoc-some
+                       {:source_id ref-source-id
+                        :status :stale
+                        :reason :hash-mismatch
+                        :pinned_file_sha256 pinned-file-sha
+                        :observed_file_sha256 (:file-sha256 src-entry)
+                        :message (str "code_ref source " ref-source-id " changed since experiment was recorded")}
+                       :pinned_rev pinned-rev
+                       :observed_rev observed-rev)]
+
+              :else
+              [cache1 (medley/assoc-some
+                       {:source_id ref-source-id
+                        :status :fresh
+                        :reason :unchanged
+                        :pinned_file_sha256 pinned-file-sha
+                        :observed_file_sha256 (:file-sha256 src-entry)}
+                       :pinned_rev pinned-rev
+                       :observed_rev observed-rev)]))
+
+          :else
+          [cache (medley/assoc-some
+                  {:source_id ref-source-id
+                   :status :fresh
+                   :reason :unchanged}
+                  :pinned_rev pinned-rev
+                  :observed_rev observed-rev)])))))
+
 (defn- evaluate-citation-with-cache
   [cache citation sources-map source-store resolved-opts]
   (let [overlay-res (merge-source-overlay sources-map citation resolved-opts)]
@@ -712,7 +799,15 @@
                              :disposition (:disposition citation)
                              :pinned_hashes (:hashes citation))
           resolved-opts)])
-      (evaluate-resolved-overlay cache (:value overlay-res) source-store resolved-opts))))
+      (let [overlay (:value overlay-res)
+            [cache1 item] (evaluate-resolved-overlay cache overlay source-store resolved-opts)]
+        (if-let [code-ref (get-in overlay [:witness :code_ref])]
+          (let [[cache2 cr-status] (evaluate-code-ref cache1 code-ref sources-map source-store resolved-opts)
+                stale-or-missing? (contains? #{:stale :missing} (:status cr-status))
+                item' (cond-> (assoc item :code_ref_status cr-status)
+                        stale-or-missing? (assoc :failed true))]
+            [cache2 (maybe-redact-item item' (:show-private resolved-opts))])
+          [cache1 item])))))
 
 (defn evaluate-citation
   "Evaluates a single citation against `sources-map` (may be nil for
@@ -725,7 +820,8 @@
    (evaluate-citation citation sources-map source-store {}))
   ([citation sources-map source-store opts]
    (let [resolved-opts (resolve-drift-opts opts :full)
-         cache (source-cache/new-cache (select-keys resolved-opts [:parsers :max-ignore-span-chars]))
+         cache (source-cache/new-cache
+                (select-keys resolved-opts [:parsers :max-ignore-span-chars :source-providers :providers]))
          [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
      item)))
 
@@ -907,17 +1003,21 @@
 
 (defn- build-summary
   [items watch-gaps]
-  (let [counts (frequencies (map :status items))]
-    {:total (count items)
-     :fresh (get counts :fresh 0)
-     :suppressed_outer_churn (count (filter :outer_churn_suppressed items))
-     :ambient-update (get counts :ambient-update 0)
-     :context-drift (get counts :context-drift 0)
-     :quote-drift (get counts :quote-drift 0)
-     :unanchored (get counts :unanchored 0)
-     :failed (count (filter :failed items))
-     :rejected_alerts (count (filter :rejected_alert items))
-     :watch_gaps (count watch-gaps)}))
+  (let [counts (frequencies (map :status items))
+        stale-code-refs (count (filter #(contains? #{:stale :missing}
+                                                   (get-in % [:code_ref_status :status]))
+                                       items))]
+    (cond-> {:total (count items)
+             :fresh (get counts :fresh 0)
+             :suppressed_outer_churn (count (filter :outer_churn_suppressed items))
+             :ambient-update (get counts :ambient-update 0)
+             :context-drift (get counts :context-drift 0)
+             :quote-drift (get counts :quote-drift 0)
+             :unanchored (get counts :unanchored 0)
+             :failed (count (filter :failed items))
+             :rejected_alerts (count (filter :rejected_alert items))
+             :watch_gaps (count watch-gaps)}
+      (pos? stale-code-refs) (assoc :stale_code_refs stale-code-refs))))
 
 (defn evaluate-drift
   "Evaluates a collection of citations against an optional `sources` catalog,
@@ -928,7 +1028,8 @@
    (let [resolved-opts (resolve-drift-opts opts)
          sources-map (:sources opts)
          source-store (:source-store opts)
-         init-cache (source-cache/new-cache (select-keys resolved-opts [:parsers :max-ignore-span-chars]))
+         init-cache (source-cache/new-cache
+                     (select-keys resolved-opts [:parsers :max-ignore-span-chars :source-providers :providers]))
          [final-cache items]
          (reduce (fn [[cache acc] citation]
                    (let [[cache' item] (evaluate-citation-with-cache

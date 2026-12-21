@@ -1,0 +1,106 @@
+# Shipped declarative canonical source providers for citena.
+# Sparse user and project overrides merge recursively by provider ID.
+schema_version: 1
+providers:
+  git_blob:
+    witness_kind: git_blob
+    format: markdown
+    projection:
+      kind: raw
+    presentation_url_template: "https://github.com/{repo}/blob/{rev}/{path}"
+    description: Canonical Git blob file at a pinned revision
+  git_span:
+    witness_kind: git_span
+    format: markdown
+    projection:
+      kind: raw
+    presentation_url_template: "https://github.com/{repo}/blob/{rev}/{path}"
+    description: Canonical Git checkout file at a pinned revision
+  github_issue:
+    witness_kind: github_issue
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://github.com/{repo}/issues/{number}"
+    description: GitHub issue REST API JSON payload projected via /body
+  github_pr:
+    witness_kind: github_pr
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://github.com/{repo}/pull/{number}"
+    description: GitHub pull request REST API JSON payload projected via /body
+  github_pr_comment:
+    witness_kind: github_pr_comment
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://github.com/{repo}/pull/{number}#issuecomment-{comment_id}"
+    description: GitHub PR comment REST API JSON payload projected via /body
+  ci_run:
+    witness_kind: ci_run
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: ""
+    presentation_url_template: "https://github.com/{repo}/actions/runs/{run_id}"
+    attestation_fields:
+      - run_url
+      - workflow
+      - commit
+    description: Canonical CI workflow run metadata JSON payload
+  code_experiment:
+    witness_kind: code_experiment
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: ""
+    attestation_fields:
+      - repo
+      - rev
+      - env_lock_sha256
+      - command
+      - stdout_sha256
+    description: Execution-backed code experiment artifact with optional code_ref
+  web_doc:
+    witness_kind: web_doc
+    format: html
+    projection:
+      kind: raw
+    description: Fallback HTML document snapshot when no canonical provider exists
+  local_file:
+    witness_kind: local_file
+    format: markdown
+    projection:
+      kind: raw
+    description: Local UTF-8 file witness
+  local_cli:
+    witness_kind: local_cli
+    format: cli
+    projection:
+      kind: raw
+    attestation_fields:
+      - command
+      - observed_at
+    description: Local CLI command output snapshot
+  experiment:
+    witness_kind: experiment
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: ""
+    attestation_fields:
+      - observed_at
+    description: Structured experiment observation witness
+  bibliographic:
+    witness_kind: bibliographic
+    format: markdown
+    projection:
+      kind: raw
+    description: Bibliographic publication witness

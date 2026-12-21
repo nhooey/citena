@@ -1,0 +1,11 @@
+kind: verify
+mode: both
+strict: true
+expected_exit: 1
+expected_drift_status: fresh
+expected_reason: unchanged
+sources_mounts:
+  - source_id: probe
+    sources_dir: sources/probe
+  - source_id: exp
+    sources_dir: sources/exp

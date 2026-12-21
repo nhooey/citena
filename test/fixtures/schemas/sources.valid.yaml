@@ -130,3 +130,119 @@ sources:
       witness_id: w-json-api
       kind: local_file
       path: snapshots/payload.txt
+  src-git-blob:
+    path: blobs/probe.clj
+    witness:
+      witness_id: w-git-blob
+      kind: git_blob
+      provider: git_blob
+      presentation_url: https://github.com/example/repo/blob/0123456789abcdef/blobs/probe.clj
+      repo: https://github.com/example/repo.git
+      rev: 0123456789abcdef
+      path: blobs/probe.clj
+      blob_sha: fedcba9876543210
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      accessed_at: '2026-04-01T12:00:00Z'
+  src-gh-issue:
+    path: snapshots/issue-42.json
+    witness:
+      witness_id: w-gh-issue
+      kind: github_issue
+      provider: github_issue
+      presentation_url: https://github.com/example/repo/issues/42
+      repo: example/repo
+      number: 42
+      api_url: https://api.github.com/repos/example/repo/issues/42
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      retrieved_at: '2026-04-01T12:00:00Z'
+  src-gh-pr:
+    path: snapshots/pr-99.json
+    witness:
+      witness_id: w-gh-pr
+      kind: github_pr
+      provider: github_pr
+      presentation_url: https://github.com/example/repo/pull/99
+      repo: example/repo
+      number: 99
+      head_rev: 0123456789abcdef
+      base_rev: fedcba9876543210
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  src-gh-pr-comment:
+    path: snapshots/pr-99-comment-1001.json
+    witness:
+      witness_id: w-gh-pr-comment
+      kind: github_pr_comment
+      provider: github_pr_comment
+      presentation_url: https://github.com/example/repo/pull/99#issuecomment-1001
+      repo: example/repo
+      number: 99
+      comment_id: 1001
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  src-ci-signed:
+    path: snapshots/ci-run-500.json
+    witness:
+      witness_id: w-ci-signed
+      kind: ci_run
+      provider: ci_run
+      presentation_url: https://github.com/example/repo/actions/runs/500
+      repo: example/repo
+      run_id: 500
+      workflow: verify.yml
+      commit: 0123456789abcdef
+      attestation:
+        tier: ci_signed
+        run_url: https://github.com/example/repo/actions/runs/500
+        workflow: verify.yml
+        commit: 0123456789abcdef
+        oidc_issuer: https://token.actions.githubusercontent.com
+        slsa_provenance_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        artifact_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      code_ref:
+        source_id: src-git-blob
+        rev: 0123456789abcdef
+  src-ci-logged:
+    path: snapshots/ci-run-501.json
+    witness:
+      witness_id: w-ci-logged
+      kind: ci_run
+      repo: example/repo
+      run_id: 501
+      attestation:
+        tier: ci_logged
+        run_url: https://github.com/example/repo/actions/runs/501
+        workflow: bench.yml
+        commit: 0123456789abcdef
+        job_name: linux-x86_64
+  src-code-exp-repro:
+    path: snapshots/exp-repro.json
+    witness:
+      witness_id: w-code-exp-repro
+      kind: code_experiment
+      experiment_id: exp-repro-1
+      observed_at: '2026-04-01T12:00:00Z'
+      command:
+        - clojure
+        - -M:probe
+      attestation:
+        tier: local_reproducible
+        repo: https://github.com/example/repo.git
+        rev: 0123456789abcdef
+        env_lock_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        command:
+          - clojure
+          - -M:probe
+        stdout_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      code_ref:
+        source_id: src-git-blob
+        rev: 0123456789abcdef
+  src-code-exp-claimed:
+    path: snapshots/exp-claimed.json
+    witness:
+      witness_id: w-code-exp-claimed
+      kind: code_experiment
+      experiment_id: exp-claimed-1
+      observed_at: '2026-04-01T12:00:00Z'
+      attestation:
+        tier: local_claimed
+        observed_at: '2026-04-01T12:00:00Z'
+        host_note: developer-laptop

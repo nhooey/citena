@@ -30,11 +30,15 @@
   #{:local_file "local_file"})
 
 (def snapshot-witness-kinds
-  "Witness kinds representing mounted point-in-time snapshots (`web_doc`, `local_cli`)."
-  #{:web_doc :local_cli})
+  "Witness kinds representing mounted point-in-time snapshots."
+  #{:web_doc :local_cli :git_blob :github_issue :github_pr :github_pr_comment
+    :ci_run :code_experiment})
 
 (def ^:private snapshot-witness-kind-values
-  #{:web_doc "web_doc" :local_cli "local_cli"})
+  #{:web_doc "web_doc" :local_cli "local_cli"
+    :git_blob "git_blob" :github_issue "github_issue"
+    :github_pr "github_pr" :github_pr_comment "github_pr_comment"
+    :ci_run "ci_run" :code_experiment "code_experiment"})
 
 (def ^:private private-visibilities
   #{:private "private" :copyrighted "copyrighted"})
@@ -76,7 +80,12 @@
   "Extracts the canonical redaction-relevant summary keys from witness map `witness`."
   [witness]
   (when (map? witness)
-    (select-keys witness [:witness_id :kind :path :visibility :private :copyrighted])))
+    (let [base (select-keys witness [:witness_id :kind :provider :presentation_url
+                                     :path :visibility :private :copyrighted])
+          tier (get-in witness [:attestation :tier])]
+      (if (some? tier)
+        (assoc base :attestation_tier tier)
+        base))))
 
 (defn collect-witnesses
   "Merges witnesses declared on `sources` entries with top-level `top-witnesses`,
@@ -168,10 +177,14 @@
   (let [redacted-key (if (some string? (keys m)) "redacted" :redacted)]
     (assoc m redacted-key true)))
 
+(def ^:private private-url-fields
+  [:presentation_url "presentation_url" :api_url "api_url" :run_url "run_url"])
+
 (defn- redact-map-fields
   [m redact-path? path-placeholder excerpt-placeholder force-mark?]
   (let [updated (-> m
                     (cond-> redact-path? (replace-present-keys path-fields path-placeholder))
+                    (replace-present-keys private-url-fields path-placeholder)
                     (replace-present-keys excerpt-fields excerpt-placeholder)
                     (replace-present-keys excerpt-collection-fields [excerpt-placeholder]))]
     (if (or force-mark? (not= updated m))

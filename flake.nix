@@ -65,31 +65,111 @@
             ];
           };
 
+          baseCljModule = {
+            jdk = toolchain.pinnedJdk;
+            projectSrc = citenaSrc;
+            name = "io.github.nhooey/citena";
+            version = "0.1.0";
+            main-ns = "citena.cli";
+          };
+
           citena-jvm = clj-nix.lib.mkCljApp {
             inherit pkgs;
             modules = [
-              {
-                jdk = toolchain.pinnedJdk;
-                projectSrc = citenaSrc;
-                name = "io.github.nhooey/citena";
-                version = "0.1.0";
-                main-ns = "citena.cli";
-                customJdk.enable = false;
-                nativeImage.enable = false;
-              }
+              (
+                baseCljModule
+                // {
+                  customJdk.enable = false;
+                  nativeImage.enable = false;
+                }
+              )
+            ];
+          };
+
+          citena-jvm-tiered1 = clj-nix.lib.mkCljApp {
+            inherit pkgs;
+            modules = [
+              (
+                baseCljModule
+                // {
+                  java-opts = [ "-XX:TieredStopAtLevel=1" ];
+                  customJdk.enable = false;
+                  nativeImage.enable = false;
+                }
+              )
+            ];
+          };
+
+          citena-custom-jdk = clj-nix.lib.mkCljApp {
+            inherit pkgs;
+            modules = [
+              (
+                baseCljModule
+                // {
+                  customJdk.enable = true;
+                  nativeImage.enable = false;
+                }
+              )
+            ];
+          };
+
+          leydenTrainingFixture = lib.fileset.toSource {
+            root = ./spec/fixtures/drift/01-fresh;
+            fileset = ./spec/fixtures/drift/01-fresh;
+          };
+
+          citena-leyden-jar = pkgs.runCommand "citena-leyden-jar-0.1.0" {
+            citenaJvm = citena-jvm;
+          } (builtins.readFile ./tools/stage-leyden-jar);
+
+          citena-leyden = pkgs.runCommand "citena-leyden-0.1.0" {
+            citenaLeydenJar = citena-leyden-jar;
+            pinnedJdk = toolchain.pinnedJdk;
+            runtimeShell = pkgs.runtimeShell;
+            trainingFixture = leydenTrainingFixture;
+            trainingSourceSpec = "policy=${leydenTrainingFixture}/sources";
+            meta.mainProgram = "citena";
+          } (builtins.readFile ./tools/build-leyden);
+
+          supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
+
+          citena-graal = clj-nix.lib.mkCljApp {
+            inherit pkgs;
+            modules = [
+              (
+                baseCljModule
+                // {
+                  customJdk.enable = false;
+                  nativeImage = {
+                    enable = true;
+                    extraNativeImageBuildArgs = [
+                      "--initialize-at-build-time"
+                      "-H:+ReportExceptionStackTraces"
+                    ];
+                  };
+                }
+              )
             ];
           };
 
         in
         {
           packages = {
-            inherit citena-jvm;
+            inherit
+              citena-custom-jdk
+              citena-jvm
+              citena-jvm-tiered1
+              citena-leyden
+              ;
             citena = citena-jvm;
             default = citena-jvm;
             schemas = pkgs.runCommand "citena-schemas" { } ''
               export HOME="$TMPDIR"
               "${citena-jvm}/bin/citena" schema export --out "$out"
             '';
+          }
+          // lib.optionalAttrs supportsGraal {
+            inherit citena-graal;
           };
         };
     };

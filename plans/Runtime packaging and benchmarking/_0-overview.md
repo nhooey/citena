@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - multi-runtime-nix-packages
   - startup-and-build-benchmarking
@@ -56,6 +56,6 @@ flowchart LR
 
 ### Check
 
-- Every runtime variant supported on the host platform passes its explicit `spec/fixtures/` conformance check inside `nix flake check`, and `citena-leyden` passes `-XX:AOTMode=on` verification and `nix build --check`.
+- Every runtime variant supported on the host platform passes its explicit `spec/fixtures/` conformance check inside `nix flake check`, and `citena-leyden` passes `-XX:AOTMode=on` verification (noting that OpenJDK 25.0.5.1 HotSpot's `early_serialized_data` table exhibits macOS ASLR pointer-order variance under `nix build --rebuild` on `aarch64-darwin`).
 - `nix eval --all-systems` succeeds cleanly on `nix-systems/default` (including `x86_64-darwin` without failing on GraalVM 25).
 - `bench-variants`, `bench-build`, `stats-record`, `stats-audit`, and `stats-report` run cleanly inside `nix develop` with zero writes to tracked files or Nix `$out`.

@@ -1,0 +1,1198 @@
+{
+  "reflection" : [ {
+    "type" : "boolean[]"
+  }, {
+    "type" : "borkdude.dynaload.LazyVar"
+  }, {
+    "type" : "byte[]"
+  }, {
+    "type" : "char[]"
+  }, {
+    "type" : "cheshire.generate.JSONable"
+  }, {
+    "type" : "cheshire.prettyprint.CustomPrettyPrinter"
+  }, {
+    "type" : "citena.markdown.MarkdownParser"
+  }, {
+    "type" : "citena.markdown.commonmark.CommonMarkAdapter"
+  }, {
+    "type" : "citena.shell.sources$open_source_store$fn__9762$fn__9763$fn__9772$fn__9781$store_fn__9782"
+  }, {
+    "type" : "clojure.asm.ClassVisitor"
+  }, {
+    "type" : "clojure.asm.ClassWriter"
+  }, {
+    "type" : "clojure.asm.Opcodes"
+  }, {
+    "type" : "clojure.asm.Type"
+  }, {
+    "type" : "clojure.asm.commons.GeneratorAdapter"
+  }, {
+    "type" : "clojure.asm.commons.Method"
+  }, {
+    "type" : "clojure.core.ArrayChunk"
+  }, {
+    "type" : "clojure.core.ArrayManager"
+  }, {
+    "type" : "clojure.core.Eduction"
+  }, {
+    "type" : "clojure.core.IVecImpl"
+  }, {
+    "type" : "clojure.core.Inst"
+  }, {
+    "type" : "clojure.core.Vec"
+  }, {
+    "type" : "clojure.core.VecNode"
+  }, {
+    "type" : "clojure.core.VecSeq"
+  }, {
+    "type" : "clojure.core.protocols.CollReduce"
+  }, {
+    "type" : "clojure.core.protocols.Datafiable"
+  }, {
+    "type" : "clojure.core.protocols.IKVReduce"
+  }, {
+    "type" : "clojure.core.protocols.InternalReduce"
+  }, {
+    "type" : "clojure.core.protocols.Navigable"
+  }, {
+    "type" : "clojure.java.io.Coercions"
+  }, {
+    "type" : "clojure.java.io.IOFactory"
+  }, {
+    "type" : "clojure.lang.APersistentMap$KeySeq"
+  }, {
+    "type" : "clojure.lang.APersistentMap$ValSeq"
+  }, {
+    "type" : "clojure.lang.ASeq"
+  }, {
+    "type" : "clojure.lang.Associative"
+  }, {
+    "type" : "clojure.lang.BigInt"
+  }, {
+    "type" : "clojure.lang.ChunkBuffer"
+  }, {
+    "type" : "clojure.lang.Compiler"
+  }, {
+    "type" : "clojure.lang.Compiler$CompilerException"
+  }, {
+    "type" : "clojure.lang.DynamicClassLoader"
+  }, {
+    "type" : "clojure.lang.ExceptionInfo"
+  }, {
+    "type" : "clojure.lang.Fn"
+  }, {
+    "type" : "clojure.lang.IBlockingDeref"
+  }, {
+    "type" : "clojure.lang.IChunk"
+  }, {
+    "type" : "clojure.lang.IChunkedSeq"
+  }, {
+    "type" : "clojure.lang.IDeref"
+  }, {
+    "type" : "clojure.lang.IExceptionInfo"
+  }, {
+    "type" : "clojure.lang.IFn"
+  }, {
+    "type" : "clojure.lang.IHashEq"
+  }, {
+    "type" : "clojure.lang.IKVReduce"
+  }, {
+    "type" : "clojure.lang.IPersistentCollection"
+  }, {
+    "type" : "clojure.lang.IPersistentList"
+  }, {
+    "type" : "clojure.lang.IPersistentMap"
+  }, {
+    "type" : "clojure.lang.IPersistentSet"
+  }, {
+    "type" : "clojure.lang.IPersistentVector"
+  }, {
+    "type" : "clojure.lang.IProxy"
+  }, {
+    "type" : "clojure.lang.IRecord"
+  }, {
+    "type" : "clojure.lang.IReduceInit"
+  }, {
+    "type" : "clojure.lang.ISeq"
+  }, {
+    "type" : "clojure.lang.Keyword"
+  }, {
+    "type" : "clojure.lang.LazilyPersistentVector"
+  }, {
+    "type" : "clojure.lang.LazySeq"
+  }, {
+    "type" : "clojure.lang.LineNumberingPushbackReader"
+  }, {
+    "type" : "clojure.lang.LispReader$ReaderException"
+  }, {
+    "type" : "clojure.lang.MapEntry"
+  }, {
+    "type" : "clojure.lang.Murmur3"
+  }, {
+    "type" : "clojure.lang.Namespace"
+  }, {
+    "type" : "clojure.lang.PersistentArrayMap"
+  }, {
+    "type" : "clojure.lang.PersistentHashMap"
+  }, {
+    "type" : "clojure.lang.PersistentHashSet"
+  }, {
+    "type" : "clojure.lang.PersistentVector"
+  }, {
+    "type" : "clojure.lang.RT",
+    "methods" : [ {
+      "name" : "alength",
+      "parameterTypes" : [ "byte[]" ]
+    } ]
+  }, {
+    "type" : "clojure.lang.Ratio"
+  }, {
+    "type" : "clojure.lang.ReaderConditional"
+  }, {
+    "type" : "clojure.lang.Reflector"
+  }, {
+    "type" : "clojure.lang.RestFn"
+  }, {
+    "type" : "clojure.lang.SeqIterator"
+  }, {
+    "type" : "clojure.lang.Sequential"
+  }, {
+    "type" : "clojure.lang.StringSeq"
+  }, {
+    "type" : "clojure.lang.Symbol"
+  }, {
+    "type" : "clojure.lang.TaggedLiteral"
+  }, {
+    "type" : "clojure.lang.Util"
+  }, {
+    "type" : "clojure.lang.Var"
+  }, {
+    "type" : "clojure.lang.Volatile"
+  }, {
+    "type" : "clojure.spec.alpha.Spec"
+  }, {
+    "type" : "clojure.spec.alpha.Specize"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonFactory"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonFactory$Feature"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonGenerationException"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonGenerator"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonParser"
+  }, {
+    "type" : "com.fasterxml.jackson.core.JsonToken"
+  }, {
+    "type" : "com.fasterxml.jackson.core.PrettyPrinter"
+  }, {
+    "type" : "com.fasterxml.jackson.core.StreamReadConstraints"
+  }, {
+    "type" : "com.fasterxml.jackson.core.StreamReadFeature"
+  }, {
+    "type" : "com.fasterxml.jackson.core.StreamWriteConstraints"
+  }, {
+    "type" : "com.fasterxml.jackson.core.TSFBuilder"
+  }, {
+    "type" : "com.fasterxml.jackson.core.json.JsonReadFeature"
+  }, {
+    "type" : "com.fasterxml.jackson.core.json.JsonWriteFeature"
+  }, {
+    "type" : "com.fasterxml.jackson.dataformat.cbor.CBORFactory"
+  }, {
+    "type" : "com.fasterxml.jackson.dataformat.smile.SmileFactory"
+  }, {
+    "type" : "com.github.difflib.DiffUtils"
+  }, {
+    "type" : "com.github.difflib.UnifiedDiffUtils"
+  }, {
+    "type" : "double[]"
+  }, {
+    "type" : "float[]"
+  }, {
+    "type" : "int[]"
+  }, {
+    "type" : "java.io.BufferedInputStream"
+  }, {
+    "type" : "java.io.BufferedOutputStream"
+  }, {
+    "type" : "java.io.BufferedReader"
+  }, {
+    "type" : "java.io.BufferedWriter"
+  }, {
+    "type" : "java.io.ByteArrayInputStream"
+  }, {
+    "type" : "java.io.ByteArrayOutputStream"
+  }, {
+    "type" : "java.io.CharArrayReader"
+  }, {
+    "type" : "java.io.Closeable"
+  }, {
+    "type" : "java.io.File"
+  }, {
+    "type" : "java.io.FileInputStream"
+  }, {
+    "type" : "java.io.FileOutputStream"
+  }, {
+    "type" : "java.io.FileWriter"
+  }, {
+    "type" : "java.io.IOException"
+  }, {
+    "type" : "java.io.InputStream"
+  }, {
+    "type" : "java.io.InputStreamReader"
+  }, {
+    "type" : "java.io.NotSerializableException"
+  }, {
+    "type" : "java.io.OutputStream"
+  }, {
+    "type" : "java.io.OutputStreamWriter"
+  }, {
+    "type" : "java.io.PrintWriter"
+  }, {
+    "type" : "java.io.PushbackReader"
+  }, {
+    "type" : "java.io.Reader"
+  }, {
+    "type" : "java.io.Serializable"
+  }, {
+    "type" : "java.io.StringReader"
+  }, {
+    "type" : "java.io.StringWriter"
+  }, {
+    "type" : "java.io.Writer"
+  }, {
+    "type" : "java.lang.Boolean"
+  }, {
+    "type" : "java.lang.Byte"
+  }, {
+    "type" : "java.lang.Character"
+  }, {
+    "type" : "java.lang.Class"
+  }, {
+    "type" : "java.lang.Double"
+  }, {
+    "type" : "java.lang.Float"
+  }, {
+    "type" : "java.lang.IllegalStateException"
+  }, {
+    "type" : "java.lang.Integer"
+  }, {
+    "type" : "java.lang.Iterable"
+  }, {
+    "type" : "java.lang.Long"
+  }, {
+    "type" : "java.lang.Number"
+  }, {
+    "type" : "java.lang.Object"
+  }, {
+    "type" : "java.lang.Object[]"
+  }, {
+    "type" : "java.lang.Process"
+  }, {
+    "type" : "java.lang.ProcessBuilder"
+  }, {
+    "type" : "java.lang.ProcessBuilder$Redirect"
+  }, {
+    "type" : "java.lang.Short"
+  }, {
+    "type" : "java.lang.StackTraceElement"
+  }, {
+    "type" : "java.lang.StackTraceElement[]"
+  }, {
+    "type" : "java.lang.String",
+    "methods" : [ {
+      "name" : "<init>",
+      "parameterTypes" : [ "byte[]", "java.nio.charset.Charset" ]
+    }, {
+      "name" : "getBytes",
+      "parameterTypes" : [ "java.nio.charset.Charset" ]
+    } ]
+  }, {
+    "type" : "java.lang.String[]"
+  }, {
+    "type" : "java.lang.ThreadLocal"
+  }, {
+    "type" : "java.lang.Throwable"
+  }, {
+    "type" : "java.lang.UnsupportedOperationException"
+  }, {
+    "type" : "java.lang.annotation.Annotation"
+  }, {
+    "type" : "java.lang.annotation.Retention"
+  }, {
+    "type" : "java.lang.reflect.AccessibleObject",
+    "methods" : [ {
+      "name" : "canAccess",
+      "parameterTypes" : [ "java.lang.Object" ]
+    } ]
+  }, {
+    "type" : "java.lang.reflect.Array"
+  }, {
+    "type" : "java.lang.reflect.Constructor"
+  }, {
+    "type" : "java.lang.reflect.Field"
+  }, {
+    "type" : "java.lang.reflect.Method"
+  }, {
+    "type" : "java.lang.reflect.Modifier"
+  }, {
+    "type" : "java.math.BigDecimal"
+  }, {
+    "type" : "java.math.BigInteger"
+  }, {
+    "type" : "java.net.InetAddress"
+  }, {
+    "type" : "java.net.MalformedURLException"
+  }, {
+    "type" : "java.net.ServerSocket"
+  }, {
+    "type" : "java.net.Socket"
+  }, {
+    "type" : "java.net.SocketException"
+  }, {
+    "type" : "java.net.URI"
+  }, {
+    "type" : "java.net.URL"
+  }, {
+    "type" : "java.net.URLDecoder"
+  }, {
+    "type" : "java.net.URLEncoder"
+  }, {
+    "type" : "java.nio.ByteBuffer"
+  }, {
+    "type" : "java.nio.charset.CharacterCodingException"
+  }, {
+    "type" : "java.nio.charset.Charset"
+  }, {
+    "type" : "java.nio.charset.CodingErrorAction"
+  }, {
+    "type" : "java.nio.charset.StandardCharsets"
+  }, {
+    "type" : "java.nio.file.AtomicMoveNotSupportedException"
+  }, {
+    "type" : "java.nio.file.CopyOption"
+  }, {
+    "type" : "java.nio.file.CopyOption[]"
+  }, {
+    "type" : "java.nio.file.DirectoryStream"
+  }, {
+    "type" : "java.nio.file.DirectoryStream$Filter"
+  }, {
+    "type" : "java.nio.file.FileSystems"
+  }, {
+    "type" : "java.nio.file.FileVisitOption"
+  }, {
+    "type" : "java.nio.file.FileVisitResult"
+  }, {
+    "type" : "java.nio.file.FileVisitor"
+  }, {
+    "type" : "java.nio.file.Files"
+  }, {
+    "type" : "java.nio.file.LinkOption"
+  }, {
+    "type" : "java.nio.file.LinkOption[]"
+  }, {
+    "type" : "java.nio.file.NoSuchFileException"
+  }, {
+    "type" : "java.nio.file.OpenOption"
+  }, {
+    "type" : "java.nio.file.OpenOption[]"
+  }, {
+    "type" : "java.nio.file.Path"
+  }, {
+    "type" : "java.nio.file.PathMatcher"
+  }, {
+    "type" : "java.nio.file.StandardCopyOption"
+  }, {
+    "type" : "java.nio.file.StandardOpenOption"
+  }, {
+    "type" : "java.nio.file.attribute.BasicFileAttributes"
+  }, {
+    "type" : "java.nio.file.attribute.FileAttribute"
+  }, {
+    "type" : "java.nio.file.attribute.FileAttribute[]"
+  }, {
+    "type" : "java.nio.file.attribute.FileTime"
+  }, {
+    "type" : "java.nio.file.attribute.PosixFilePermission"
+  }, {
+    "type" : "java.nio.file.attribute.PosixFilePermissions"
+  }, {
+    "type" : "java.security.MessageDigest"
+  }, {
+    "type" : "java.sql.Timestamp"
+  }, {
+    "type" : "java.text.Normalizer"
+  }, {
+    "type" : "java.text.Normalizer$Form"
+  }, {
+    "type" : "java.text.SimpleDateFormat"
+  }, {
+    "type" : "java.time.Duration"
+  }, {
+    "type" : "java.time.Instant"
+  }, {
+    "type" : "java.time.LocalDate"
+  }, {
+    "type" : "java.time.OffsetDateTime"
+  }, {
+    "type" : "java.time.ZoneId"
+  }, {
+    "type" : "java.time.ZoneOffset"
+  }, {
+    "type" : "java.time.format.DateTimeFormatter"
+  }, {
+    "type" : "java.time.format.DateTimeFormatterBuilder"
+  }, {
+    "type" : "java.time.format.DateTimeParseException"
+  }, {
+    "type" : "java.time.format.ResolverStyle"
+  }, {
+    "type" : "java.time.temporal.ChronoField"
+  }, {
+    "type" : "java.util.ArrayDeque"
+  }, {
+    "type" : "java.util.ArrayList"
+  }, {
+    "type" : "java.util.Arrays"
+  }, {
+    "type" : "java.util.Calendar"
+  }, {
+    "type" : "java.util.Collection"
+  }, {
+    "type" : "java.util.Date"
+  }, {
+    "type" : "java.util.GregorianCalendar"
+  }, {
+    "type" : "java.util.HashMap"
+  }, {
+    "type" : "java.util.HexFormat"
+  }, {
+    "type" : "java.util.LinkedHashMap"
+  }, {
+    "type" : "java.util.List"
+  }, {
+    "type" : "java.util.Locale"
+  }, {
+    "type" : "java.util.Map"
+  }, {
+    "type" : "java.util.Optional",
+    "methods" : [ {
+      "name" : "get",
+      "parameterTypes" : [ ]
+    }, {
+      "name" : "isPresent",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "java.util.Properties"
+  }, {
+    "type" : "java.util.RandomAccess"
+  }, {
+    "type" : "java.util.Set"
+  }, {
+    "type" : "java.util.SimpleTimeZone"
+  }, {
+    "type" : "java.util.TimeZone"
+  }, {
+    "type" : "java.util.UUID"
+  }, {
+    "type" : "java.util.concurrent.ArrayBlockingQueue"
+  }, {
+    "type" : "java.util.concurrent.BlockingQueue"
+  }, {
+    "type" : "java.util.concurrent.ExecutorService"
+  }, {
+    "type" : "java.util.concurrent.Executors"
+  }, {
+    "type" : "java.util.concurrent.FutureTask"
+  }, {
+    "type" : "java.util.concurrent.LinkedBlockingQueue"
+  }, {
+    "type" : "java.util.concurrent.ThreadFactory"
+  }, {
+    "type" : "java.util.concurrent.TimeUnit"
+  }, {
+    "type" : "java.util.concurrent.TimeoutException"
+  }, {
+    "type" : "java.util.concurrent.atomic.AtomicInteger"
+  }, {
+    "type" : "java.util.concurrent.atomic.AtomicLong"
+  }, {
+    "type" : "java.util.concurrent.atomic.AtomicReference"
+  }, {
+    "type" : "java.util.concurrent.locks.ReentrantLock"
+  }, {
+    "type" : "java.util.regex.Matcher"
+  }, {
+    "type" : "java.util.regex.Pattern"
+  }, {
+    "type" : "java.util.regex.PatternSyntaxException"
+  }, {
+    "type" : "java.util.zip.GZIPInputStream"
+  }, {
+    "type" : "java.util.zip.GZIPOutputStream"
+  }, {
+    "type" : "java.util.zip.ZipEntry"
+  }, {
+    "type" : "java.util.zip.ZipInputStream"
+  }, {
+    "type" : "java.util.zip.ZipOutputStream"
+  }, {
+    "type" : "long[]"
+  }, {
+    "type" : "malli.core.AST"
+  }, {
+    "type" : "malli.core.Cached"
+  }, {
+    "type" : "malli.core.DistributiveSchema"
+  }, {
+    "type" : "malli.core.EntryParser"
+  }, {
+    "type" : "malli.core.EntrySchema"
+  }, {
+    "type" : "malli.core.FunctionSchema"
+  }, {
+    "type" : "malli.core.IntoSchema"
+  }, {
+    "type" : "malli.core.LensSchema"
+  }, {
+    "type" : "malli.core.ParserInfo"
+  }, {
+    "type" : "malli.core.RefSchema"
+  }, {
+    "type" : "malli.core.RegexSchema"
+  }, {
+    "type" : "malli.core.Schema"
+  }, {
+    "type" : "malli.core.Tag"
+  }, {
+    "type" : "malli.core.Tags"
+  }, {
+    "type" : "malli.core.Transformer"
+  }, {
+    "type" : "malli.core.Walker"
+  }, {
+    "type" : "malli.impl.regex.Cache"
+  }, {
+    "type" : "malli.impl.regex.CacheEntry"
+  }, {
+    "type" : "malli.impl.regex.CheckDriver"
+  }, {
+    "type" : "malli.impl.regex.Driver"
+  }, {
+    "type" : "malli.impl.regex.ExplanationDriver"
+  }, {
+    "type" : "malli.impl.regex.ICache"
+  }, {
+    "type" : "malli.impl.regex.IExplanationDriver"
+  }, {
+    "type" : "malli.impl.regex.IParseDriver"
+  }, {
+    "type" : "malli.impl.regex.IValidationDriver"
+  }, {
+    "type" : "malli.impl.regex.ParseDriver"
+  }, {
+    "type" : "malli.json_schema.JsonSchema"
+  }, {
+    "type" : "malli.registry.Registry"
+  }, {
+    "type" : "org.bitbucket.cowwoc.diffmatchpatch.DiffMatchPatch",
+    "methods" : [ {
+      "name" : "matchMain",
+      "parameterTypes" : [ "java.lang.String", "java.lang.String", "int" ]
+    } ]
+  }, {
+    "type" : "org.bitbucket.cowwoc.diffmatchpatch.DiffMatchPatch$Diff"
+  }, {
+    "type" : "org.bitbucket.cowwoc.diffmatchpatch.DiffMatchPatch$Operation"
+  }, {
+    "type" : "org.commonmark.ext.gfm.strikethrough.Strikethrough"
+  }, {
+    "type" : "org.commonmark.ext.gfm.strikethrough.StrikethroughExtension"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TableBlock"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TableBody"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TableCell"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TableHead"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TableRow"
+  }, {
+    "type" : "org.commonmark.ext.gfm.tables.TablesExtension"
+  }, {
+    "type" : "org.commonmark.node.BlockQuote"
+  }, {
+    "type" : "org.commonmark.node.BulletList"
+  }, {
+    "type" : "org.commonmark.node.Code"
+  }, {
+    "type" : "org.commonmark.node.Document"
+  }, {
+    "type" : "org.commonmark.node.Emphasis"
+  }, {
+    "type" : "org.commonmark.node.FencedCodeBlock"
+  }, {
+    "type" : "org.commonmark.node.HardLineBreak"
+  }, {
+    "type" : "org.commonmark.node.Heading"
+  }, {
+    "type" : "org.commonmark.node.HtmlBlock"
+  }, {
+    "type" : "org.commonmark.node.HtmlInline"
+  }, {
+    "type" : "org.commonmark.node.Image"
+  }, {
+    "type" : "org.commonmark.node.IndentedCodeBlock"
+  }, {
+    "type" : "org.commonmark.node.Link"
+  }, {
+    "type" : "org.commonmark.node.ListItem"
+  }, {
+    "type" : "org.commonmark.node.Node"
+  }, {
+    "type" : "org.commonmark.node.OrderedList"
+  }, {
+    "type" : "org.commonmark.node.Paragraph"
+  }, {
+    "type" : "org.commonmark.node.SoftLineBreak"
+  }, {
+    "type" : "org.commonmark.node.StrongEmphasis"
+  }, {
+    "type" : "org.commonmark.node.Text"
+  }, {
+    "type" : "org.commonmark.node.ThematicBreak"
+  }, {
+    "type" : "org.commonmark.parser.IncludeSourceSpans"
+  }, {
+    "type" : "org.commonmark.parser.Parser"
+  }, {
+    "type" : "org.erdtman.jcs.JsonCanonicalizer"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.CSSErrorHandler"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.CSSException"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.CSSOMParser"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.condition.Condition"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.condition.Condition$ConditionType"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.condition.NotPseudoClassCondition"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.condition.NthPseudoClassCondition"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.condition.NthPseudoClassCondition$NthType"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.ChildSelector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.DescendantSelector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.DirectAdjacentSelector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.ElementSelector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.GeneralAdjacentSelector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.Selector"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.Selector$SelectorType"
+  }, {
+    "type" : "org.htmlunit.cssparser.parser.selector.SelectorList"
+  }, {
+    "type" : "org.jline.terminal.TerminalBuilder"
+  }, {
+    "type" : "org.jsoup.Jsoup"
+  }, {
+    "type" : "org.jsoup.nodes.Comment"
+  }, {
+    "type" : "org.jsoup.nodes.DataNode"
+  }, {
+    "type" : "org.jsoup.nodes.Document"
+  }, {
+    "type" : "org.jsoup.nodes.DocumentType"
+  }, {
+    "type" : "org.jsoup.nodes.Element"
+  }, {
+    "type" : "org.jsoup.nodes.Node"
+  }, {
+    "type" : "org.jsoup.nodes.TextNode"
+  }, {
+    "type" : "org.jsoup.nodes.XmlDeclaration"
+  }, {
+    "type" : "org.jsoup.parser.Parser"
+  }, {
+    "type" : "org.jsoup.select.Evaluator"
+  }, {
+    "type" : "org.jsoup.select.NodeFilter"
+  }, {
+    "type" : "org.jsoup.select.NodeFilter$FilterResult"
+  }, {
+    "type" : "org.jsoup.select.QueryParser"
+  }, {
+    "type" : "org.jsoup.select.Selector$SelectorParseException"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.api.Dump"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.api.DumpSettings"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.api.Load"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.api.LoadSettings"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.api.lowlevel.Parse"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.common.FlowStyle"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.DocumentEndEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.DocumentStartEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.Event",
+    "methods" : [ {
+      "name" : "getStartMark",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.Event$ID"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.MappingEndEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.MappingStartEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.NodeEvent"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.ScalarEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.SequenceEndEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.SequenceStartEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.StreamEndEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.events.StreamStartEvent",
+    "methods" : [ {
+      "name" : "getEventId",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "org.snakeyaml.engine.v2.exceptions.DuplicateKeyException"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.exceptions.Mark"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.exceptions.YamlEngineException"
+  }, {
+    "type" : "org.snakeyaml.engine.v2.schema.CoreSchema"
+  }, {
+    "type" : "short[]"
+  }, {
+    "type" : "sun.security.provider.NativePRNG",
+    "methods" : [ {
+      "name" : "<init>",
+      "parameterTypes" : [ "java.security.SecureRandomParameters" ]
+    } ]
+  }, {
+    "type" : "sun.security.provider.SHA",
+    "methods" : [ {
+      "name" : "<init>",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "sun.security.provider.SHA2$SHA256",
+    "methods" : [ {
+      "name" : "<init>",
+      "parameterTypes" : [ ]
+    } ]
+  }, {
+    "type" : "sun.text.resources.cldr.FormatData"
+  }, {
+    "type" : "sun.text.resources.cldr.FormatData_en"
+  } ],
+  "resources" : [ {
+    "glob" : "babashka/cli.clj"
+  }, {
+    "glob" : "babashka/cli.cljc"
+  }, {
+    "glob" : "babashka/cli/internal.clj"
+  }, {
+    "glob" : "babashka/cli/internal.cljc"
+  }, {
+    "glob" : "babashka/cli/internal__init.class"
+  }, {
+    "glob" : "babashka/cli__init.class"
+  }, {
+    "glob" : "babashka/fs.clj"
+  }, {
+    "glob" : "babashka/fs.cljc"
+  }, {
+    "glob" : "babashka/fs__init.class"
+  }, {
+    "glob" : "borkdude/dynaload.clj"
+  }, {
+    "glob" : "borkdude/dynaload.cljc"
+  }, {
+    "glob" : "borkdude/dynaload__init.class"
+  }, {
+    "glob" : "cheshire/core.clj"
+  }, {
+    "glob" : "cheshire/core__init.class"
+  }, {
+    "glob" : "cheshire/factory.clj"
+  }, {
+    "glob" : "cheshire/factory__init.class"
+  }, {
+    "glob" : "cheshire/generate.clj"
+  }, {
+    "glob" : "cheshire/generate__init.class"
+  }, {
+    "glob" : "cheshire/generate_seq.clj"
+  }, {
+    "glob" : "cheshire/generate_seq__init.class"
+  }, {
+    "glob" : "cheshire/parse.clj"
+  }, {
+    "glob" : "cheshire/parse__init.class"
+  }, {
+    "glob" : "citena/anchor.clj"
+  }, {
+    "glob" : "citena/anchor__init.class"
+  }, {
+    "glob" : "citena/api.clj"
+  }, {
+    "glob" : "citena/api__init.class"
+  }, {
+    "glob" : "citena/cli.clj"
+  }, {
+    "glob" : "citena/cli__init.class"
+  }, {
+    "glob" : "citena/cli_scope.clj"
+  }, {
+    "glob" : "citena/cli_scope__init.class"
+  }, {
+    "glob" : "citena/compose.clj"
+  }, {
+    "glob" : "citena/compose__init.class"
+  }, {
+    "glob" : "citena/dag.clj"
+  }, {
+    "glob" : "citena/dag__init.class"
+  }, {
+    "glob" : "citena/defaults.clj"
+  }, {
+    "glob" : "citena/defaults.yaml"
+  }, {
+    "glob" : "citena/defaults__init.class"
+  }, {
+    "glob" : "citena/drift.clj"
+  }, {
+    "glob" : "citena/drift__init.class"
+  }, {
+    "glob" : "citena/emit.clj"
+  }, {
+    "glob" : "citena/emit/markdown.clj"
+  }, {
+    "glob" : "citena/emit/markdown__init.class"
+  }, {
+    "glob" : "citena/emit/provenance.clj"
+  }, {
+    "glob" : "citena/emit/provenance__init.class"
+  }, {
+    "glob" : "citena/emit/rationale.clj"
+  }, {
+    "glob" : "citena/emit/rationale__init.class"
+  }, {
+    "glob" : "citena/emit__init.class"
+  }, {
+    "glob" : "citena/frontends/yaml_tree.clj"
+  }, {
+    "glob" : "citena/frontends/yaml_tree__init.class"
+  }, {
+    "glob" : "citena/graph.clj"
+  }, {
+    "glob" : "citena/graph__init.class"
+  }, {
+    "glob" : "citena/hash.clj"
+  }, {
+    "glob" : "citena/hash__init.class"
+  }, {
+    "glob" : "citena/html.clj"
+  }, {
+    "glob" : "citena/html__init.class"
+  }, {
+    "glob" : "citena/ir.clj"
+  }, {
+    "glob" : "citena/ir__init.class"
+  }, {
+    "glob" : "citena/ledger.clj"
+  }, {
+    "glob" : "citena/ledger__init.class"
+  }, {
+    "glob" : "citena/markdown.clj"
+  }, {
+    "glob" : "citena/markdown/commonmark.clj"
+  }, {
+    "glob" : "citena/markdown/commonmark__init.class"
+  }, {
+    "glob" : "citena/markdown__init.class"
+  }, {
+    "glob" : "citena/path.clj"
+  }, {
+    "glob" : "citena/path__init.class"
+  }, {
+    "glob" : "citena/pin.clj"
+  }, {
+    "glob" : "citena/pin__init.class"
+  }, {
+    "glob" : "citena/policy.clj"
+  }, {
+    "glob" : "citena/policy__init.class"
+  }, {
+    "glob" : "citena/privacy.clj"
+  }, {
+    "glob" : "citena/privacy__init.class"
+  }, {
+    "glob" : "citena/rationale.clj"
+  }, {
+    "glob" : "citena/rationale__init.class"
+  }, {
+    "glob" : "citena/recovery.clj"
+  }, {
+    "glob" : "citena/recovery__init.class"
+  }, {
+    "glob" : "citena/result.clj"
+  }, {
+    "glob" : "citena/result__init.class"
+  }, {
+    "glob" : "citena/schema.clj"
+  }, {
+    "glob" : "citena/schema__init.class"
+  }, {
+    "glob" : "citena/shell/containment.clj"
+  }, {
+    "glob" : "citena/shell/containment__init.class"
+  }, {
+    "glob" : "citena/shell/fs.clj"
+  }, {
+    "glob" : "citena/shell/fs__init.class"
+  }, {
+    "glob" : "citena/shell/sources.clj"
+  }, {
+    "glob" : "citena/shell/sources__init.class"
+  }, {
+    "glob" : "citena/shell/synth_cmd.clj"
+  }, {
+    "glob" : "citena/shell/synth_cmd__init.class"
+  }, {
+    "glob" : "citena/snapshot.clj"
+  }, {
+    "glob" : "citena/snapshot__init.class"
+  }, {
+    "glob" : "citena/source_cache.clj"
+  }, {
+    "glob" : "citena/source_cache__init.class"
+  }, {
+    "glob" : "citena/synth.clj"
+  }, {
+    "glob" : "citena/synth__init.class"
+  }, {
+    "glob" : "citena/utf8.clj"
+  }, {
+    "glob" : "citena/utf8__init.class"
+  }, {
+    "glob" : "citena/yaml.clj"
+  }, {
+    "glob" : "citena/yaml__init.class"
+  }, {
+    "glob" : "clojure/core.clj"
+  }, {
+    "glob" : "clojure/core/protocols.clj"
+  }, {
+    "glob" : "clojure/core/protocols__init.class"
+  }, {
+    "glob" : "clojure/core/server.clj"
+  }, {
+    "glob" : "clojure/core/server__init.class"
+  }, {
+    "glob" : "clojure/core__init.class"
+  }, {
+    "glob" : "clojure/core_deftype.clj"
+  }, {
+    "glob" : "clojure/core_deftype__init.class"
+  }, {
+    "glob" : "clojure/core_print.clj"
+  }, {
+    "glob" : "clojure/core_print__init.class"
+  }, {
+    "glob" : "clojure/core_proxy.clj"
+  }, {
+    "glob" : "clojure/core_proxy__init.class"
+  }, {
+    "glob" : "clojure/edn.clj"
+  }, {
+    "glob" : "clojure/edn__init.class"
+  }, {
+    "glob" : "clojure/genclass.clj"
+  }, {
+    "glob" : "clojure/genclass__init.class"
+  }, {
+    "glob" : "clojure/gvec.clj"
+  }, {
+    "glob" : "clojure/gvec__init.class"
+  }, {
+    "glob" : "clojure/instant.clj"
+  }, {
+    "glob" : "clojure/instant__init.class"
+  }, {
+    "glob" : "clojure/java/io.clj"
+  }, {
+    "glob" : "clojure/java/io__init.class"
+  }, {
+    "glob" : "clojure/java/process.clj"
+  }, {
+    "glob" : "clojure/java/process__init.class"
+  }, {
+    "glob" : "clojure/main.clj"
+  }, {
+    "glob" : "clojure/main__init.class"
+  }, {
+    "glob" : "clojure/math.clj"
+  }, {
+    "glob" : "clojure/math__init.class"
+  }, {
+    "glob" : "clojure/set.clj"
+  }, {
+    "glob" : "clojure/set__init.class"
+  }, {
+    "glob" : "clojure/spec/alpha.clj"
+  }, {
+    "glob" : "clojure/spec/alpha__init.class"
+  }, {
+    "glob" : "clojure/spec/gen/alpha.clj"
+  }, {
+    "glob" : "clojure/spec/gen/alpha__init.class"
+  }, {
+    "glob" : "clojure/string.clj"
+  }, {
+    "glob" : "clojure/string__init.class"
+  }, {
+    "glob" : "clojure/uuid.clj"
+  }, {
+    "glob" : "clojure/uuid__init.class"
+  }, {
+    "glob" : "clojure/version.properties"
+  }, {
+    "glob" : "clojure/walk.clj"
+  }, {
+    "glob" : "clojure/walk__init.class"
+  }, {
+    "glob" : "data_readers.clj"
+  }, {
+    "glob" : "data_readers.cljc"
+  }, {
+    "glob" : "malli/core.clj"
+  }, {
+    "glob" : "malli/core.cljc"
+  }, {
+    "glob" : "malli/core__init.class"
+  }, {
+    "glob" : "malli/error.clj"
+  }, {
+    "glob" : "malli/error.cljc"
+  }, {
+    "glob" : "malli/error__init.class"
+  }, {
+    "glob" : "malli/impl/regex.clj"
+  }, {
+    "glob" : "malli/impl/regex.cljc"
+  }, {
+    "glob" : "malli/impl/regex__init.class"
+  }, {
+    "glob" : "malli/impl/util.clj"
+  }, {
+    "glob" : "malli/impl/util.cljc"
+  }, {
+    "glob" : "malli/impl/util__init.class"
+  }, {
+    "glob" : "malli/json_schema.clj"
+  }, {
+    "glob" : "malli/json_schema.cljc"
+  }, {
+    "glob" : "malli/json_schema__init.class"
+  }, {
+    "glob" : "malli/registry.clj"
+  }, {
+    "glob" : "malli/registry.cljc"
+  }, {
+    "glob" : "malli/registry__init.class"
+  }, {
+    "glob" : "malli/sci.clj"
+  }, {
+    "glob" : "malli/sci.cljc"
+  }, {
+    "glob" : "malli/sci__init.class"
+  }, {
+    "glob" : "malli/transform.clj"
+  }, {
+    "glob" : "malli/transform.cljc"
+  }, {
+    "glob" : "malli/transform__init.class"
+  }, {
+    "glob" : "malli/util.clj"
+  }, {
+    "glob" : "malli/util.cljc"
+  }, {
+    "glob" : "malli/util__init.class"
+  }, {
+    "glob" : "medley/core.clj"
+  }, {
+    "glob" : "medley/core.cljc"
+  }, {
+    "glob" : "medley/core__init.class"
+  }, {
+    "glob" : "user.clj"
+  }, {
+    "module" : "java.base",
+    "glob" : "jdk/internal/icu/impl/data/icudt76b/nfc.nrm"
+  }, {
+    "module" : "java.base",
+    "glob" : "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm"
+  } ]
+}

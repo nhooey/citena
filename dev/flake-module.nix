@@ -60,6 +60,29 @@
         ];
       };
 
+      supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
+
+      mkConformanceCheck =
+        {
+          name,
+          pkg,
+          verifyLeydenAot ? false,
+        }:
+        pkgs.runCommand "citena-conformance-${name}" (
+          {
+            inherit depsCache;
+            citenaBin = "${pkg}/bin/citena";
+            src = cljSrc;
+            nativeBuildInputs = [
+              pinnedClojure
+              pinnedJdk
+            ];
+          }
+          // lib.optionalAttrs verifyLeydenAot {
+            verifyLeydenAot = "1";
+          }
+        ) (builtins.readFile ../tools/check-conformance-cli);
+
       pulldownCmarkParity = pkgs.rustPlatform.buildRustPackage {
         pname = "verify-pulldown-cmark-parity";
         version = "0.1.0";
@@ -82,15 +105,26 @@
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
 
-        conformance-cli = pkgs.runCommand "citena-conformance-cli" {
-          inherit depsCache;
-          citenaBin = "${self.packages.${system}.citena}/bin/citena";
-          src = cljSrc;
-          nativeBuildInputs = [
-            pinnedClojure
-            pinnedJdk
-          ];
-        } (builtins.readFile ../tools/check-conformance-cli);
+        conformance-custom-jdk = mkConformanceCheck {
+          name = "custom-jdk";
+          pkg = self.packages.${system}.citena-custom-jdk;
+        };
+
+        conformance-jvm = mkConformanceCheck {
+          name = "jvm";
+          pkg = self.packages.${system}.citena-jvm;
+        };
+
+        conformance-jvm-tiered1 = mkConformanceCheck {
+          name = "jvm-tiered1";
+          pkg = self.packages.${system}.citena-jvm-tiered1;
+        };
+
+        conformance-leyden = mkConformanceCheck {
+          name = "leyden";
+          pkg = self.packages.${system}.citena-leyden;
+          verifyLeydenAot = true;
+        };
 
         pulldown-cmark-parity =
           pkgs.runCommand "citena-pulldown-cmark-parity"
@@ -132,6 +166,12 @@
             pinnedJdk
           ];
         } (builtins.readFile ../tools/check-tests);
+      }
+      // lib.optionalAttrs supportsGraal {
+        conformance-graal = mkConformanceCheck {
+          name = "graal";
+          pkg = self.packages.${system}.citena-graal;
+        };
       };
 
       devshells.default = {
@@ -156,6 +196,50 @@
         ];
 
         commands = [
+          # build
+          {
+            category = "build";
+            command = ''exec "$PRJ_ROOT/tools/build-all.clj" "$@"'';
+            help = "Build all host-supported citena runtime variants";
+            name = "build-all";
+          }
+          {
+            category = "build";
+            command = ''nix build .#citena-custom-jdk "$@"'';
+            help = "Build the jlink custom-JDK citena package";
+            name = "build-custom-jdk";
+          }
+          {
+            category = "build";
+            command = ''nix build .#citena-graal "$@"'';
+            help = "Build the GraalVM native-image citena package";
+            name = "build-graal";
+          }
+          {
+            category = "build";
+            command = ''nix build .#citena-jvm "$@"'';
+            help = "Build the base AOT uberjar citena package";
+            name = "build-jvm";
+          }
+          {
+            category = "build";
+            command = ''nix build .#citena-leyden "$@"'';
+            help = "Build the JDK 25 Project Leyden AOT cache citena package";
+            name = "build-leyden";
+          }
+          {
+            category = "build";
+            command = ''nix build .#citena-jvm-tiered1 "$@"'';
+            help = "Build the TieredStopAtLevel=1 citena package";
+            name = "build-tiered1";
+          }
+          {
+            category = "build";
+            command = ''exec "$PRJ_ROOT/tools/gen-graal-config.clj" "$@"'';
+            help = "Generate GraalVM native-image metadata via the tracing agent";
+            name = "gen-graal-config";
+          }
+
           # dev
           {
             category = "dev";

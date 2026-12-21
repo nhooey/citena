@@ -401,3 +401,4 @@
 0build.packages.citena-jvm-tiered1.duration_s1797816164.6540710.0641
 0build.checks.clj-skill.duration_s1797816165.6252460.0672
 0build.checks.clj-kondo.duration_s1797816167.0258552.1982
+0build.checks.conformance-graal.duration_s1797816168.0393515.7207

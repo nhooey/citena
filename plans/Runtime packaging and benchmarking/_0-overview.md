@@ -1,7 +1,6 @@
 ---
 state: proposed
 needs:
-  - Clojure core engine/goal
   - multi-runtime-nix-packages
   - startup-and-build-benchmarking
   - historical-build-and-test-stats
@@ -9,13 +8,15 @@ needs:
 
 # Runtime packaging and benchmarking
 
+Build comparable Clojure runtime distributions (`citena-jvm`, `citena-jvm-tiered1`, `citena-custom-jdk`, `citena-leyden`, and platform-gated `citena-graal`), benchmark startup latency, build duration, and closure size, and record commit-linked historical statistics in `git notes`.
+
 ## Observed state
 
-[Clojure core engine](../Clojure%20core%20engine/_0-overview.md) ships the base `packages.<system>.citena` (`citena-jvm`) package and deterministic Kaocha `:profiling` checks, with no alternative JVM/Leyden/GraalVM build matrix, `hyperfine` / `nix-fast-build` benchmark commands, or commit-linked `git-perf` history tracking yet.
+`flake.nix` ships the base `packages.<system>.citena` (`citena-jvm`) package and deterministic Kaocha `:profiling` checks, with no alternative JVM/Leyden/GraalVM build matrix, `hyperfine` / `nix-fast-build` benchmark commands, or commit-linked `git-perf` history tracking yet.
 
 ## Non-goals
 
-- Blocking [Clojure core engine](../Clojure%20core%20engine/_0-overview.md) or downstream pilot iteration in `agent-skills-citena`; this plan runs independently once `packages.<system>.citena-jvm` and `spec/fixtures/` exist.
+- Blocking core engine maintenance or downstream pilot iteration in `agent-skills-citena`; this plan runs independently on top of `packages.<system>.citena-jvm` and `spec/fixtures/`.
 - Packaging classic AppCDS (superseded by JDK 25 Project Leyden `-XX:AOTCache`), running nanosecond `criterium` loop micro-benchmarks (CLI cold startup dominates), or maintaining a zero-`:deps` Babashka copy of core namespaces.
 - Writing bespoke statistical analyzers, custom time-series databases, or custom plotters; every measurement and history layer reuses upstream prior art (`clj-nix`, `hyperfine`, `nix-fast-build`, `flamegraph`, `kaocha-junit-xml`, and `kaihowl/git-perf`).
 - Requiring an external SaaS server or Docker database for local benchmark tracking (`git-perf` stores metrics in `git notes`; `bencher-cli` remains an optional future CI upgrade).
@@ -40,12 +41,11 @@ This non-blocking plan builds comparable Clojure runtime distributions, measures
 
 ```mermaid
 flowchart LR
-  core["Clojure core engine"]
   p01["01 Multi-runtime Nix packages"]
   p02["02 Startup and build benchmarking"]
   p03["03 Historical build and test stats"]
 
-  core --> p01 --> p02 --> p03
+  p01 --> p02 --> p03
 ```
 
 ## Desired state

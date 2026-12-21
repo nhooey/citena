@@ -1,0 +1,12 @@
+# Architectural decision records
+
+This directory preserves settled architectural decisions, design trade-offs, and rejected alternatives promoted from completed plans.
+Normative behavioral contracts, hashing algorithms, and CLI exit codes live in [`spec/SPEC.md`](../../spec/SPEC.md).
+
+## Index
+
+| ADR | Topic | Scope |
+| --- | --- | --- |
+| [0001 — Phase 1 Clojure engine, prior art, and schema governance](0001-phase1-clojure-engine-and-prior-art.md) | Language choice, reuse map, `0.x` evolution, offline schema export and bundling, authoring frontend, extension seams | Core engine, `packages.<system>.schemas`, `citena.api` |
+| [0002 — Structural anchoring and minimal-kernel hashing](0002-structural-anchoring-and-minimal-kernel-hashing.md) | Strict structural anchoring, cross-language Markdown slicing, `match_mode`, HTML minimal-kernel DOM scoping, regex-free CLI `output_scope`, read-only `citena pin` | `citena.anchor`, `citena.markdown`, `citena.html`, `citena.cli-scope`, `citena.pin` |
+| [0003 — Drift semantics, volatility policies, and offline snapshots](0003-drift-semantics-volatility-policies-and-snapshots.md) | `:unanchored` classification, `mode: absence`, vendored snapshots, pure per-run caching, layered short-circuiting, volatility profiles, bounded `ignore_spans`, quiet suppression, `citena snapshot check` | `citena.drift`, `citena.policy`, `citena.snapshot`, `citena.graph` |

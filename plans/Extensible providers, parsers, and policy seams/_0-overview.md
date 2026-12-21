@@ -1,7 +1,6 @@
 ---
 state: proposed
 needs:
-  - Registry ergonomics and schema composition/goal
   - content-parser-protocol-and-built-in-backends
   - cross-language-external-parser-transport
   - canonical-source-providers-and-execution-attestation
@@ -61,7 +60,7 @@ Every seam preserves strictly offline verification (`verify`, `drift`, `recover`
 
 ### Non-Goals
 
-- **Baseline registry ergonomics and schema bundling:** unanchored witness drift status (`:unanchored`), offline `--source` snapshots, `local_cli` `output_scope`, `mode: absence`, `html_element` + `exclude` DOM anchoring, `citena schema bundle`, and offline `citena pin` are owned by [Registry ergonomics and schema composition](../Registry%20ergonomics%20and%20schema%20composition/_0-overview.md) and assumed as prerequisites.
+- **Baseline registry ergonomics and schema bundling:** unanchored witness drift status (`:unanchored`), offline `--source` snapshots, `local_cli` `output_scope`, `mode: absence`, `html_element` + `exclude` DOM anchoring, `citena schema bundle`, and offline `citena pin` are already shipped in core (see [`spec/SPEC.md`](../../spec/SPEC.md) and [`docs/adr/`](../../docs/adr/README.md)).
 - **Full Rust core rewrite and `tree-sitter` grammar rollout:** replacing the Clojure runtime with a zero-JRE Rust binary and shipping full multi-language `tree-sitter` grammars remain owned by [Native Rust port](../Native%20Rust%20port/_0-overview.md); this plan defines the external parser worker transport that enables incremental Rust parser adoption from Clojure beforehand.
 - **Runtime packaging matrix and `hyperfine`/`git-perf` benchmarking:** owned by [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md), which will measure NDJSON worker overhead versus optional Panama FFM when evaluating runtime trade-offs.
 - **Pluggable core security or cryptographic primitives:** `SHA-256` + RFC 8785 JCS hashing, the 4-state + `:unanchored` drift truth table, universal `citena.privacy` redaction, and ancestry DAG cycle invariants are intentionally closed and non-pluggable.
@@ -82,7 +81,6 @@ The plan decomposes into seven leaves across parser unification, external Rust t
 
 ```mermaid
 flowchart LR
-  reg["Registry ergonomics and schema composition (goal)"]
   l01["01 Content parser protocol and built-in backends"]
   l02["02 Cross-language external parser transport"]
   l03["03 Canonical source providers and execution attestation"]
@@ -91,7 +89,6 @@ flowchart LR
   l06["06 Authoring frontend ingestion seam"]
   l07["07 Pure verification policy checks and audit gates"]
 
-  reg --> l01
   l01 --> l02
   l01 --> l03
   l01 --> l06

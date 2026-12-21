@@ -1,7 +1,5 @@
 ---
 state: proposed
-needs:
-  - Clojure core engine/goal
 touches:
   - Cargo.toml
   - Cargo.lock

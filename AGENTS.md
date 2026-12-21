@@ -9,7 +9,7 @@ Plans live in `plans/`.
 - `nix develop`: enters the Clojure development shell (`pinnedJdk` JDK 25, `clojure`, `babashka`, `clj-skill`, `clojure-lsp`, `clj-kondo`, `cljfmt`, `ripgrep`, `check-jsonschema`, `jq`, `git`, `deps-lock`) and updates the gitignored `nix-jdk` symlink; project skills live in `.agents/skills.yaml`.
 - `nix fmt`: formats Nix, Clojure, YAML, and Markdown files via `treefmt` (`nixfmt`, `cljfmt`, `yamlfmt`, `rumdl-check`, `markdown-sentence-per-line`).
 - `nix flake check`: runs formatting, `clj-kondo`, `clj-skill` smoke tests, offline Kaocha tests, CLI conformance, Markdown parity, and offline Draft 2020-12 JSON Schema validation of Nix-generated `packages.<system>.schemas`; stage new files first so Nix evaluates tracked paths.
-- `menu`: lists categorized dev shell commands (`lint`, `tests`, `tests-junit`, `update-deps`, `update-flake`, `clj-skill`, `repl`, `repl-eval`, `repl-nrepl`, `repl-test`).
+- `menu`: lists categorized dev shell commands (`bench-*`, `build-*`, `lint`, `perf-*`, `tests`, `tests-junit`, `update-deps`, `update-flake`, `clj-skill`, `repl`, `repl-eval`, `repl-nrepl`, `repl-test`), with `bench-*`/`perf-*` provided by `nix-perf` and `repl-*`/`tests-junit` provided by `clojure-repl-nix`.
 - `repl-nrepl`: starts the `:test:dev` headless `cider-nrepl` server on `127.0.0.1` port `0` (`.nrepl-port`), with `repl-eval` and `repl-test` wrapping `clj-skill` (provided by `clojure-repl-nix`).
 
 ## Layout

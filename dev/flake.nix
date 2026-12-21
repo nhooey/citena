@@ -38,6 +38,11 @@
       };
     };
 
+    nix-perf = {
+      url = "github:nhooey/nix-perf";
+      inputs.nixpkgs.follows = "dev-nixpkgs";
+    };
+
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "dev-nixpkgs";

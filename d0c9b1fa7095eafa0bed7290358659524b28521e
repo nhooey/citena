@@ -405,3 +405,4 @@
 0build.checks.conformance-custom-jdk.duration_s1797816169.48034855.7933
 0build.checks.conformance-jvm.duration_s1797816170.92750950.1162
 0build.checks.pulldown-cmark-parity.duration_s1797816172.0075390.0748
+0build.checks.schemas.duration_s1797816174.18240618.0958

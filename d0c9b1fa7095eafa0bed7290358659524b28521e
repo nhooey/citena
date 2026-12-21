@@ -409,3 +409,4 @@
 0build.checks.conformance-leyden.duration_s1797816175.2285631.06
 0build.checks.tests.duration_s1797816176.60399213.2275
 0build.checks.sentence-per-line-canary.duration_s1797816177.6317670.0776
+0build.checks.treefmt.duration_s1797816178.971634.0701

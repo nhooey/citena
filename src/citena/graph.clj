@@ -1103,57 +1103,14 @@
                       (sort (keys sources)))]
      (privacy/redact-provenance unused opts))))
 
-(defn- non-public-witness-reason
-  [witness]
-  (when (map? witness)
-    (let [vis (:visibility witness)]
-      (cond
-        (= :local_file (:kind witness))
-        "local_file witness is forbidden under --public-only"
-
-        (true? (:private witness))
-        "witness marked private: true is forbidden under --public-only"
-
-        (true? (:copyrighted witness))
-        "witness marked copyrighted: true is forbidden under --public-only"
-
-        (and (some? vis)
-             (not= :public vis))
-        (str "witness visibility "
-             (if (keyword? vis) (name vis) (str vis))
-             " is forbidden under --public-only")
-
-        :else nil))))
-
 (defn check-public-only
   "Validates that every witness in `graph` (`:sources` and top-level `:witnesses`)
   is public (rejecting `local_file`, `private: true`, `copyrighted: true`, and
   non-`public` `:visibility`), returning a `citena.result` envelope."
   [graph]
-  (let [{:keys [sources top-witnesses]} (index-graph graph)
-        source-wids (into #{}
-                          (keep #(get-in % [:witness :witness_id]))
-                          (vals sources))
-        src-errs (into []
-                       (keep (fn [sid]
-                               (let [w (get-in sources [sid :witness])]
-                                 (when-let [reason (non-public-witness-reason w)]
-                                   (result/error :policy/non-public-witness
-                                                 (str "Source " sid
-                                                      (when-let [wid (:witness_id w)] (str " (witness " wid ")"))
-                                                      ": " reason)
-                                                 [:sources sid :witness])))))
-                       (sort (keys sources)))
-        top-errs (into []
-                       (keep (fn [wid]
-                               (when-not (contains? source-wids wid)
-                                 (let [w (get top-witnesses wid)]
-                                   (when-let [reason (non-public-witness-reason w)]
-                                     (result/error :policy/non-public-witness
-                                                   (str "Witness " wid ": " reason)
-                                                   [:witnesses wid]))))))
-                       (sort (keys top-witnesses)))
-        all-errs (into src-errs top-errs)]
-    (if (seq all-errs)
-      (result/errors all-errs)
+  (let [findings (policy/public-only-findings graph)]
+    (if (seq findings)
+      (result/errors (mapv (fn [{:keys [code message path]}]
+                             (result/error code message path))
+                           findings))
       (result/ok graph))))

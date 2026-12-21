@@ -1,0 +1,3 @@
+require_public: true
+min_attestation: ci_logged
+forbid_unused_witnesses: true

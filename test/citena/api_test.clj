@@ -246,8 +246,9 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 11 (count (:value schemas-res))))
+        (is (= 12 (count (:value schemas-res))))
         (is (contains? (:value schemas-res) "defs.schema.json"))
+        (is (contains? (:value schemas-res) "policy.schema.json"))
         (is (contains? (:value schemas-res) "routes.schema.json"))
         (is (contains? (:value schemas-res) "snapshot-check.schema.json"))))))
 
@@ -562,7 +563,7 @@
         (is (false? (get-in strict [:value :passed?])))
         (is (some #{:unused-witnesses} (get-in strict [:value :failures])))))
 
-    (testing ":public-only? accepts public witnesses and rejects local_file or non-public witnesses"
+    (testing ":public-only? accepts public witnesses and rejects local_file or non-public witnesses via unified policy_findings"
       (let [ok-res (api/verify base-proj {:skip-drift? true :strict? false :public-only? true})
             priv-proj (assoc-in base-proj [:sources :sources "local-bad"]
                                 {:witness {:witness_id "w-local"
@@ -570,9 +571,13 @@
                                            :path "/secret/notes.md"}})
             bad-res (api/verify priv-proj {:skip-drift? true :public-only? true})]
         (is (result/ok? ok-res))
-        (is (result/err? bad-res))
-        (is (= :policy/non-public-witness (-> bad-res :errors first :code)))
-        (is (not (string/includes? (pr-str (:errors bad-res)) "/secret/notes.md")))))))
+        (is (true? (get-in ok-res [:value :passed?])))
+        (is (result/ok? bad-res))
+        (is (false? (get-in bad-res [:value :passed?])))
+        (is (= 1 (get-in bad-res [:value :exit_code])))
+        (is (some #(= :policy/non-public-witness (:code %))
+                  (get-in bad-res [:value :policy_findings])))
+        (is (not (string/includes? (pr-str (:value bad-res)) "/secret/notes.md")))))))
 
 (deftest api-recover-respects-check-mode-and-base-profile-css-validation-test
   (let [doc "# Guide\n\nAlpha pinned quote.\n"

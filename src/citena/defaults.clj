@@ -84,6 +84,10 @@
       [:hash_algorithm {:optional true} [:= "sha256"]]
       [:match_mode {:optional true} [:enum "raw_markdown" "rendered_text" :raw_markdown :rendered_text]]
       [:max_aliases {:optional true} [:int {:min 0}]]]]
+    [:capture {:optional true}
+     [:map {:closed true}
+      [:max_stdout_bytes {:optional true} pos-int-schema]
+      [:timeout_seconds {:optional true} pos-int-schema]]]
     [:drift {:optional true}
      [:map {:closed true}
       [:check_mode {:optional true} [:enum "layered" "full" :layered :full]]
@@ -112,6 +116,13 @@
      [:map {:closed true}
       [:max_frame_bytes {:optional true} pos-int-schema]
       [:timeout_seconds {:optional true} pos-int-schema]]]
+    [:policy {:optional true}
+     [:map {:closed true}
+      [:require_public {:optional true} :boolean]
+      [:min_attestation {:optional true}
+       [:maybe [:enum "ci_signed" "ci_logged" "local_reproducible" "local_claimed"
+                :ci_signed :ci_logged :local_reproducible :local_claimed]]]
+      [:forbid_unused_witnesses {:optional true} :boolean]]]
     [:privacy {:optional true}
      [:map {:closed true}
       [:redacted_excerpt_placeholder {:optional true} non-empty-string]
@@ -149,33 +160,56 @@
 (def ^:private untrusted-parser-worker-subkeys
   #{:cmd :command :commands :argv :workers :bin :exec :executable :markdown :html :json :cli})
 
-(defn- untrusted-parser-command-error
-  [normalized]
-  (let [top-bad (first (filter #(contains? normalized %) untrusted-parser-worker-top-keys))
-        pw (get normalized :parser_worker)
-        sub-bad (when (map? pw)
-                  (first (filter #(contains? pw %) untrusted-parser-worker-subkeys)))]
-    (cond
-      (some? top-bad)
-      (result/err :parser/untrusted-command
-                  (str "Project manifests must not declare external parser worker commands (" (name top-bad)
-                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
-                  [top-bad])
+(def ^:private untrusted-capture-top-keys
+  #{:capture_cmds :capture_commands :capture_plugins :captures})
 
-      (some? sub-bad)
+(def ^:private untrusted-capture-subkeys
+  #{:cmd :command :commands :cmds :argv :plugins :bin :exec :executable :env_allowlist :allow_env :env})
+
+(defn- untrusted-command-error
+  [normalized]
+  (let [pw-top-bad (first (filter #(contains? normalized %) untrusted-parser-worker-top-keys))
+        pw (get normalized :parser_worker)
+        pw-sub-bad (when (map? pw)
+                     (first (filter #(contains? pw %) untrusted-parser-worker-subkeys)))
+        cap-top-bad (first (filter #(contains? normalized %) untrusted-capture-top-keys))
+        cap (get normalized :capture)
+        cap-sub-bad (when (map? cap)
+                      (first (filter #(contains? cap %) untrusted-capture-subkeys)))]
+    (cond
+      (some? pw-top-bad)
+      (result/err :parser/untrusted-command
+                  (str "Project manifests must not declare external parser worker commands (" (name pw-top-bad)
+                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [pw-top-bad])
+
+      (some? pw-sub-bad)
       (result/err :parser/untrusted-command
                   (str "Project manifests must not declare external parser worker commands (parser_worker."
-                       (name sub-bad)
+                       (name pw-sub-bad)
                        "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
-                  [:parser_worker sub-bad])
+                  [:parser_worker pw-sub-bad])
+
+      (some? cap-top-bad)
+      (result/err :capture/untrusted-command
+                  (str "Project manifests must not declare capture plugin commands (" (name cap-top-bad)
+                       "); configure capture commands via CLI --capture-cmd or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [cap-top-bad])
+
+      (some? cap-sub-bad)
+      (result/err :capture/untrusted-command
+                  (str "Project manifests must not declare capture plugin commands (capture."
+                       (name cap-sub-bad)
+                       "); configure capture commands via CLI --capture-cmd or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [:capture cap-sub-bad])
 
       :else nil)))
 
 (defn validate-override
   "Validates and normalizes a sparse configuration override map against the
   closed `resources/citena/defaults.yaml` schema, rejecting unknown sections,
-  unknown fields, executable parser worker command declarations, and malformed
-  values."
+  unknown fields, executable parser worker or capture command declarations, and
+  malformed values."
   [overrides]
   (cond
     (nil? overrides)
@@ -187,7 +221,7 @@
 
     :else
     (let [normalized (m/decode config-schema overrides key-transformer)]
-      (if-let [untrusted (untrusted-parser-command-error normalized)]
+      (if-let [untrusted (untrusted-command-error normalized)]
         untrusted
         (if-let [explanation (m/explain config-schema normalized)]
           (let [with-msgs (me/with-error-messages explanation)]

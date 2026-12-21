@@ -9,6 +9,7 @@
   (:require
    [cheshire.core :as json]
    [citena.api :as api]
+   [citena.cli :as cli]
    [citena.hash :as hash]
    [citena.markdown :as md]
    [citena.markdown.commonmark :as cm]
@@ -209,7 +210,13 @@
             (str label " ledger expired")))
       (when (contains? case-spec :expected_ledger_changed)
         (is (= (:expected_ledger_changed case-spec) (get-in v [:ledgers 0 :summary :changed]))
-            (str label " ledger changed"))))))
+            (str label " ledger changed")))
+      (when-let [exp-codes (:expected_policy_finding_codes case-spec)]
+        (is (= (vec exp-codes)
+               (mapv #(let [c (:code %)]
+                        (if (keyword? c) (str (namespace c) "/" (name c)) (str c)))
+                     (:policy_findings v)))
+            (str label " policy_findings codes"))))))
 
 (defn- run-in-process-fixture!
   [^File dir]
@@ -228,6 +235,7 @@
         "verify"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
               base-opts (cond-> {:strict? (boolean (:strict case-spec))
+                                 :skip-drift? (boolean (:no_drift case-spec))
                                  :show-private (boolean (:show_private case-spec))
                                  :source-store source-store
                                  :source-inventory source-inventory}
@@ -472,6 +480,28 @@
                 (is (some #(= ec (name (:code %))) (:errors res))
                     (str label " expected error code " ec ", got " (pr-str (:errors res))))))))
 
+        "capture"
+        (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-cap-" (into-array FileAttribute [])))
+              stub-path (.getPath (io/file dir (:stub_script case-spec)))]
+          (try
+            (let [res (cli/run-cli ["capture" (:url case-spec)
+                                    "--out-dir" (.getPath out-dir)
+                                    "--source-id" (:source_id case-spec)
+                                    "--capture-cmd" (str (:provider case-spec) "=" stub-path)
+                                    "--format" "json"])
+                  parsed (json/parse-string (:out res) true)]
+              (is (= (:expected_exit case-spec) (:exit res)) (str label " capture exit: " (:err res)))
+              (when (zero? (:expected_exit case-spec))
+                (is (= (:expected_path case-spec) (:path parsed)) (str label " capture path"))
+                (is (= (:expected_provider case-spec) (get-in parsed [:route :provider])) (str label " capture provider"))
+                (is (= (:expected_presentation_url case-spec)
+                       (get-in parsed [:source_entry :witness :presentation_url]))
+                    (str label " capture presentation_url"))
+                (is (.exists (io/file out-dir (:expected_path case-spec))) (str label " snapshot written"))))
+            (finally
+              (doseq [^File f (reverse (file-seq out-dir))]
+                (.delete f)))))
+
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
 
@@ -517,6 +547,7 @@
       "verify"
       (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
                               source-args
+                              (when (:no_drift case-spec) ["--no-drift"])
                               (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
                               (when (:strict case-spec) ["--strict"])
                               (when (:full_audit case-spec) ["--full-audit"]))
@@ -563,6 +594,10 @@
               (assert-eq! (str "CLI verify suppressed_outer_churn mismatch in " label)
                           (:expected_suppressed_outer_churn case-spec)
                           (get-in parsed [:drift :summary :suppressed_outer_churn])))
+            (when-let [exp-codes (:expected_policy_finding_codes case-spec)]
+              (assert-eq! (str "CLI verify policy_findings codes mismatch in " label)
+                          (vec exp-codes)
+                          (mapv :code (:policy_findings parsed))))
             (when-let [exp-stats (:expected_stats case-spec)]
               (assert-eq! (str "CLI verify drift stats mismatch in " label)
                           exp-stats
@@ -920,6 +955,34 @@
             (assert-eq! (str "CLI route provider mismatch in " label) prov (:provider parsed)))
           (when-let [pres (:expected_presentation_url case-spec)]
             (assert-eq! (str "CLI route presentation_url mismatch in " label) pres (:presentation_url parsed)))))
+
+      "capture"
+      (let [out-dir (.toFile (Files/createTempDirectory "citena-cli-conf-cap-" (into-array FileAttribute [])))
+            stub-path (.getPath (io/file dir (:stub_script case-spec)))]
+        (try
+          (let [res (exec-bin [bin-path "capture" (:url case-spec)
+                               "--out-dir" (.getPath out-dir)
+                               "--source-id" (:source_id case-spec)
+                               "--capture-cmd" (str (:provider case-spec) "=" stub-path)
+                               "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (assert-eq! (str "CLI capture exit mismatch in " label)
+                        (:expected_exit case-spec)
+                        (:exit res))
+            (when (zero? (:expected_exit case-spec))
+              (assert-eq! (str "CLI capture path mismatch in " label)
+                          (:expected_path case-spec)
+                          (:path parsed))
+              (assert-eq! (str "CLI capture provider mismatch in " label)
+                          (:expected_provider case-spec)
+                          (get-in parsed [:route :provider]))
+              (assert-eq! (str "CLI capture presentation_url mismatch in " label)
+                          (:expected_presentation_url case-spec)
+                          (get-in parsed [:source_entry :witness :presentation_url]))
+              (when-not (.exists (io/file out-dir (:expected_path case-spec)))
+                (throw (ex-info (str "CLI capture snapshot missing in " label) {})))))
+          (finally
+            (delete-tree! out-dir))))
 
       nil)))
 

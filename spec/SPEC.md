@@ -450,3 +450,25 @@ Every witness accepts optional `provider` and `presentation_url` metadata; `pres
 Routes are keyed by `route_id`, tagged with their origin `:layer` (`project`, `user`, `shipped`) prior to merging, and resolved deterministically by the specificity tuple `(layer_rank: project > user > shipped, host_rank: exact > suffix_wildcard > *, longer_suffix, longer_literal_path_prefix, fewer_wildcard_segments, single_segment_over_multi_wildcard, ascending route_id)`.
 `URI/.getRawPath()` is split on `/` before strict UTF-8 percent-decoding of each segment so `%2F` and `%5C` cannot smuggle path separators and `%2E%2E`, `..`, `.`, and `%00` are rejected fail-closed (`:routes/path-traversal` or `:routes/invalid-url`).
 `citena.api/route-url` and offline `citena route <url> [--format human|json] [--show-private]` expose deterministic route resolution with private-route redaction enabled by default.
+
+## Verification Policy Checks and Audit Gates
+
+`citena.policy/evaluate-policies` runs strictly as a read-only post-verification stage inside `citena.api/verify` after closed schema validation, graph cycle checks, 4-state + `:unanchored` drift evaluation, synthesis lock verification, and observation ledger evaluation.
+Declarative `policy:` configuration in `resources/citena/defaults.yaml` and project `citena.yaml` compiles into three built-in checks executed alongside caller-supplied `:policy-checks` functions `(fn [graph drift-report ledger-report opts] -> [{:code :severity :message :path}])`:
+
+- `require_public` (unified with CLI `--public-only`): emits `:policy/non-public-witness` (`:error`) for `local_file`, `private: true`, `copyrighted: true`, or non-`public` `:visibility` witnesses.
+- `min_attestation`: enforces an ordered attestation floor (`local_claimed < local_reproducible < ci_logged < ci_signed`) on execution-backed witnesses (`ci_run`, `code_experiment`, `experiment`, `local_cli`), emitting `:policy/attestation-below-minimum` (`:error`).
+- `forbid_unused_witnesses`: emits `:policy/unused-witness` as `:warning` by default (escalated under `--strict`) or `:error` when `forbid_unused_witnesses: true`.
+
+Every emitted finding is validated against closed `:citena/PolicyFinding` (failing closed with `:policy/invalid-finding` on malformed shapes), scrubbed unconditionally through `citena.privacy` unless `:show-private true`, sorted deterministically by `[:severity :code :path :message]`, and returned under `:policy_findings` with uniform exit codes (`:error` → exit `1`, `:warning` → exit `0` default or exit `1` under `--strict`, `:info` → exit `0`).
+Policy checks receive immutable verification outputs and cannot alter `citena.hash` digests, `citena.drift/classification-table` statuses, `citena.privacy` redaction, or `citena.graph` cycle and schema checks.
+
+## Out-of-Band Capture and Fetch Plugin Protocol
+
+Offline verification commands (`verify`, `drift`, `recover`, `compose`, `build`, `pairs`, `provenance`, and `pin` without `--url`) never invoke capture plugins or perform network I/O.
+Explicit out-of-band capture is exposed strictly via `citena capture <url> --out-dir <dir> [--source-id <id>] [--format yaml|json|human]` and `citena pin --url <url> --out-dir <dir> [...]`.
+
+- **Trust boundary:** capture plugin `argv` vectors are resolved strictly from Nix wrappers, CLI `--capture-cmd <provider>=<argv>`, or user-owned `$XDG_CONFIG_HOME/citena/config.yaml`; any project manifest (`citena.yaml`) attempting to declare capture commands fails closed with `:capture/untrusted-command` (CLI exit `2`).
+- **Process isolation:** `citena.shell.capture-cmd` launches executables strictly via `ProcessBuilder` `argv` vectors (never `sh -c`), scrubs the environment to `default-env-allowlist` plus explicitly user-configured SecretSpec/auth env var names, enforces `capture.timeout_seconds` and `capture.max_stdout_bytes` from `resources/citena/defaults.yaml`, and tears down the full process tree on timeout or overflow.
+- **Wire contract:** stdin receives canonical JSON `{protocol_version, provider, route_id, url, presentation_url, params, target}`; stdout must return a closed JSON object `{payload_utf8 | payload_base64, format, suggested_rel_path, witness, attestation?, presentation_url?, etag?, last_modified?}`.
+- **Atomic containment:** `citena` validates the wire response, computes exact `snapshot_sha256`, validates `:citena/SourceEntry` against `citena.schema`, and rejects `..` path escapes or oversized payloads before atomically writing the vendored snapshot strictly inside `--out-dir` with zero partial files on error.

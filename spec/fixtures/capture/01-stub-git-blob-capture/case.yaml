@@ -1,0 +1,10 @@
+kind: capture
+mode: both
+url: https://github.com/org/repo/blob/main/docs/guide.md
+source_id: guide-blob
+provider: git_blob
+stub_script: stub-capture.sh
+expected_exit: 0
+expected_path: vendor/docs/guide.md
+expected_provider: git_blob
+expected_presentation_url: https://github.com/org/repo/blob/main/docs/guide.md

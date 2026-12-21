@@ -1,0 +1,36 @@
+schema_version: 1
+routes:
+  github-blob:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/blob/{ref}/{*path}
+    provider: git_blob
+    witness_kind: git_blob
+    layer: shipped
+    target:
+      repo: https://github.com/{owner}/{repo}.git
+      ref: '{ref}'
+      path: '{path}'
+  vendor-docs:
+    schemes:
+      - https
+    host: docs.vendor.com
+    path: /{*slug}
+    provider: git_blob
+    witness_kind: git_blob
+    layer: project
+    target:
+      repo: https://github.com/vendor/docs.git
+      path: content/{slug}.md
+  web-doc-fallback:
+    schemes:
+      - https
+      - http
+    host: '*'
+    path: /{*rest}
+    provider: web_doc
+    witness_kind: web_doc
+    layer: shipped
+    target:
+      url: '{presentation_url}'

@@ -436,6 +436,42 @@
                   (is (= (if (:should_update ko) 1 0) (:kernel_only_expected_exit case-spec))
                       (str label " kernel-only exit")))))))
 
+        "route"
+        (let [cfg-file (io/file dir "citena.yaml")
+              proj-routes (when (.exists cfg-file)
+                            (let [raw-cfg (fs/read-yaml-file (.getPath cfg-file) {:key-fn keyword})]
+                              (assert (result/ok? raw-cfg) label)
+                              (:routes (:value raw-cfg))))
+              ucfg-file (io/file dir "user-config.yaml")
+              user-routes (when (.exists ucfg-file)
+                            (let [raw-u (fs/read-yaml-file (.getPath ucfg-file) {:key-fn keyword})]
+                              (assert (result/ok? raw-u) label)
+                              (:routes (:value raw-u))))
+              res (api/route-url (:url case-spec)
+                                 (cond-> {:show-private (boolean (:show_private case-spec))}
+                                   (some? user-routes) (assoc :user-routes user-routes)
+                                   (some? proj-routes) (assoc :project-routes proj-routes)))]
+          (if (zero? (:expected_exit case-spec))
+            (do
+              (is (result/ok? res) (str label " route error: " (pr-str (:errors res))))
+              (when (result/ok? res)
+                (let [m (:value res)]
+                  (when-let [rid (:expected_route_id case-spec)]
+                    (is (= rid (:route_id m)) (str label " route_id")))
+                  (when-let [layer (:expected_layer case-spec)]
+                    (is (= (keyword layer) (:layer m)) (str label " layer")))
+                  (when-let [prov (:expected_provider case-spec)]
+                    (is (= prov (:provider m)) (str label " provider")))
+                  (when-let [pres (:expected_presentation_url case-spec)]
+                    (is (= pres (:presentation_url m)) (str label " presentation_url")))
+                  (when-let [tgt (:expected_target case-spec)]
+                    (is (= (update-keys tgt name) (:target m)) (str label " target"))))))
+            (do
+              (is (result/err? res) (str label " expected route error"))
+              (when-let [ec (:expected_error_code case-spec)]
+                (is (some #(= ec (name (:code %))) (:errors res))
+                    (str label " expected error code " ec ", got " (pr-str (:errors res))))))))
+
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
 
@@ -862,6 +898,28 @@
             (assert-eq! (str "CLI snapshot check --kernel-only should_update mismatch in " label)
                         (:kernel_only_expected_should_update case-spec)
                         (:should_update ko-json)))))
+
+      "route"
+      (let [ucfg-file (io/file dir "user-config.yaml")
+            args (concat [bin-path "route" (:url case-spec)
+                          "--project" (.getPath dir)
+                          "--format" "json"]
+                         (when (.exists ucfg-file) ["--user-config" (.getPath ucfg-file)])
+                         (when (:show_private case-spec) ["--show-private"]))
+            res (exec-bin args)
+            parsed (json/parse-string (:out res) true)]
+        (assert-eq! (str "CLI route exit mismatch in " label)
+                    (:expected_exit case-spec)
+                    (:exit res))
+        (when (zero? (:expected_exit case-spec))
+          (when-let [rid (:expected_route_id case-spec)]
+            (assert-eq! (str "CLI route route_id mismatch in " label) rid (:route_id parsed)))
+          (when-let [layer (:expected_layer case-spec)]
+            (assert-eq! (str "CLI route layer mismatch in " label) layer (:layer parsed)))
+          (when-let [prov (:expected_provider case-spec)]
+            (assert-eq! (str "CLI route provider mismatch in " label) prov (:provider parsed)))
+          (when-let [pres (:expected_presentation_url case-spec)]
+            (assert-eq! (str "CLI route presentation_url mismatch in " label) pres (:presentation_url parsed)))))
 
       nil)))
 

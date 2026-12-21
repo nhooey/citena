@@ -50,6 +50,7 @@ schema:
     - ir
     - synth-lock
     - provenance
+    - routes
     - snapshot-check
     - watch
 synthesis:

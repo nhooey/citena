@@ -44,7 +44,8 @@
   [:enum :public :private :copyrighted])
 
 (def ^:private witness-kind-enum
-  [:enum :git_span :web_doc :local_file :local_cli :experiment :bibliographic])
+  [:enum :git_span :git_blob :github_issue :github_pr :github_pr_comment
+   :ci_run :code_experiment :web_doc :local_file :local_cli :experiment :bibliographic])
 
 (def ^:private policy-entries
   [[:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
@@ -82,6 +83,8 @@
 
 (def ^:private witness-metadata-entries
   [[:work_id {:optional true} non-empty-string]
+   [:provider {:optional true} non-empty-string]
+   [:presentation_url {:optional true} non-empty-string]
    [:title {:optional true} non-empty-string]
    [:authors {:optional true} [:vector non-empty-string]]
    [:visibility {:optional true} visibility-schema]
@@ -196,12 +199,185 @@
     [:url {:optional true} non-empty-string]
     [:notes {:optional true} :string]]
 
+   :citena/AttestationTier [:enum :ci_signed :ci_logged :local_reproducible :local_claimed]
+
+   :citena/CiSignedAttestation
+   [:map {:closed true}
+    [:tier [:= :ci_signed]]
+    [:run_url non-empty-string]
+    [:workflow non-empty-string]
+    [:commit [:ref :citena/GitRev]]
+    [:oidc_issuer {:optional true} non-empty-string]
+    [:slsa_provenance_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:artifact_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:job_name {:optional true} non-empty-string]
+    [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+   :citena/CiLoggedAttestation
+   [:map {:closed true}
+    [:tier [:= :ci_logged]]
+    [:run_url non-empty-string]
+    [:workflow non-empty-string]
+    [:commit [:ref :citena/GitRev]]
+    [:job_name {:optional true} non-empty-string]
+    [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+   :citena/LocalReproducibleAttestation
+   [:map {:closed true}
+    [:tier [:= :local_reproducible]]
+    [:repo non-empty-string]
+    [:rev [:ref :citena/GitRev]]
+    [:env_lock_sha256 [:ref :citena/Sha256]]
+    [:command [:vector {:min 1} non-empty-string]]
+    [:stdout_sha256 [:ref :citena/Sha256]]
+    [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+   :citena/LocalClaimedAttestation
+   [:map {:closed true}
+    [:tier [:= :local_claimed]]
+    [:observed_at [:ref :citena/Iso8601]]
+    [:command {:optional true} [:vector {:min 1} non-empty-string]]
+    [:host_note {:optional true} non-empty-string]]
+
+   :citena/Attestation
+   [:multi {:dispatch :tier}
+    [:ci_signed [:ref :citena/CiSignedAttestation]]
+    [:ci_logged [:ref :citena/CiLoggedAttestation]]
+    [:local_reproducible [:ref :citena/LocalReproducibleAttestation]]
+    [:local_claimed [:ref :citena/LocalClaimedAttestation]]]
+
+   :citena/CodeRef
+   [:map {:closed true}
+    [:source_id non-empty-string]
+    [:rev {:optional true} [:ref :citena/GitRev]]
+    [:path {:optional true} non-empty-string]
+    [:hashes {:optional true} [:ref :citena/AnchorHashes]]]
+
+   :citena/CodeRefStatus
+   [:map {:closed true}
+    [:source_id non-empty-string]
+    [:status [:enum :fresh :stale :missing]]
+    [:reason [:enum :unchanged :rev-mismatch :hash-mismatch :source-drifted :missing-source :missing-file]]
+    [:pinned_rev {:optional true} [:ref :citena/GitRev]]
+    [:observed_rev {:optional true} [:ref :citena/GitRev]]
+    [:pinned_file_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:observed_file_sha256 {:optional true} [:ref :citena/Sha256]]
+    [:message {:optional true} :string]]
+
+   :citena/ProviderFormat [:enum :markdown :json :html :cli]
+
+   :citena/ProviderProjection
+   [:map {:closed true}
+    [:kind [:enum :raw :json_pointer :html_element :heading_section :output_scope]]
+    [:pointer {:optional true} [:re {:error/message "must be an empty string or RFC 6901 JSON Pointer starting with /"}
+                                rfc6901-pointer-re]]
+    [:selector {:optional true} non-empty-string]
+    [:exclude {:optional true} [:vector non-empty-string]]
+    [:inner_format {:optional true} [:ref :citena/ProviderFormat]]]
+
+   :citena/ProviderDescriptor
+   [:map {:closed true}
+    [:witness_kind witness-kind-enum]
+    [:format [:ref :citena/ProviderFormat]]
+    [:projection {:optional true} [:ref :citena/ProviderProjection]]
+    [:presentation_url_template {:optional true} non-empty-string]
+    [:attestation_fields {:optional true} [:vector non-empty-string]]
+    [:description {:optional true} :string]]
+
+   :citena/RouteLayer [:enum :shipped :user :project]
+   :citena/RouteScheme [:enum :https :http]
+
+   :citena/RouteRule
+   [:map {:closed true}
+    [:schemes {:optional true} [:vector {:min 1} [:ref :citena/RouteScheme]]]
+    [:host non-empty-string]
+    [:path non-empty-string]
+    [:query {:optional true} [:map-of non-empty-string non-empty-string]]
+    [:provider non-empty-string]
+    [:witness_kind {:optional true} witness-kind-enum]
+    [:target {:optional true} [:map-of non-empty-string :string]]
+    [:private {:optional true} :boolean]
+    [:layer {:optional true} [:ref :citena/RouteLayer]]
+    [:description {:optional true} :string]]
+
+   :citena/RouteTable
+   [:map {:closed true}
+    [:schema_version {:optional true} [:= 1]]
+    [:routes [:map-of non-empty-string [:ref :citena/RouteRule]]]]
+
    :citena/GitSpanWitness
    (closed-witness :git_span
                    [[:repo non-empty-string]
                     [:rev [:ref :citena/GitRev]]
                     [:path non-empty-string]
                     [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
+
+   :citena/GitBlobWitness
+   (closed-witness :git_blob
+                   [[:repo non-empty-string]
+                    [:rev [:ref :citena/GitRev]]
+                    [:path non-empty-string]
+                    [:blob_sha {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
+
+   :citena/GithubIssueWitness
+   (closed-witness :github_issue
+                   [[:repo non-empty-string]
+                    [:number positive-int]
+                    [:api_url {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                    [:etag {:optional true} non-empty-string]])
+
+   :citena/GithubPrWitness
+   (closed-witness :github_pr
+                   [[:repo non-empty-string]
+                    [:number positive-int]
+                    [:head_rev {:optional true} [:ref :citena/GitRev]]
+                    [:base_rev {:optional true} [:ref :citena/GitRev]]
+                    [:api_url {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                    [:etag {:optional true} non-empty-string]])
+
+   :citena/GithubPrCommentWitness
+   (closed-witness :github_pr_comment
+                   [[:repo non-empty-string]
+                    [:number positive-int]
+                    [:comment_id [:or positive-int non-empty-string]]
+                    [:api_url {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                    [:etag {:optional true} non-empty-string]])
+
+   :citena/CiRunWitness
+   (closed-witness :ci_run
+                   [[:repo non-empty-string]
+                    [:run_id [:or positive-int non-empty-string]]
+                    [:workflow {:optional true} non-empty-string]
+                    [:commit {:optional true} [:ref :citena/GitRev]]
+                    [:job_name {:optional true} non-empty-string]
+                    [:api_url {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:observed_at {:optional true} [:ref :citena/Iso8601]]
+                    [:attestation {:optional true} [:ref :citena/Attestation]]
+                    [:code_ref {:optional true} [:ref :citena/CodeRef]]])
+
+   :citena/CodeExperimentWitness
+   (closed-witness :code_experiment
+                   [[:experiment_id non-empty-string]
+                    [:observed_at [:ref :citena/Iso8601]]
+                    [:command {:optional true} [:vector {:min 1} non-empty-string]]
+                    [:protocol {:optional true} non-empty-string]
+                    [:harness {:optional true} non-empty-string]
+                    [:model {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
+                    [:artifact_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]
+                    [:details {:optional true} [:map]]
+                    [:attestation {:optional true} [:ref :citena/Attestation]]
+                    [:code_ref {:optional true} [:ref :citena/CodeRef]]])
 
    :citena/WebDocWitness
    (closed-witness :web_doc
@@ -256,7 +432,9 @@
                     [:exit_code {:optional true} :int]
                     [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
-                    [:output_scope {:optional true} [:ref :citena/OutputScope]]])
+                    [:output_scope {:optional true} [:ref :citena/OutputScope]]
+                    [:attestation {:optional true} [:ref :citena/Attestation]]
+                    [:code_ref {:optional true} [:ref :citena/CodeRef]]])
 
    :citena/ExperimentWitness
    (closed-witness :experiment
@@ -266,7 +444,9 @@
                     [:harness {:optional true} non-empty-string]
                     [:model {:optional true} non-empty-string]
                     [:artifact_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]
-                    [:details {:optional true} [:map]]])
+                    [:details {:optional true} [:map]]
+                    [:attestation {:optional true} [:ref :citena/Attestation]]
+                    [:code_ref {:optional true} [:ref :citena/CodeRef]]])
 
    :citena/BibliographicWitness
    (closed-witness :bibliographic
@@ -282,6 +462,12 @@
    :citena/Witness
    [:multi {:dispatch :kind}
     [:git_span [:ref :citena/GitSpanWitness]]
+    [:git_blob [:ref :citena/GitBlobWitness]]
+    [:github_issue [:ref :citena/GithubIssueWitness]]
+    [:github_pr [:ref :citena/GithubPrWitness]]
+    [:github_pr_comment [:ref :citena/GithubPrCommentWitness]]
+    [:ci_run [:ref :citena/CiRunWitness]]
+    [:code_experiment [:ref :citena/CodeExperimentWitness]]
     [:web_doc [:ref :citena/WebDocWitness]]
     [:local_file [:ref :citena/LocalFileWitness]]
     [:local_cli [:ref :citena/LocalCliWitness]]
@@ -436,6 +622,9 @@
    [:map {:closed true}
     [:witness_id non-empty-string]
     [:kind witness-kind-enum]
+    [:provider {:optional true} non-empty-string]
+    [:presentation_url {:optional true} non-empty-string]
+    [:attestation_tier {:optional true} [:ref :citena/AttestationTier]]
     [:path {:optional true} non-empty-string]
     [:visibility {:optional true} visibility-schema]
     [:private {:optional true} :boolean]
@@ -469,6 +658,7 @@
     [:observed_hashes {:optional true} [:ref :citena/ObservedHashes]]
     [:diff {:optional true} [:ref :citena/DriftDiff]]
     [:witness {:optional true} [:ref :citena/DriftWitness]]
+    [:code_ref_status {:optional true} [:ref :citena/CodeRefStatus]]
     [:redacted {:optional true} :boolean]]
 
    :citena/WatchGap
@@ -493,9 +683,10 @@
      [:watch [:vector [:ref :citena/WatchEntry]]]]]
 
    :citena/DriftSummary
-   (count-map [:total :fresh :suppressed_outer_churn :ambient-update
-               :context-drift :quote-drift :unanchored :failed
-               :rejected_alerts :watch_gaps])
+   (conj (count-map [:total :fresh :suppressed_outer_churn :ambient-update
+                     :context-drift :quote-drift :unanchored :failed
+                     :rejected_alerts :watch_gaps])
+         [:stale_code_refs {:optional true} non-negative-int])
 
    :citena/DriftReport
    [:map {:closed true}
@@ -723,6 +914,7 @@
    "ir" :citena/IrDocument
    "ledger" :citena/Ledger
    "provenance" :citena/ProvenanceReport
+   "routes" :citena/RouteTable
    "snapshot-check" :citena/SnapshotCheckReport
    "sources" :citena/SourcesCatalog
    "synth-lock" :citena/SynthLock
@@ -896,6 +1088,17 @@
                    (check-css-selector-list (conj path :html_exclude_extra) (:html_exclude_extra policy)))))
     []))
 
+(defn- check-attestation
+  [path att]
+  (if (and (map? att)
+           (= :ci_signed (:tier att))
+           (not (contains? att :oidc_issuer))
+           (not (contains? att :slsa_provenance_sha256)))
+    [(result/error :schema/incomplete-ci-signed-attestation
+                   "ci_signed attestation requires at least one of oidc_issuer or slsa_provenance_sha256"
+                   path)]
+    []))
+
 (defn- check-entry-invariants
   [path entry {:keys [hashes-mode check-witness-scope? check-policy?]}]
   (concat
@@ -911,6 +1114,9 @@
    (when (and check-witness-scope? (contains? (:witness entry) :output_scope))
      (check-output-scope (conj path :witness :output_scope)
                          (get-in entry [:witness :output_scope])))
+   (when (and check-witness-scope? (contains? (:witness entry) :attestation))
+     (check-attestation (conj path :witness :attestation)
+                        (get-in entry [:witness :attestation])))
    (when (and check-policy? (contains? entry :check_policy))
      (check-policy-selectors (conj path :check_policy) (:check_policy entry)))))
 
@@ -943,10 +1149,15 @@
     (:citena/ColumnsOutputScope :citena/OutputScope)
     (check-output-scope [] value)
 
-    (:citena/LocalCliWitness :citena/Witness)
-    (if (contains? value :output_scope)
-      (check-output-scope [:output_scope] (:output_scope value))
-      [])
+    (:citena/CiSignedAttestation :citena/Attestation)
+    (check-attestation [] value)
+
+    (:citena/LocalCliWitness :citena/CiRunWitness :citena/CodeExperimentWitness :citena/ExperimentWitness :citena/Witness)
+    (vec (concat
+          (when (contains? value :output_scope)
+            (check-output-scope [:output_scope] (:output_scope value)))
+          (when (contains? value :attestation)
+            (check-attestation [:attestation] (:attestation value)))))
 
     :citena/Anchor
     (vec (concat (when (and (not (contains? value :span))

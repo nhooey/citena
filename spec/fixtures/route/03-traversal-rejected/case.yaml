@@ -1,0 +1,5 @@
+kind: route
+mode: both
+url: https://docs.vendor.com/guides/%2E%2E/secret
+expected_exit: 2
+expected_error_code: path-traversal

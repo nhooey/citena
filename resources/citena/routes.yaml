@@ -1,0 +1,72 @@
+# Shipped default URL-to-provider route table for citena.
+# Keyed by route ID so sparse user and project overrides add or replace individual routes.
+schema_version: 1
+routes:
+  github-blob:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/blob/{ref}/{*path}
+    provider: git_blob
+    witness_kind: git_blob
+    target:
+      repo: "https://github.com/{owner}/{repo}.git"
+      ref: "{ref}"
+      path: "{path}"
+    description: GitHub rendered blob URL projected to canonical git_blob
+  github-raw:
+    schemes:
+      - https
+    host: raw.githubusercontent.com
+    path: /{owner}/{repo}/{ref}/{*path}
+    provider: git_blob
+    witness_kind: git_blob
+    target:
+      repo: "https://github.com/{owner}/{repo}.git"
+      ref: "{ref}"
+      path: "{path}"
+    description: GitHub raw file URL projected to canonical git_blob
+  github-issue:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/issues/{number}
+    provider: github_issue
+    witness_kind: github_issue
+    target:
+      repo: "{owner}/{repo}"
+      number: "{number}"
+    description: GitHub issue URL projected to canonical github_issue
+  github-pr:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/pull/{number}
+    provider: github_pr
+    witness_kind: github_pr
+    target:
+      repo: "{owner}/{repo}"
+      number: "{number}"
+    description: GitHub pull request URL projected to canonical github_pr
+  github-ci-run:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/actions/runs/{run_id}
+    provider: ci_run
+    witness_kind: ci_run
+    target:
+      repo: "{owner}/{repo}"
+      run_id: "{run_id}"
+    description: GitHub Actions run URL projected to canonical ci_run
+  web-doc-fallback:
+    schemes:
+      - https
+      - http
+    host: "*"
+    path: /{*rest}
+    provider: web_doc
+    witness_kind: web_doc
+    target:
+      url: "{presentation_url}"
+    description: Lowest-precedence catch-all fallback to web_doc

@@ -20,6 +20,7 @@
    [citena.schema :as schema]
    [citena.shell.fs :as fs]
    [citena.shell.parser-worker :as parser-worker]
+   [citena.shell.proc :as proc]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
    [citena.yaml :as yaml]
@@ -1147,6 +1148,61 @@
       :err ""})
    snapshot-error-response))
 
+(defn- human-route
+  [m]
+  (str "route: " (:route_id m) " (layer=" (name (:layer m)) ")\n"
+       "provider: " (:provider m)
+       (when-let [wk (:witness_kind m)] (str " (witness_kind=" (name wk) ")")) "\n"
+       "presentation_url: " (:presentation_url m) "\n"
+       (when (true? (:redacted m))
+         "redacted: true\n")
+       (when (seq (:params m))
+         (str "params:\n"
+              (string/join "" (for [[k v] (sort-by key (:params m))]
+                                (str "  " k ": " v "\n")))))
+       (when (seq (:target m))
+         (str "target:\n"
+              (string/join "" (for [[k v] (sort-by key (:target m))]
+                                (str "  " k ": " v "\n")))))))
+
+(defn- read-project-routes-for-cli
+  [opts]
+  (let [cfg-path (or (:config opts)
+                     (let [candidate (str (bfs/path (or (:project opts) ".") "citena.yaml"))]
+                       (when (bfs/exists? candidate) candidate)))]
+    (if (nil? cfg-path)
+      (result/ok nil)
+      (result/bind (fs/read-yaml-file cfg-path {:key-fn keyword})
+                   (fn [raw-cfg]
+                     (result/map-ok (defaults/validate-override raw-cfg) :routes))))))
+
+(defn- read-user-routes-for-cli
+  [opts]
+  (if-let [ucfg-path (:user-config opts)]
+    (result/map-ok (fs/read-yaml-file ucfg-path {:key-fn keyword}) :routes)
+    (result/ok (:routes (proc/load-user-config)))))
+
+(defn- handle-route
+  [opts fmt]
+  (let [url (:url opts)]
+    (if (or (nil? url) (string/blank? url))
+      (error-response fmt [(result/error :cli/missing-url "route requires a <url> argument" [:url])])
+      (result->cli-response
+       fmt
+       (result/let-ok [user-routes (read-user-routes-for-cli opts)
+                       project-routes (read-project-routes-for-cli opts)]
+         (api/route-url url
+                        (medley/assoc-some
+                         {:show-private (boolean (:show-private opts))}
+                         :user-routes user-routes
+                         :project-routes project-routes)))
+       (fn [matched]
+         {:exit exit-ok
+          :out (if (= "json" fmt)
+                 (format-json matched)
+                 (human-route matched))
+          :err ""})))))
+
 (defn- wrap-command
   ([handler-fn]
    (wrap-command handler-fn error-response))
@@ -1161,7 +1217,7 @@
              (err-resp-fn fmt [(result/error :cli/error (.getMessage ex))]))))))))
 
 (defn- command-entry
-  [cmds doc spec handler-fn & {:keys [err-resp-fn epilog]}]
+  [cmds doc spec handler-fn & {:keys [err-resp-fn epilog args->opts]}]
   (let [order (conj (vec (sort-by name (keys spec))) :help)]
     (medley/assoc-some
      {:cmds cmds
@@ -1170,6 +1226,7 @@
       :order order
       :restrict true
       :fn (wrap-command handler-fn (or err-resp-fn error-response))}
+     :args->opts args->opts
      :epilog epilog)))
 
 (defn- command-table
@@ -1210,6 +1267,17 @@
     pin-spec
     handle-pin
     :err-resp-fn pin-error-response)
+   (command-entry
+    ["route"]
+    "Resolve a URL to a canonical provider and target template offline"
+    {:url {:ref "<url>" :coerce :string :desc "URL to route offline"}
+     :project {:ref "<dir>" :desc "Project directory (default .)"}
+     :config {:ref "<file>" :desc "Override citena.yaml configuration path"}
+     :user-config {:ref "<file>" :desc "Override user config.yaml path (default $XDG_CONFIG_HOME/citena/config.yaml)"}
+     :show-private {:coerce :boolean :desc "Disable private route host/path redaction"}
+     :format default-format-opt}
+    handle-route
+    :args->opts [:url])
    {:cmds ["snapshot"]
     :doc "Evaluate offline candidate snapshots against scoped source kernels"}
    (command-entry

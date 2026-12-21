@@ -424,3 +424,29 @@ Cryptographic hashing (`citena.hash`) and `citena.drift/classification-table` re
 - `(lower-project frontend raw-files opts)` lowers authoring trees in memory and returns structured `citena.result` errors with source file paths on malformed inputs.
 - `citena.api/load-project` accepts `:raw-files`, `:frontend`, and `:frontends` (and CLI exposes AOT-safe `--frontend <id>`), keeping `synth.lock.json` and `:defaults` outside `Frontend/lower-project` and enforcing `citena.schema`, `citena.graph`, `citena.drift`, and `citena.privacy` unconditionally on all lowered outputs.
 - Any two frontends lowering to identical canonical IR and citations produce byte-identical drift reports, provenance JSON, and composed outputs.
+
+## Canonical source providers and execution attestation
+
+`:citena/Witness` extends closed witness schemas with canonical forge and execution entity variants (`git_blob`, `github_issue`, `github_pr`, `github_pr_comment`, `ci_run`, `code_experiment`) alongside `git_span`, `web_doc`, `local_file`, `local_cli`, `experiment`, and `bibliographic`.
+Every witness accepts optional `provider` and `presentation_url` metadata; `presentation_url` is strictly for display and provenance links and is never fetched or scraped when canonical bytes exist.
+
+- **Declarative provider descriptors (`resources/citena/providers.yaml`):** Map provider IDs to canonical `witness_kind`, `format`, `projection` (such as RFC 6901 `/body` with `inner_format: markdown` for `github_issue`, `github_pr`, and `github_pr_comment`, or canonical JCS for `ci_run` and `code_experiment`), optional `presentation_url_template`, and `attestation_fields`.
+  Sparse user and project overrides merge recursively by provider ID via `citena.defaults`.
+- **In-process `:source-providers` seam:** `citena.api` accepts `:source-providers` callbacks `(fn [source-entry raw-bytes opts] -> citena.result {:format :bytes :container ...})` that project vendored canonical bytes offline through `citena.parser` while preserving `citena.privacy` redaction and immutable `citena.hash` digests.
+- **Orthogonal execution attestation (`:citena/Attestation`):** Execution-backed witnesses (`ci_run`, `code_experiment`, `experiment`, `local_cli`) accept a closed `attestation` map dispatched on `:tier` with four strictly ordered trust tiers from lowest to highest: `local_claimed` (`0`) < `local_reproducible` (`1`) < `ci_logged` (`2`) < `ci_signed` (`3`).
+  `ci_signed` requires at least one of `oidc_issuer` or `slsa_provenance_sha256`.
+- **`code_ref` integrity and staleness:** Execution-backed witnesses may declare `code_ref` (`source_id`, optional `rev`, `path`, `hashes`).
+  `citena.graph` rejects dangling `code_ref.source_id` references and non-code targets (only `git_span` and `git_blob` targets are allowed).
+  `citena.drift` evaluates `code_ref` staleness orthogonally (attaching `:code_ref_status` on `:citena/DriftItem` and setting `:failed true` on `:stale` or `:missing` without mutating `citena.drift/classification-table`).
+
+## Layered URL-pattern routing configuration
+
+`citena.routes` implements a pure, regex-free RFC 6570-style URL-pattern compiler and matcher over `java.net.URI` merged across three ordered `citena.defaults` layers:
+
+1. **Shipped defaults (`resources/citena/routes.yaml`):** `github-blob`, `github-raw`, `github-issue`, `github-pr`, `github-ci-run`, and lowest-precedence catch-all `web-doc-fallback` (`schemes: [https, http]`, `host: "*"`, `path: "/{*rest}"`).
+2. **User / organization config (`$XDG_CONFIG_HOME/citena/config.yaml`):** Self-hosted forges (`*.ghe.example.com`, GitLab, Forgejo) and internal trackers.
+3. **Project config (`citena.yaml`):** Repository-specific projections such as mapping rendered documentation sites (`docs.vendor.com/{*slug}`) to canonical Git Markdown repositories (`content/{slug}.md`) while preserving the original URL as `presentation_url`.
+
+Routes are keyed by `route_id`, tagged with their origin `:layer` (`project`, `user`, `shipped`) prior to merging, and resolved deterministically by the specificity tuple `(layer_rank: project > user > shipped, host_rank: exact > suffix_wildcard > *, longer_suffix, longer_literal_path_prefix, fewer_wildcard_segments, single_segment_over_multi_wildcard, ascending route_id)`.
+`URI/.getRawPath()` is split on `/` before strict UTF-8 percent-decoding of each segment so `%2F` and `%5C` cannot smuggle path separators and `%2E%2E`, `..`, `.`, and `%00` are rejected fail-closed (`:routes/path-traversal` or `:routes/invalid-url`).
+`citena.api/route-url` and offline `citena route <url> [--format human|json] [--show-private]` expose deterministic route resolution with private-route redaction enabled by default.

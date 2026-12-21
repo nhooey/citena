@@ -246,8 +246,9 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 10 (count (:value schemas-res))))
+        (is (= 11 (count (:value schemas-res))))
         (is (contains? (:value schemas-res) "defs.schema.json"))
+        (is (contains? (:value schemas-res) "routes.schema.json"))
         (is (contains? (:value schemas-res) "snapshot-check.schema.json"))))))
 
 (deftest output-scope-compose-recover-and-bundle-schema-api-test

@@ -1438,3 +1438,80 @@
                          :quote (and (= :quote-drift (:status item))
                                      (true? (:failed item))
                                      (= 0 (get-in rep [:summary :suppressed_outer_churn]))))))))
+
+(deftest code-ref-staleness-detection-test
+  (let [probe-v1 "(ns probe)\n(defn run [] {:passed true})\n"
+        probe-v2 "(ns probe)\n(defn run [] {:passed false})\n"
+        exp-output "{\"result\":\"ok\"}\n"
+        probe-v1-sha (hash/sha256-string probe-v1)
+        exp-sha (hash/sha256-string exp-output)
+        base-sources {"src-probe" {:path "scripts/probe.clj"
+                                   :witness {:witness_id "w-probe"
+                                             :kind :git_blob
+                                             :repo "https://example.org/repo.git"
+                                             :rev "0123456789abcdef"
+                                             :path "scripts/probe.clj"
+                                             :snapshot_sha256 probe-v1-sha}}
+                      "src-exp" {:path "artifacts/exp.json"
+                                 :witness {:witness_id "w-exp"
+                                           :kind :code_experiment
+                                           :experiment_id "exp-probe-1"
+                                           :observed_at "2026-04-01T12:00:00Z"
+                                           :snapshot_sha256 exp-sha
+                                           :attestation {:tier :local_reproducible
+                                                         :repo "https://example.org/repo.git"
+                                                         :rev "0123456789abcdef"
+                                                         :env_lock_sha256 probe-v1-sha
+                                                         :command ["clojure" "-M:probe"]
+                                                         :stdout_sha256 exp-sha}
+                                           :code_ref {:source_id "src-probe"
+                                                      :rev "0123456789abcdef"}}}}
+        cit {:citation_id "cit-exp" :source_id "src-exp" :mode :cite}]
+    (testing "fresh when both experiment artifact and code_ref Git file match"
+      (let [rep (drift/evaluate-drift [cit]
+                                      {:sources base-sources
+                                       :source-store (fn [sid _ _]
+                                                       (case sid
+                                                         "src-probe" probe-v1
+                                                         "src-exp" exp-output
+                                                         nil))})
+            item (first (:results rep))]
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))
+        (is (= :fresh (:status item)))
+        (is (false? (:failed item)))
+        (is (= :fresh (get-in item [:code_ref_status :status])))
+        (is (= :unchanged (get-in item [:code_ref_status :reason])))
+        (is (nil? (get-in rep [:summary :stale_code_refs])))))
+
+    (testing "editing the referenced Git file flags code_ref staleness orthogonally without mutating 4-state artifact status"
+      (let [rep (drift/evaluate-drift [cit]
+                                      {:sources base-sources
+                                       :source-store (fn [sid _ _]
+                                                       (case sid
+                                                         "src-probe" probe-v2
+                                                         "src-exp" exp-output
+                                                         nil))})
+            item (first (:results rep))]
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))
+        (is (= :fresh (:status item)))
+        (is (= :unchanged (:reason item)))
+        (is (true? (:failed item)))
+        (is (= :stale (get-in item [:code_ref_status :status])))
+        (is (= :hash-mismatch (get-in item [:code_ref_status :reason])))
+        (is (= 1 (get-in rep [:summary :stale_code_refs])))
+        (is (= 1 (get-in rep [:summary :failed])))))
+
+    (testing "changing the Git witness rev flags code_ref :rev-mismatch staleness"
+      (let [bumped-sources (assoc-in base-sources ["src-probe" :witness :rev] "fedcba9876543210")
+            rep (drift/evaluate-drift [cit]
+                                      {:sources bumped-sources
+                                       :source-store (fn [sid _ _]
+                                                       (case sid
+                                                         "src-probe" probe-v1
+                                                         "src-exp" exp-output
+                                                         nil))})
+            item (first (:results rep))]
+        (is (result/ok? (schema/validate :citena/DriftReport rep)))
+        (is (true? (:failed item)))
+        (is (= :stale (get-in item [:code_ref_status :status])))
+        (is (= :rev-mismatch (get-in item [:code_ref_status :reason])))))))

@@ -1,16 +1,17 @@
 schema_version: 1
 strict: true
 summary:
-  total: 6
-  fresh: 2
+  total: 7
+  fresh: 3
   suppressed_outer_churn: 1
   ambient-update: 1
   context-drift: 0
   quote-drift: 2
   unanchored: 1
-  failed: 2
+  failed: 3
   rejected_alerts: 0
   watch_gaps: 1
+  stale_code_refs: 1
 stats:
   sources_loaded: 4
   files_parsed: 2
@@ -119,6 +120,32 @@ results:
     reason: snapshot-mismatch
     message: Snapshot digest mismatch for src-cli:snapshots/cli.txt
     source_id: src-cli
+  - witness:
+      witness_id: w-code-exp
+      kind: code_experiment
+      provider: code_experiment
+      presentation_url: https://github.com/example/repo/actions/runs/500
+      attestation_tier: ci_signed
+    whole_file: true
+    failed: true
+    path: snapshots/exp.json
+    observed_hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    rewrap_only: false
+    status: fresh
+    evaluated_to: file
+    short_circuited: false
+    reason: unchanged
+    code_ref_status:
+      source_id: src-git-blob
+      status: stale
+      reason: hash-mismatch
+      pinned_rev: 0123456789abcdef
+      observed_rev: 0123456789abcdef
+      pinned_file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+      observed_file_sha256: sha256:2222222222222222222222222222222222222222222222222222222222222222
+      message: code_ref source src-git-blob changed since experiment was recorded
+    source_id: src-code-exp
 watch_gaps:
   - source_id: src-guide
     path: docs/new-guide.md

@@ -1,0 +1,12 @@
+kind: route
+mode: both
+url: https://github.com/org/repo/blob/main/docs/guide.md
+expected_exit: 0
+expected_route_id: github-blob
+expected_layer: shipped
+expected_provider: git_blob
+expected_presentation_url: https://github.com/org/repo/blob/main/docs/guide.md
+expected_target:
+  repo: https://github.com/org/repo.git
+  ref: main
+  path: docs/guide.md

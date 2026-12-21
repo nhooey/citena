@@ -11,6 +11,8 @@
    [medley.core :as medley]))
 
 (def ^:private defaults-resource "citena/defaults.yaml")
+(def ^:private providers-resource "citena/providers.yaml")
+(def ^:private routes-resource "citena/routes.yaml")
 
 (def ^:private non-empty-string
   [:string {:min 1}])
@@ -31,6 +33,46 @@
    [:html_exclude {:optional true} [:vector non-empty-string]]
    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
    [:ignore_spans {:optional true} [:vector {:min 1} ignore-span-schema]]])
+
+(def ^:private provider-format-enum
+  [:enum "markdown" "json" "html" "cli" :markdown :json :html :cli])
+
+(def ^:private provider-witness-kind-enum
+  [:enum "git_span" "git_blob" "github_issue" "github_pr" "github_pr_comment"
+   "ci_run" "code_experiment" "web_doc" "local_file" "local_cli" "experiment" "bibliographic"
+   :git_span :git_blob :github_issue :github_pr :github_pr_comment
+   :ci_run :code_experiment :web_doc :local_file :local_cli :experiment :bibliographic])
+
+(def ^:private provider-projection-schema
+  [:map {:closed true}
+   [:kind [:enum "raw" "json_pointer" "html_element" "heading_section" "output_scope"
+           :raw :json_pointer :html_element :heading_section :output_scope]]
+   [:pointer {:optional true} :string]
+   [:selector {:optional true} non-empty-string]
+   [:exclude {:optional true} [:vector non-empty-string]]
+   [:inner_format {:optional true} provider-format-enum]])
+
+(def ^:private provider-descriptor-schema
+  [:map {:closed true}
+   [:witness_kind {:optional true} provider-witness-kind-enum]
+   [:format {:optional true} provider-format-enum]
+   [:projection {:optional true} provider-projection-schema]
+   [:presentation_url_template {:optional true} non-empty-string]
+   [:attestation_fields {:optional true} [:vector non-empty-string]]
+   [:description {:optional true} :string]])
+
+(def ^:private route-rule-schema
+  [:map {:closed true}
+   [:schemes {:optional true} [:vector {:min 1} [:enum "https" "http" :https :http]]]
+   [:host non-empty-string]
+   [:path non-empty-string]
+   [:query {:optional true} [:map-of :keyword non-empty-string]]
+   [:provider non-empty-string]
+   [:witness_kind {:optional true} provider-witness-kind-enum]
+   [:target {:optional true} [:map-of :keyword :string]]
+   [:private {:optional true} :boolean]
+   [:layer {:optional true} [:enum "shipped" "user" "project" :shipped :user :project]]
+   [:description {:optional true} :string]])
 
 (def ^:private config-schema
   "Compiled closed Malli schema mirroring `resources/citena/defaults.yaml`."
@@ -75,6 +117,8 @@
       [:redacted_excerpt_placeholder {:optional true} non-empty-string]
       [:redacted_path_placeholder {:optional true} non-empty-string]
       [:show_private {:optional true} :boolean]]]
+    [:providers {:optional true} [:map-of :keyword provider-descriptor-schema]]
+    [:routes {:optional true} [:map-of :keyword route-rule-schema]]
     [:schema {:optional true}
      [:map {:closed true}
       [:definitions_path {:optional true} non-empty-string]
@@ -196,6 +240,88 @@
                   (if (nil? normalized)
                     (result/ok base)
                     (result/ok (deep-merge base normalized)))))))
+
+(defn load-shipped-providers
+  "Reads and parses `resources/citena/providers.yaml` into a `citena.result`
+  containing the string-keyed provider descriptor map."
+  []
+  (if-let [url (io/resource providers-resource)]
+    (result/map-ok
+     (yaml/parse-string (slurp url :encoding "UTF-8") {:key-fn identity})
+     (fn [doc]
+       (if (map? (get doc "providers"))
+         (get doc "providers")
+         {})))
+    (result/err :defaults/missing-resource
+                (str "Missing shipped providers resource: " providers-resource))))
+
+(def ^:private cached-shipped-providers
+  (delay (load-shipped-providers)))
+
+(defn shipped-providers
+  "Returns the parsed shipped providers result envelope (cached per process)."
+  []
+  @cached-shipped-providers)
+
+(defn- normalize-string-keyed-map
+  [m]
+  (if (map? m)
+    (reduce-kv (fn [acc k v]
+                 (assoc acc (if (keyword? k) (name k) (str k)) v))
+               {}
+               m)
+    {}))
+
+(defn merge-layered-providers
+  "Merges declarative provider descriptors across shipped, user, and project
+  layers by provider ID using `deep-merge`."
+  [shipped user-providers project-providers]
+  (-> (normalize-string-keyed-map shipped)
+      (deep-merge (normalize-string-keyed-map user-providers))
+      (deep-merge (normalize-string-keyed-map project-providers))))
+
+(defn load-shipped-routes
+  "Reads and parses `resources/citena/routes.yaml` into a `citena.result`
+  containing the string-keyed route rule map."
+  []
+  (if-let [url (io/resource routes-resource)]
+    (result/map-ok
+     (yaml/parse-string (slurp url :encoding "UTF-8") {:key-fn identity})
+     (fn [doc]
+       (if (map? (get doc "routes"))
+         (get doc "routes")
+         {})))
+    (result/err :defaults/missing-resource
+                (str "Missing shipped routes resource: " routes-resource))))
+
+(def ^:private cached-shipped-routes
+  (delay (load-shipped-routes)))
+
+(defn shipped-routes
+  "Returns the parsed shipped routes result envelope (cached per process)."
+  []
+  @cached-shipped-routes)
+
+(defn- tag-route-layer
+  [routes layer]
+  (if (map? routes)
+    (reduce-kv (fn [acc k v]
+                 (let [rid (if (keyword? k) (name k) (str k))]
+                   (assoc acc rid (if (map? v)
+                                    (assoc v :layer layer)
+                                    v))))
+               {}
+               routes)
+    {}))
+
+(defn merge-layered-routes
+  "Merges alias-keyed route definitions across three ordered layers
+  (`shipped` -> `user` -> `project`), tagging each route with its origin
+  `:layer` before merging by string `route_id`."
+  [shipped user-routes project-routes]
+  (-> (tag-route-layer shipped :shipped)
+      (merge (tag-route-layer user-routes :user))
+      (merge (tag-route-layer project-routes :project))))
 
 (defn section
   "Returns a top-level section map from shipped defaults, throwing if the

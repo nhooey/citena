@@ -12,6 +12,7 @@
    [citena.html :as html]
    [citena.markdown :as markdown]
    [citena.parser :as parser]
+   [citena.provider :as provider]
    [citena.result :as result])
   (:import
    (citena.html HtmlParser)))
@@ -61,31 +62,43 @@
        [cache' v]))))
 
 (defn load-source
-  "Fetches, converts to UTF-8 bytes, validates strict UTF-8 / `max_file_bytes`,
-  and computes `file_sha256` for `(source-id, path)` at most once per run.
+  "Fetches, converts to UTF-8 bytes, applies canonical provider projection when
+  applicable, validates strict UTF-8 / `max_file_bytes`, and computes
+  `file_sha256` for `(source-id, path)` at most once per run.
 
   Returns `[cache' entry]` where `entry` is one of:
   - `{:status :missing}`
   - `{:status :invalid-input :error err-map}`
   - `{:status :ok :raw-bytes bytes :file-sha256 sha :decoded-res result}`."
   [cache source-store source-id path overlay]
-  (cached-eval
-   cache :sources [source-id path] :sources_loaded #(= :ok (:status %))
-   (fn []
-     (if-some [raw-source (when source-store (source-store source-id path overlay))]
-       (let [bytes-res (markdown/->utf8-bytes raw-source)]
-         (if (result/err? bytes-res)
-           {:status :invalid-input
-            :error (first (:errors bytes-res))}
-           (let [^bytes raw-bytes (:value bytes-res)
-                 decode-opts (select-keys (:opts cache) [:max-file-bytes])]
-             {:status :ok
-              :raw-bytes raw-bytes
-              :file-sha256 (hash/sha256-bytes raw-bytes)
-              :decoded-res (if (seq decode-opts)
-                             (markdown/decode-utf8 raw-bytes decode-opts)
-                             (markdown/decode-utf8 raw-bytes))})))
-       {:status :missing}))))
+  (let [cache-opts (:opts cache)
+        project? (provider/should-project-overlay? overlay cache-opts)
+        cache-key (if project?
+                    [source-id path :projected (provider/provider-id-for-witness (:witness overlay))]
+                    [source-id path])]
+    (cached-eval
+     cache :sources cache-key :sources_loaded #(= :ok (:status %))
+     (fn []
+       (if-some [raw-source (when source-store (source-store source-id path overlay))]
+         (let [bytes-res (markdown/->utf8-bytes raw-source)]
+           (if (result/err? bytes-res)
+             {:status :invalid-input
+              :error (first (:errors bytes-res))}
+             (let [proj-res (if project?
+                              (provider/project-source overlay (:value bytes-res) cache-opts)
+                              (result/ok {:bytes (:value bytes-res)}))]
+               (if (result/err? proj-res)
+                 {:status :invalid-input
+                  :error (first (:errors proj-res))}
+                 (let [^bytes raw-bytes (:bytes (:value proj-res))
+                       decode-opts (select-keys cache-opts [:max-file-bytes])]
+                   {:status :ok
+                    :raw-bytes raw-bytes
+                    :file-sha256 (hash/sha256-bytes raw-bytes)
+                    :decoded-res (if (seq decode-opts)
+                                   (markdown/decode-utf8 raw-bytes decode-opts)
+                                   (markdown/decode-utf8 raw-bytes))})))))
+         {:status :missing})))))
 
 (defn project-scope
   "Computes and caches the `local_cli` `output_scope` projection for

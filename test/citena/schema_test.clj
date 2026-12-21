@@ -213,7 +213,7 @@
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
       (is (= ["citations.schema.json" "defs.schema.json" "drift-report.schema.json" "ir.schema.json"
-              "ledger.schema.json" "provenance.schema.json" "snapshot-check.schema.json"
+              "ledger.schema.json" "provenance.schema.json" "routes.schema.json" "snapshot-check.schema.json"
               "sources.schema.json" "synth-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]

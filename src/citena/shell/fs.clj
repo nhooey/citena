@@ -311,6 +311,38 @@
           {:out-real out-real
            :targets targets}))))))
 
+(defn write-bytes-atomically!
+  "Validates every `{relative-path -> byte-array}` target strictly under
+  `out-dir` (rejecting absolute paths, `..`, and escaping pre-existing
+  symlinks) before writing only changed files atomically via a temp file in the
+  target directory and `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`."
+  [out-dir files-bytes-map]
+  (if-not (map? files-bytes-map)
+    (result/err :fs/invalid-outputs "Output files map must be a map")
+    (result/bind
+     (canonical-out-dir out-dir true)
+     (fn [^Path out-real]
+       (result/bind
+        (result/collect
+         (map (fn [[raw-rel raw-bytes]]
+                (if-not (bytes? raw-bytes)
+                  (result/err :fs/invalid-content
+                              (str "Emitted content must be a byte array for " raw-rel))
+                  (result/map-ok
+                   (validate-output-target out-real raw-rel)
+                   #(assoc % :bytes raw-bytes))))
+              (sort-by (comp str key) files-bytes-map)))
+        (fn [targets]
+          (try
+            (let [outcome (reduce (fn [acc {:keys [rel target bytes]}]
+                                    (update acc (write-single-atomic! target bytes) conj rel))
+                                  {:written [] :unchanged []}
+                                  targets)]
+              (result/ok (assoc outcome :out-dir (str out-real))))
+            (catch IOException ex
+              (result/err :fs/io-error
+                          (str "Failed to write emitted output: " (.getMessage ex)))))))))))
+
 (defn write-outputs-atomically!
   "Validates every emitted `{relative-path -> utf8-content}` target strictly
   under `out-dir` (rejecting absolute paths, `..`, and escaping pre-existing

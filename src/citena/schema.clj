@@ -895,6 +895,23 @@
     [:as_of {:optional true} [:ref :citena/Iso8601]]
     [:summary [:ref :citena/LedgerSummary]]]
 
+   :citena/PolicySeverity [:enum :error :warning :info]
+
+   :citena/PolicyFinding
+   [:map {:closed true}
+    [:code :qualified-keyword]
+    [:severity [:ref :citena/PolicySeverity]]
+    [:message non-empty-string]
+    [:path {:optional true} [:vector [:or :keyword non-empty-string non-negative-int]]]
+    [:details {:optional true} [:map]]
+    [:redacted {:optional true} :boolean]]
+
+   :citena/PolicyConfig
+   [:map {:closed true}
+    [:require_public {:optional true} :boolean]
+    [:min_attestation {:optional true} [:maybe [:ref :citena/AttestationTier]]]
+    [:forbid_unused_witnesses {:optional true} :boolean]]
+
    :citena/ProvenanceReport
    [:map {:closed true}
     [:schema_version [:= 1]]
@@ -913,6 +930,7 @@
    "drift-report" :citena/DriftReport
    "ir" :citena/IrDocument
    "ledger" :citena/Ledger
+   "policy" :citena/PolicyConfig
    "provenance" :citena/ProvenanceReport
    "routes" :citena/RouteTable
    "snapshot-check" :citena/SnapshotCheckReport

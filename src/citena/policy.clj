@@ -8,6 +8,8 @@
   (:require
    [citena.dag :as dag]
    [citena.defaults :as defaults]
+   [citena.privacy :as privacy]
+   [citena.provider :as provider]
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.string :as string]
@@ -506,3 +508,287 @@
                          [:container])
              (result/ok {:text final-text
                          :rule-counts rule-counts}))))))))
+
+;; ---------------------------------------------------------------------------
+;; Pure verification policy checks and audit gates
+;; ---------------------------------------------------------------------------
+
+(def policy-severity-rank
+  "Deterministic sort rank for `:citena/PolicySeverity` values."
+  {:error 0
+   :warning 1
+   :info 2})
+
+(def execution-witness-kinds
+  "Execution-backed witness kinds subject to `policy.min_attestation` gates."
+  #{:ci_run :code_experiment :experiment :local_cli})
+
+(defn non-public-witness-reason
+  "Returns a diagnostic reason string when `witness` is forbidden under
+  `require_public` / `--public-only`, or `nil` when public."
+  [witness]
+  (when (map? witness)
+    (let [vis (:visibility witness)]
+      (cond
+        (= :local_file (:kind witness))
+        "local_file witness is forbidden under require_public / --public-only"
+
+        (true? (:private witness))
+        "witness marked private: true is forbidden under require_public / --public-only"
+
+        (true? (:copyrighted witness))
+        "witness marked copyrighted: true is forbidden under require_public / --public-only"
+
+        (and (some? vis)
+             (not= :public vis))
+        (str "witness visibility "
+             (if (keyword? vis) (name vis) (str vis))
+             " is forbidden under require_public / --public-only")
+
+        :else nil))))
+
+(defn- graph-sources-and-witnesses
+  [graph]
+  (let [raw-sources (:sources graph)
+        sources (if (and (map? raw-sources) (map? (:sources raw-sources)))
+                  (:sources raw-sources)
+                  (or raw-sources {}))
+        top-witnesses (or (:witnesses graph) {})
+        source-wids (into #{}
+                          (keep #(get-in % [:witness :witness_id]))
+                          (vals sources))]
+    {:sources sources
+     :top-witnesses top-witnesses
+     :source-wids source-wids}))
+
+(defn public-only-findings
+  "Returns deterministic `:policy/non-public-witness` findings for every
+  non-public witness in `graph` (`:sources` and top-level `:witnesses`)."
+  [graph]
+  (let [{:keys [sources top-witnesses source-wids]} (graph-sources-and-witnesses graph)
+        src-findings
+        (into []
+              (keep (fn [sid]
+                      (let [w (get-in sources [sid :witness])]
+                        (when-let [reason (non-public-witness-reason w)]
+                          {:code :policy/non-public-witness
+                           :severity :error
+                           :message (str "Source " sid
+                                         (when-let [wid (:witness_id w)] (str " (witness " wid ")"))
+                                         ": " reason)
+                           :path [:sources sid :witness]}))))
+              (sort (keys sources)))
+        top-findings
+        (into []
+              (keep (fn [wid]
+                      (when-not (contains? source-wids wid)
+                        (let [w (get top-witnesses wid)]
+                          (when-let [reason (non-public-witness-reason w)]
+                            {:code :policy/non-public-witness
+                             :severity :error
+                             :message (str "Witness " wid ": " reason)
+                             :path [:witnesses wid]})))))
+              (sort (keys top-witnesses)))]
+    (into src-findings top-findings)))
+
+(defn min-attestation-findings
+  "Returns deterministic `:policy/attestation-below-minimum` findings for every
+  execution-backed witness in `graph` whose `:attestation` is absent or below
+  `min-tier`."
+  [graph min-tier]
+  (if (nil? min-tier)
+    []
+    (let [req-tier (if (keyword? min-tier) min-tier (keyword (str min-tier)))
+          {:keys [sources top-witnesses source-wids]} (graph-sources-and-witnesses graph)
+          check-witness
+          (fn [label path w]
+            (when (and (map? w)
+                       (contains? execution-witness-kinds (:kind w))
+                       (not (provider/meets-min-attestation? w req-tier)))
+              (let [actual-tier (get-in w [:attestation :tier])
+                    actual-label (if (some? actual-tier) (name actual-tier) "none")]
+                {:code :policy/attestation-below-minimum
+                 :severity :error
+                 :message (str label ": attestation " actual-label
+                               " is below required minimum " (name req-tier))
+                 :path path})))
+          src-findings
+          (into []
+                (keep (fn [sid]
+                        (let [w (get-in sources [sid :witness])]
+                          (check-witness
+                           (str "Source " sid
+                                (when-let [wid (:witness_id w)] (str " (witness " wid ")")))
+                           [:sources sid :witness :attestation]
+                           w))))
+                (sort (keys sources)))
+          top-findings
+          (into []
+                (keep (fn [wid]
+                        (when-not (contains? source-wids wid)
+                          (check-witness
+                           (str "Witness " wid)
+                           [:witnesses wid :attestation]
+                           (get top-witnesses wid)))))
+                (sort (keys top-witnesses)))]
+      (into src-findings top-findings))))
+
+(defn unused-witness-findings
+  "Converts `unused-witnesses` into `:policy/unused-witness` findings at
+  `:error` severity when `forbid?` is true, or `:warning` severity otherwise."
+  [unused-witnesses forbid?]
+  (let [sev (if forbid? :error :warning)]
+    (mapv (fn [u]
+            {:code :policy/unused-witness
+             :severity sev
+             :message (str "Unused witness for source " (:source_id u)
+                           (when-let [wid (:witness_id u)] (str " (witness " wid ")")))
+             :path [:sources (:source_id u) :witness]})
+          unused-witnesses)))
+
+(defn- validate-policy-finding
+  [finding idx]
+  (if-not (map? finding)
+    (result/err :policy/invalid-finding
+                (str "Policy finding at index " idx " must be a map")
+                [:policy-findings idx])
+    (let [v-res (schema/validate :citena/PolicyFinding finding)]
+      (if (result/ok? v-res)
+        v-res
+        (result/err :policy/invalid-finding
+                    (str "Invalid policy finding at index " idx ": "
+                         (string/join "; " (map :message (:errors v-res))))
+                    [:policy-findings idx])))))
+
+(defn- scrub-any-strings
+  [x private-paths placeholder]
+  (cond
+    (string? x) (privacy/scrub-string x private-paths placeholder)
+    (map? x) (reduce-kv (fn [acc k v]
+                          (assoc acc k (scrub-any-strings v private-paths placeholder)))
+                        (empty x)
+                        x)
+    (vector? x) (mapv #(scrub-any-strings % private-paths placeholder) x)
+    (sequential? x) (mapv #(scrub-any-strings % private-paths placeholder) x)
+    :else x))
+
+(defn- scrub-policy-findings
+  [findings graph opts show-private]
+  (if show-private
+    findings
+    (let [{:keys [sources top-witnesses]} (graph-sources-and-witnesses graph)
+          nodes (let [raw-nodes (:nodes graph)]
+                  (cond
+                    (map? raw-nodes) (vals raw-nodes)
+                    (sequential? raw-nodes) raw-nodes
+                    :else []))
+          extra-records (concat nodes
+                                (when-let [cits (:extra-citations opts)]
+                                  [{:citations cits}]))
+          private-paths (privacy/collect-private-paths sources top-witnesses extra-records)
+          placeholder (or (:redacted-path-placeholder opts)
+                          (:redacted_path_placeholder (defaults/section :privacy)))
+          redacted (privacy/redact-provenance findings {:show-private false})]
+      (if (empty? private-paths)
+        redacted
+        (mapv (fn [f]
+                (-> f
+                    (update :message #(privacy/scrub-string % private-paths placeholder))
+                    (medley/update-existing :path #(scrub-any-strings % private-paths placeholder))
+                    (medley/update-existing :details #(scrub-any-strings % private-paths placeholder))))
+              redacted)))))
+
+(defn- sort-policy-findings
+  [findings]
+  (vec
+   (sort-by (fn [f]
+              [(get policy-severity-rank (:severity f) 9)
+               (str (:code f))
+               (mapv str (:path f))
+               (:message f)])
+            findings)))
+
+(defn- run-custom-policy-checks
+  [policy-checks graph drift-report ledger-report check-opts]
+  (reduce (fn [acc [idx check-fn]]
+            (result/bind
+             acc
+             (fn [collected]
+               (if-not (ifn? check-fn)
+                 (result/err :policy/invalid-check
+                             (str "Policy check at index " idx " must be a function")
+                             [:policy-checks idx])
+                 (let [raw-findings (check-fn graph drift-report ledger-report check-opts)]
+                   (cond
+                     (nil? raw-findings)
+                     (result/ok collected)
+
+                     (not (sequential? raw-findings))
+                     (result/err :policy/invalid-finding
+                                 (str "Policy check at index " idx " must return a sequence of findings or nil")
+                                 [:policy-checks idx])
+
+                     :else
+                     (result/ok (into collected raw-findings))))))))
+          (result/ok [])
+          (map-indexed vector policy-checks)))
+
+(defn evaluate-policies
+  "Evaluates built-in declarative `policy:` gates (`require_public`,
+  `min_attestation`, `forbid_unused_witnesses`) and caller-supplied pure
+  `:policy-checks` functions `(fn [graph drift-report ledger-report opts] ->
+  [{:code :severity :message :path}])` strictly as a read-only post-verification
+  step.
+
+  Validates every finding against `:citena/PolicyFinding` (failing closed with
+  `:policy/invalid-finding` on malformed shapes), scrubs unconditionally through
+  `citena.privacy` unless `:show-private true`, and sorts findings
+  deterministically by `[:severity :code :path :message]`."
+  ([graph drift-report ledger-report]
+   (evaluate-policies graph drift-report ledger-report {}))
+  ([graph drift-report ledger-report opts]
+   (let [config (:config opts)
+         policy-cfg (merge (defaults/section :policy)
+                           (:policy config)
+                           (:policy opts))
+         strict? (boolean (:strict? opts))
+         show-private (privacy/show-private? opts)
+         require-public? (or (true? (:require_public policy-cfg))
+                             (true? (:public-only? opts)))
+         min-att (when-let [v (:min_attestation policy-cfg)]
+                   (if (keyword? v) v (keyword (str v))))
+         forbid-unused? (true? (:forbid_unused_witnesses policy-cfg))
+         unused (vec (or (:unused-witnesses opts) []))
+         builtin-findings (cond-> []
+                            require-public? (into (public-only-findings graph))
+                            (some? min-att) (into (min-attestation-findings graph min-att))
+                            (seq unused) (into (unused-witness-findings unused forbid-unused?)))
+         check-opts {:synth (:synth opts)
+                     :unused-witnesses unused
+                     :config config
+                     :strict? strict?}]
+     (result/let-ok [custom-findings (run-custom-policy-checks (:policy-checks opts)
+                                                               graph
+                                                               drift-report
+                                                               ledger-report
+                                                               check-opts)
+                     validated (result/collect
+                                (map-indexed (fn [idx f] (validate-policy-finding f idx))
+                                             (concat builtin-findings custom-findings)))]
+       (let [scrubbed (scrub-policy-findings validated graph opts show-private)
+             sorted (sort-policy-findings scrubbed)
+             has-errors? (boolean (some #(= :error (:severity %)) sorted))
+             has-warnings? (boolean (some #(= :warning (:severity %)) sorted))
+             failed? (or has-errors? (and strict? has-warnings?))
+             failing-codes (into []
+                                 (distinct)
+                                 (keep (fn [{:keys [code severity]}]
+                                         (when (or (= :error severity)
+                                                   (and strict? (= :warning severity)))
+                                           code))
+                                       sorted))]
+         (result/ok {:findings sorted
+                     :failed? failed?
+                     :has_errors? has-errors?
+                     :has_warnings? has-warnings?
+                     :failing_codes failing-codes}))))))

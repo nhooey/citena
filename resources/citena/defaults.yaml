@@ -5,6 +5,9 @@ anchor:
   hash_algorithm: sha256
   match_mode: raw_markdown
   max_aliases: 0
+capture:
+  max_stdout_bytes: 16777216
+  timeout_seconds: 60
 drift:
   check_mode: layered
   fail_on:
@@ -34,6 +37,10 @@ limits:
 parser_worker:
   max_frame_bytes: 33554432
   timeout_seconds: 30
+policy:
+  forbid_unused_witnesses: false
+  min_attestation: null
+  require_public: false
 privacy:
   redacted_excerpt_placeholder: "[redacted-excerpt]"
   redacted_path_placeholder: "[redacted-local-file]"
@@ -48,6 +55,7 @@ schema:
     - ledger
     - drift-report
     - ir
+    - policy
     - synth-lock
     - provenance
     - routes

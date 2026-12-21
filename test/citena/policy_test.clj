@@ -1,8 +1,12 @@
 (ns citena.policy-test
   (:require
+   [citena.anchor :as anchor]
+   [citena.api :as api]
    [citena.defaults :as defaults]
    [citena.policy :as policy]
    [citena.result :as result]
+   [citena.schema :as schema]
+   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
@@ -359,3 +363,163 @@
                        (= (str before " [citena:volatile] " after) (:text (:value ra)))
                        (result/ok? rc)
                        (= cross-txt (:text (:value rc)))))))
+
+(deftest verification-policy-gates-and-custom-checks-test
+  (let [base-graph
+        {:sources
+         {"pub-git" {:witness {:witness_id "w-pub"
+                               :kind :git_span
+                               :repo "https://example.org/repo.git"
+                               :rev "0123456789abcdef"
+                               :path "docs/spec.md"}}
+          "ci-ok" {:witness {:witness_id "w-ci-ok"
+                             :kind :ci_run
+                             :repo "https://github.com/org/repo"
+                             :run_id 101
+                             :attestation {:tier :ci_logged
+                                           :run_url "https://github.com/org/repo/actions/runs/101"
+                                           :workflow "ci.yml"
+                                           :commit "0123456789abcdef"}}}
+          "exp-low" {:witness {:witness_id "w-exp-low"
+                               :kind :code_experiment
+                               :experiment_id "exp-1"
+                               :observed_at "2026-12-20T00:00:00Z"
+                               :attestation {:tier :local_claimed
+                                             :observed_at "2026-12-20T00:00:00Z"}}}
+          "priv-local" {:witness {:witness_id "w-priv"
+                                  :kind :local_file
+                                  :path "/secret/private-notes.md"}}}}]
+    (testing "require_public, min_attestation, and forbid_unused_witnesses emit deterministic sorted findings"
+      (let [res (policy/evaluate-policies
+                 base-graph
+                 {:summary {:total 0 :failed 0} :results []}
+                 []
+                 {:config {:policy {:require_public true
+                                    :min_attestation :ci_logged
+                                    :forbid_unused_witnesses true}}
+                  :unused-witnesses [{:source_id "pub-git" :witness_id "w-pub" :kind :git_span}]
+                  :strict? false})]
+        (is (result/ok? res))
+        (is (true? (:failed? (:value res))))
+        (is (= [:policy/attestation-below-minimum
+                :policy/non-public-witness
+                :policy/unused-witness]
+               (mapv :code (:findings (:value res)))))
+        (is (every? #(= :error (:severity %)) (:findings (:value res))))))
+
+    (testing "unused witnesses are :warning by default, passing non-strict and failing --strict"
+      (let [non-strict (policy/evaluate-policies
+                        base-graph {} []
+                        {:unused-witnesses [{:source_id "pub-git" :witness_id "w-pub"}]
+                         :strict? false})
+            strict (policy/evaluate-policies
+                    base-graph {} []
+                    {:unused-witnesses [{:source_id "pub-git" :witness_id "w-pub"}]
+                     :strict? true})]
+        (is (result/ok? non-strict))
+        (is (false? (:failed? (:value non-strict))))
+        (is (= [:warning] (mapv :severity (:findings (:value non-strict)))))
+        (is (result/ok? strict))
+        (is (true? (:failed? (:value strict))))))
+
+    (testing "custom :policy-checks receive immutable opts, support :error/:warning/:info, and scrub private paths"
+      (let [seen-opts (atom nil)
+            check-fn (fn [_graph _drift _ledgers opts]
+                       (reset! seen-opts opts)
+                       [{:code :custom/info-note
+                         :severity :info
+                         :message "Info touching /secret/private-notes.md"
+                         :path [:sources "priv-local"]}
+                        {:code :custom/warn-note
+                         :severity :warning
+                         :message "Warn about /secret/private-notes.md"
+                         :details {:raw_path "/secret/private-notes.md"}}])
+            non-strict (policy/evaluate-policies
+                        base-graph {} []
+                        {:synth {:fresh? true}
+                         :unused-witnesses []
+                         :config {:policy {:require_public false}}
+                         :strict? false
+                         :policy-checks [check-fn]})
+            strict (policy/evaluate-policies
+                    base-graph {} []
+                    {:strict? true
+                     :policy-checks [check-fn]})
+            unredacted (policy/evaluate-policies
+                        base-graph {} []
+                        {:show-private true
+                         :strict? false
+                         :policy-checks [check-fn]})]
+        (is (= #{:synth :unused-witnesses :config :strict?} (set (keys @seen-opts))))
+        (is (result/ok? non-strict))
+        (is (false? (:failed? (:value non-strict))))
+        (is (= [:warning :info] (mapv :severity (:findings (:value non-strict)))))
+        (is (not (string/includes? (pr-str (:findings (:value non-strict))) "/secret/private-notes.md")))
+        (is (string/includes? (pr-str (:findings (:value non-strict))) "[redacted-local-file]"))
+        (is (true? (:failed? (:value strict))))
+        (is (string/includes? (pr-str (:findings (:value unredacted))) "/secret/private-notes.md"))))
+
+    (testing "malformed custom findings fail closed with :policy/invalid-finding"
+      (let [bad-shape (policy/evaluate-policies
+                       base-graph {} []
+                       {:policy-checks [(fn [_ _ _ _]
+                                          [{:code :custom/bad
+                                            :severity :critical
+                                            :message "invalid severity"}])]})
+            extra-key (policy/evaluate-policies
+                       base-graph {} []
+                       {:policy-checks [(fn [_ _ _ _]
+                                          [{:code :custom/bad
+                                            :severity :error
+                                            :message "extra"
+                                            :unexpected true}])]})
+            non-seq (policy/evaluate-policies
+                     base-graph {} []
+                     {:policy-checks [(fn [_ _ _ _] {:not :a-seq})]})]
+        (is (= :policy/invalid-finding (-> bad-shape :errors first :code)))
+        (is (= :policy/invalid-finding (-> extra-key :errors first :code)))
+        (is (= :policy/invalid-finding (-> non-seq :errors first :code)))))
+
+    (testing "custom :policy-checks returning zero findings cannot suppress quote-drift or graph errors"
+      (let [doc "# Spec\n\nOriginal quote here.\n"
+            c {:kind :paragraph :heading_path ["spec"] :index 0}
+            s {:exact "Original quote" :match_mode :raw_markdown}
+            h (:hashes (:value (anchor/resolve-anchor doc {:container c :span s})))
+            proj {:sources {:schema_version 1
+                            :sources {"g" {:witness {:witness_id "w-g"
+                                                     :kind :git_span
+                                                     :repo "https://example.org/r.git"
+                                                     :rev "0123456789abcdef"
+                                                     :path "spec.md"}}}}
+                  :citations {:schema_version 1
+                              :citations [{:source_id "g"
+                                           :path "spec.md"
+                                           :mode :cite
+                                           :container c
+                                           :span s
+                                           :hashes h}]}}
+            drifted (api/verify proj
+                                {:source-store {"g" {"spec.md" "# Spec\n\nMutated quote here.\n"}}
+                                 :policy-checks [(fn [_ _ _ _] [])]})]
+        (is (result/ok? drifted))
+        (is (false? (get-in drifted [:value :passed?])))
+        (is (= 1 (get-in drifted [:value :exit_code])))
+        (is (some #{:quote-drift} (get-in drifted [:value :failures])))))
+
+    (testing "closed PolicyConfig and PolicyFinding Malli schemas validate cleanly"
+      (is (result/ok? (schema/validate :citena/PolicyConfig
+                                       {:require_public true
+                                        :min_attestation :ci_logged
+                                        :forbid_unused_witnesses false})))
+      (is (result/err? (schema/validate :citena/PolicyConfig
+                                        {:require_public true
+                                         :unknown_key true})))
+      (is (result/ok? (schema/validate :citena/PolicyFinding
+                                       {:code :policy/custom-check
+                                        :severity :warning
+                                        :message "Custom warning"
+                                        :path [:sources "s1"]})))
+      (is (result/err? (schema/validate :citena/PolicyFinding
+                                        {:code :unqualified
+                                         :severity :warning
+                                         :message "Bad code"}))))))

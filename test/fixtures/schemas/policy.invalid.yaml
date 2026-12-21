@@ -1,0 +1,4 @@
+require_public: true
+min_attestation: unknown_tier
+forbid_unused_witnesses: false
+extra_unknown_key: true

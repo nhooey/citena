@@ -21,6 +21,7 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.parser :as parser]
    [citena.pin :as pin]
+   [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.recovery :as recovery]
    [citena.result :as result]
@@ -822,85 +823,101 @@
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
-  drift, `:watch` gaps, `synth.lock.json` freshness, unused witnesses, and
-  observation ledgers with deterministic `:as-of` injection and universal
-  `citena.privacy` redaction.
+  drift, `:watch` gaps, `synth.lock.json` freshness, unused witnesses,
+  observation ledgers, and pure verification policy checks with deterministic
+  `:as-of` injection and universal `citena.privacy` redaction.
 
   Options:
-  - `:strict?` — escalate `context-drift`, `:watch` gaps, `inconclusive` ledger rows, and unused witnesses to failure.
-  - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, synth, unused-witness, and ledger checks active.
-  - `:public-only?` — reject `local_file` and non-public (`private: true`, `copyrighted: true`, or non-`public` `:visibility`) witnesses with structured `:policy/non-public-witness` errors."
+  - `:strict?` — escalate `context-drift`, `:watch` gaps, `inconclusive` ledger rows, and `:warning` policy findings (including unused witnesses) to failure.
+  - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, synth, unused-witness, ledger, and policy checks active.
+  - `:public-only?` — enable the built-in `require_public` policy gate rejecting `local_file` and non-public (`private: true`, `copyrighted: true`, or non-`public` `:visibility`) witnesses with `:policy/non-public-witness` findings.
+  - `:policy-checks` — optional sequence of pure check functions `(fn [graph drift-report ledger-report opts] -> [{:code :severity :message :path}])`."
   ([project]
    (verify project {}))
   ([project opts]
    (with-project project opts
      (fn [proj]
-       (result/let-ok [_ (if (true? (:public-only? opts))
-                           (graph/check-public-only (:graph proj))
-                           (result/ok (:graph proj)))
-                       :let [config (:config proj)
-                             strict? (resolve-strict? config opts)
-                             show-private (resolve-show-private config opts)
-                             skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
-                             drift-report (eval-project-drift
-                                           proj opts
-                                           {:citations (when skip-drift? [])
-                                            :strict? strict?
-                                            :show-private show-private})
-                             flat-ir-nodes (when-let [ir-doc (:ir proj)]
-                                             (map :node (ir/flatten-nodes ir-doc)))
-                             unused (graph/unused-witnesses
-                                     (:graph proj)
-                                     {:show-private show-private
-                                      :ledgers (:ledgers proj)
-                                      :extra-citations (get-in proj [:ir :citations])
-                                      :extra-source-ids (keep :source_id flat-ir-nodes)
-                                      :extra-witness-ids (keep :witness_id flat-ir-nodes)})]
-                       {:keys [synth ledgers]}
-                       (if (some? (:ir proj))
-                         (assemble-with-synth proj opts false true)
-                         (result/map-ok (evaluate-project-ledgers proj opts)
-                                        #(empty-project-context proj %)))]
-         (let [stale-code-ref? (boolean (some #(contains? #{:stale :missing}
-                                                          (get-in % [:code_ref_status :status]))
-                                              (:results drift-report)))
-               failed-drift-statuses (into #{}
-                                           (keep #(when (and (:failed %)
-                                                             (not (and (= :fresh (:status %))
-                                                                       (contains? #{:stale :missing}
-                                                                                  (get-in % [:code_ref_status :status])))))
-                                                    (:status %)))
-                                           (:results drift-report))
-               watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
-               drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
-               synth-failed? (not (true? (:fresh? synth)))
-               ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
-               unused-failed? (and strict? (boolean (seq unused)))
-               passed? (not (or drift-failed? synth-failed? ledger-failed? unused-failed?))
-               extra-failure-checks
-               [[:stale-code-ref stale-code-ref?]
-                [:watch-gaps watch-gaps?]
-                [:stale-synth synth-failed?]
-                [:ledger-changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
-                [:ledger-expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
-                [:ledger-inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
-                [:unused-witnesses unused-failed?]]
-               failures (into (filterv failed-drift-statuses drift-failure-status-order)
-                              (keep (fn [[code failed?]] (when failed? code)))
-                              extra-failure-checks)
-               payload {:passed? passed?
-                        :strict? strict?
-                        :drift_skipped? skip-drift?
-                        :exit_code (if passed? 0 1)
-                        :failures failures
-                        :unused_witnesses unused
-                        :drift drift-report
-                        :synth synth
-                        :ledgers ledgers}]
-           (result/ok
-            (scrub-for-project proj
-                               (privacy/redact-provenance payload {:show-private show-private})
-                               show-private))))))))
+       (let [config (:config proj)
+             strict? (resolve-strict? config opts)
+             show-private (resolve-show-private config opts)
+             skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
+             drift-report (eval-project-drift
+                           proj opts
+                           {:citations (when skip-drift? [])
+                            :strict? strict?
+                            :show-private show-private})
+             flat-ir-nodes (when-let [ir-doc (:ir proj)]
+                             (map :node (ir/flatten-nodes ir-doc)))
+             unused (graph/unused-witnesses
+                     (:graph proj)
+                     {:show-private show-private
+                      :ledgers (:ledgers proj)
+                      :extra-citations (get-in proj [:ir :citations])
+                      :extra-source-ids (keep :source_id flat-ir-nodes)
+                      :extra-witness-ids (keep :witness_id flat-ir-nodes)})]
+         (result/let-ok [{:keys [synth ledgers]}
+                         (if (some? (:ir proj))
+                           (assemble-with-synth proj opts false true)
+                           (result/map-ok (evaluate-project-ledgers proj opts)
+                                          #(empty-project-context proj %)))
+                         policy-res
+                         (policy/evaluate-policies
+                          (:graph proj)
+                          drift-report
+                          ledgers
+                          {:config config
+                           :strict? strict?
+                           :show-private show-private
+                           :public-only? (true? (:public-only? opts))
+                           :synth synth
+                           :unused-witnesses unused
+                           :extra-citations (get-in proj [:ir :citations])
+                           :policy-checks (:policy-checks opts)})]
+           (let [stale-code-ref? (boolean (some #(contains? #{:stale :missing}
+                                                            (get-in % [:code_ref_status :status]))
+                                                (:results drift-report)))
+                 failed-drift-statuses (into #{}
+                                             (keep #(when (and (:failed %)
+                                                               (not (and (= :fresh (:status %))
+                                                                         (contains? #{:stale :missing}
+                                                                                    (get-in % [:code_ref_status :status])))))
+                                                      (:status %)))
+                                             (:results drift-report))
+                 watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
+                 drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
+                 synth-failed? (not (true? (:fresh? synth)))
+                 ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
+                 policy-failed? (true? (:failed? policy-res))
+                 failing-policy-codes (:failing_codes policy-res)
+                 unused-failed? (boolean (some #{:policy/unused-witness} failing-policy-codes))
+                 other-policy-codes (filterv #(not= :policy/unused-witness %) failing-policy-codes)
+                 passed? (not (or drift-failed? synth-failed? ledger-failed? policy-failed?))
+                 extra-failure-checks
+                 [[:stale-code-ref stale-code-ref?]
+                  [:watch-gaps watch-gaps?]
+                  [:stale-synth synth-failed?]
+                  [:ledger-changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
+                  [:ledger-expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
+                  [:ledger-inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
+                  [:unused-witnesses unused-failed?]]
+                 failures (into (into (filterv failed-drift-statuses drift-failure-status-order)
+                                      (keep (fn [[code failed?]] (when failed? code)))
+                                      extra-failure-checks)
+                                other-policy-codes)
+                 payload {:passed? passed?
+                          :strict? strict?
+                          :drift_skipped? skip-drift?
+                          :exit_code (if passed? 0 1)
+                          :failures failures
+                          :policy_findings (:findings policy-res)
+                          :unused_witnesses unused
+                          :drift drift-report
+                          :synth synth
+                          :ledgers ledgers}]
+             (result/ok
+              (scrub-for-project proj
+                                 (privacy/redact-provenance payload {:show-private show-private})
+                                 show-private)))))))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or

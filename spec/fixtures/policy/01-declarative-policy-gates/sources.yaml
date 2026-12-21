@@ -1,0 +1,21 @@
+schema_version: 1
+sources:
+  exp-local:
+    witness:
+      witness_id: w-exp-local
+      kind: code_experiment
+      experiment_id: exp-1
+      observed_at: "2026-12-20T00:00:00Z"
+      attestation:
+        tier: local_claimed
+        observed_at: "2026-12-20T00:00:00Z"
+  priv-note:
+    witness:
+      witness_id: w-priv-note
+      kind: local_file
+      path: /secret/internal-policy.md
+  unused-doc:
+    witness:
+      witness_id: w-unused-doc
+      kind: web_doc
+      url: https://example.org/unused

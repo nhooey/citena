@@ -1,0 +1,6 @@
+schema_version: 1
+citations:
+  - source_id: exp-local
+    mode: cite
+  - source_id: priv-note
+    mode: cite

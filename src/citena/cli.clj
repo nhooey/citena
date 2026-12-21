@@ -18,6 +18,7 @@
    [citena.hash :as hash]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.shell.capture-cmd :as capture-cmd]
    [citena.shell.fs :as fs]
    [citena.shell.parser-worker :as parser-worker]
    [citena.shell.proc :as proc]
@@ -234,6 +235,12 @@
 
 (def ^:private pin-spec
   {:file {:ref "<path>" :coerce :string :desc "Direct offline UTF-8 source file path"}
+   :url {:ref "<url>" :coerce :string :desc "Out-of-band URL to route and capture before offline pinning (requires --out-dir)"}
+   :out-dir {:ref "<dir>" :coerce :string :desc "Target directory for vendored canonical snapshot (used with --url)"}
+   :capture-cmd {:ref "<PROV=CMD>" :coerce [:string] :desc "Allowlisted out-of-band capture plugin command (repeatable, used with --url)"}
+   :env-allow {:ref "<VAR>" :coerce [:string] :desc "Additional allowlisted env/secret variable name for capture plugin (repeatable)"}
+   :project {:ref "<dir>" :coerce :string :desc "Optional project directory for citena.yaml routes/capture limits (used with --url)"}
+   :user-config {:ref "<file>" :coerce :string :desc "Override user config.yaml path (default $XDG_CONFIG_HOME/citena/config.yaml)"}
    :config {:ref "<file>" :coerce :string :desc "Optional citena.yaml configuration path for drift.profiles overrides"}
    :sources {:ref "<file>" :coerce :string :desc "Optional sources.yaml catalog for volatility profile and policy resolution"}
    :source {:ref "<ID=PATH>" :coerce [:string] :desc "Read-only source directory mapping (repeatable)"}
@@ -376,13 +383,20 @@
        (when (and include-rejected-alert? (:rejected_alert item)) " [REJECTED-ALERT]")
        "\n"))
 
+(defn- format-policy-finding-line
+  [{:keys [severity code path message]}]
+  (str "  - [" (name severity) "] " (format-error-code code)
+       (when (seq path) (str " " (string/join "." (map #(if (keyword? %) (name %) (str %)) path))))
+       ": " message "\n"))
+
 (defn- human-verify
   [v show-suppressed?]
   (let [d-sum (get-in v [:drift :summary])
         s-sum (get-in v [:synth :summary])
         suppressed-items (when (and show-suppressed? (not (:drift_skipped? v)))
                            (filterv :outer_churn_suppressed (get-in v [:drift :results])))
-        unused (:unused_witnesses v)]
+        unused (:unused_witnesses v)
+        findings (:policy_findings v)]
     (str (if (:passed? v) "verify: OK" "verify: FAILED")
          " (strict=" (boolean (:strict? v)) ")\n"
          (if (:drift_skipped? v)
@@ -395,6 +409,13 @@
          (when (seq unused)
            (str "\nwarnings: " (count unused) " unused witness(es): "
                 (string/join ", " (map :source_id unused))))
+         (when (seq findings)
+           (let [err-n (count (filter #(= :error (:severity %)) findings))
+                 warn-n (count (filter #(= :warning (:severity %)) findings))
+                 info-n (count (filter #(= :info (:severity %)) findings))]
+             (str "\npolicy findings: " (count findings)
+                  " (error=" err-n " warning=" warn-n " info=" info-n ")\n"
+                  (string/trimr (string/join "" (map format-policy-finding-line findings))))))
          (when (seq (:failures v))
            (str "\nfailures: " (string/join ", " (map format-error-code (:failures v)))))
          "\n")))
@@ -877,19 +898,34 @@
                 :max-ignore-span-chars (get-in cfg [:limits :max_ignore_span_chars])})))
 
 (defn- load-pin-source-bytes
-  [opts inspect-only? sources-catalog]
+  [opts inspect-only? sources-catalog run-capture-fn]
   (let [has-file? (some? (:file opts))
         has-source? (boolean (seq (:source opts)))
+        has-url? (some? (:url opts))
+        source-modes (count (filter true? [has-file? has-source? has-url?]))
         catalog-entry (when (and sources-catalog (some? (:source-id opts)))
                         (get-in sources-catalog [:sources (:source-id opts)]))]
     (cond
-      (and has-file? has-source?)
+      (> source-modes 1)
       (result/err :cli/conflicting-flags
-                  "Specify either --file or --source, not both")
+                  "Specify exactly one of --file, --source, or --url")
 
-      (and (not has-file?) (not has-source?))
+      (zero? source-modes)
       (result/err :cli/missing-source
-                  "citena pin requires either --file <PATH> or --source <ID=DIR> --source-id <ID> --path <RELPATH>")
+                  "citena pin requires --file <PATH>, --source <ID=DIR> --source-id <ID> --path <RELPATH>, or --url <URL> --out-dir <DIR>")
+
+      has-url?
+      (if (string/blank? (:out-dir opts))
+        (result/err :cli/missing-out-dir
+                    "citena pin --url requires --out-dir <dir>")
+        (result/map-ok
+         (run-capture-fn opts)
+         (fn [cap]
+           {:bytes (:bytes cap)
+            :source-id (or (when-not (string/blank? (:source-id opts)) (:source-id opts))
+                           (:source_id cap))
+            :path (:path cap)
+            :capture (dissoc cap :bytes)})))
 
       has-file?
       (if (and (not inspect-only?) (string/blank? (:source-id opts)))
@@ -1033,6 +1069,74 @@
          "--- citation ---\n"
          yaml-str)))
 
+(defn- read-project-defaults-for-cli
+  [opts]
+  (let [cfg-path (or (:config opts)
+                     (let [candidate (str (bfs/path (or (:project opts) ".") "citena.yaml"))]
+                       (when (bfs/exists? candidate) candidate)))]
+    (if (nil? cfg-path)
+      (result/ok nil)
+      (fs/read-yaml-file cfg-path {:key-fn keyword}))))
+
+(defn- read-user-routes-and-providers-for-cli
+  [opts]
+  (if-let [ucfg-path (:user-config opts)]
+    (result/map-ok (fs/read-yaml-file ucfg-path {:key-fn keyword})
+                   (fn [cfg]
+                     {:user-routes (:routes cfg)
+                      :user-providers (:providers cfg)
+                      :user-config-path ucfg-path}))
+    (let [cfg (proc/load-user-config)]
+      (result/ok {:user-routes (:routes cfg)
+                  :user-providers (:providers cfg)}))))
+
+(defn- run-capture-for-cli
+  [opts]
+  (let [url (:url opts)]
+    (if (or (nil? url) (string/blank? url))
+      (result/err :cli/missing-url "capture requires a <url> argument" [:url])
+      (result/let-ok [proj-defaults (read-project-defaults-for-cli opts)
+                      {:keys [user-routes user-providers user-config-path]}
+                      (read-user-routes-and-providers-for-cli opts)
+                      cli-cap-pairs (result/collect
+                                     (map capture-cmd/parse-cli-capture-cmd-spec
+                                          (or (:capture-cmd opts) [])))]
+        (capture-cmd/capture-url!
+         url
+         (:out-dir opts)
+         (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
+                             :env-allowlist (vec (or (:env-allow opts) []))
+                             :show-private (boolean (:show-private opts))}
+                            :source-id (:source-id opts)
+                            :project-defaults proj-defaults
+                            :user-routes user-routes
+                            :user-providers user-providers
+                            :user-config-path user-config-path))))))
+
+(defn- human-capture-result
+  [cap yaml-str]
+  (str "source_id: " (:source_id cap) "\n"
+       "path: " (:path cap) "\n"
+       "out_dir: " (:out_dir cap) "\n"
+       "provider: " (get-in cap [:route :provider]) "\n"
+       "presentation_url: " (get-in cap [:route :presentation_url]) "\n"
+       "snapshot_sha256: " (:snapshot_sha256 cap) "\n"
+       "--- source_entry ---\n"
+       yaml-str))
+
+(defn- handle-capture
+  [opts fmt]
+  (result->cli-response
+   fmt
+   (result/let-ok [cap (run-capture-for-cli opts)]
+     (let [public-cap (dissoc cap :bytes)]
+       (if (= "json" fmt)
+         (result/ok (format-json public-cap))
+         (result/map-ok (yaml/emit-string (:source_entry public-cap))
+                        #(if (= "human" fmt) (human-capture-result public-cap %) %)))))
+   (fn [out-str]
+     {:exit exit-ok :out out-str :err ""})))
+
 (defn- handle-pin
   [opts fmt]
   (if (and (:list-containers opts) (:preview opts))
@@ -1043,8 +1147,8 @@
        fmt
        (result/let-ok [{:keys [sources-catalog base-profiles max-ignore-span-chars]}
                        (load-pin-policy-inputs opts)
-                       {:keys [bytes source-id path]}
-                       (load-pin-source-bytes opts inspect-only? sources-catalog)
+                       {:keys [bytes source-id path capture]}
+                       (load-pin-source-bytes opts inspect-only? sources-catalog run-capture-for-cli)
                        [output-scope container]
                        (result/collect [(build-pin-output-scope opts)
                                         (build-pin-container opts)])
@@ -1067,7 +1171,7 @@
                                                    :container container
                                                    :match_mode (some-> (:match-mode opts) keyword))))]
                    (case fmt
-                     "json" (result/ok (format-json insp-val))
+                     "json" (result/ok (format-json (medley/assoc-some insp-val :capture capture)))
                      "human" (result/ok (human-pin-inspect insp-val))
                      (yaml/emit-string insp-val)))
                  (result/let-ok [pin-val (api/pin
@@ -1081,7 +1185,7 @@
                                                              :span (build-pin-span opts))
                                           eff-policy-opts)]
                    (if (= "json" fmt)
-                     (result/ok (format-json pin-val))
+                     (result/ok (format-json (medley/assoc-some pin-val :capture capture)))
                      (result/map-ok (yaml/emit-string (:citation pin-val))
                                     #(if (= "human" fmt) (human-pin-result pin-val %) %)))))))))
        (fn [out-str]
@@ -1262,6 +1366,23 @@
     common-spec
     handle-recover)
    (command-entry
+    ["capture"]
+    "Out-of-band route and fetch a URL via an allowlisted capture plugin"
+    {:url {:ref "<url>" :coerce :string :desc "URL to route and capture"}
+     :out-dir (non-blank-required-spec "<dir>"
+                                       "Target directory for vendored canonical snapshot"
+                                       "capture requires --out-dir <dir>")
+     :source-id {:ref "<id>" :coerce :string :desc "Optional source ID for capture metadata"}
+     :capture-cmd {:ref "<PROV=CMD>" :coerce [:string] :desc "Allowlisted out-of-band capture plugin command (repeatable)"}
+     :env-allow {:ref "<VAR>" :coerce [:string] :desc "Additional allowlisted env/secret variable name (repeatable)"}
+     :project {:ref "<dir>" :desc "Project directory (default .)"}
+     :config {:ref "<file>" :desc "Override citena.yaml configuration path"}
+     :user-config {:ref "<file>" :desc "Override user config.yaml path (default $XDG_CONFIG_HOME/citena/config.yaml)"}
+     :show-private {:coerce :boolean :desc "Disable private route redaction"}
+     :format (format-option-spec #{"human" "json" "yaml"} "yaml" "<yaml|json|human>")}
+    handle-capture
+    :args->opts [:url])
+   (command-entry
     ["pin"]
     "Inspect minimal kernels and emit verified YAML 1.2 or JSON citation snippets"
     pin-spec
@@ -1348,7 +1469,9 @@
    :err ""})
 
 (def ^:private required-option-errors
-  {[["schema" "bundle"] :input]
+  {[["capture"] :out-dir]
+   [:cli/missing-out-dir "capture requires --out-dir <dir>"]
+   [["schema" "bundle"] :input]
    [:cli/missing-input "schema bundle requires --input <consumer-schema.json>"]
    [["snapshot" "check"] :source-id]
    [:cli/missing-source-id "snapshot check requires --source-id <ID>"]
@@ -1358,7 +1481,7 @@
 (defn- valid-error-format
   [opts dispatch]
   (let [fmt (:format opts)
-        allowed (if (= ["pin"] dispatch)
+        allowed (if (contains? #{["pin"] ["capture"]} dispatch)
                   #{"human" "json" "yaml"}
                   #{"human" "json"})]
     (if (contains? allowed fmt) fmt "human")))

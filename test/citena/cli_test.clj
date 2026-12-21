@@ -766,12 +766,16 @@
                               "      kind: local_file\n"
                               "      path: /secret/local.md\n"))
             (let [pub-bad (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only"])
-                  pub-bad-json (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only" "--format" "json"])]
+                  pub-bad-json (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only" "--format" "json"])
+                  parsed-pub (json/parse-string (:out pub-bad-json) true)
+                  non-pub-findings (filterv #(= "policy/non-public-witness" (:code %))
+                                            (:policy_findings parsed-pub))]
               (is (= 1 (:exit pub-bad)))
-              (is (string/includes? (:err pub-bad) "error [policy/non-public-witness]"))
-              (is (not (string/includes? (:err pub-bad) "/secret/local.md")))
+              (is (string/includes? (:out pub-bad) "policy/non-public-witness"))
+              (is (not (string/includes? (:out pub-bad) "/secret/local.md")))
               (is (= 1 (:exit pub-bad-json)))
-              (is (= 2 (count (:errors (json/parse-string (:out pub-bad-json) true))))))
+              (is (= 2 (count non-pub-findings)))
+              (is (not (string/includes? (:out pub-bad-json) "/secret/local.md"))))
             (finally
               (delete-tree! reg-dir)))))
 

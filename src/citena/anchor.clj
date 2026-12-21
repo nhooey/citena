@@ -9,14 +9,16 @@
    [citena.cli-scope :as cli-scope]
    [citena.hash :as hash]
    [citena.html :as html]
+   [citena.json-parser :as json-parser]
    [citena.markdown :as markdown]
-   [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.result :as result]
    [citena.utf8 :as utf8]
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
+   (citena.html HtmlParser)
    (java.nio.charset StandardCharsets)))
 
 (def ^:private valid-match-modes
@@ -54,77 +56,11 @@
     (.getBytes scoped-text StandardCharsets/UTF_8)
     raw-bytes))
 
-(defn- normalize-heading-path
-  [heading-path]
-  (mapv markdown/slugify-heading heading-path))
-
 (defn locate-container
   "Locates a single logical Markdown AST container inside parsed `containers`
   matching structural address `selector`, returning a `citena.result`."
-  [containers {:keys [kind heading_path index lang occurrence] :as selector}]
-  (cond
-    (not (contains? markdown/container-kinds kind))
-    (result/err :anchor/unsupported-container
-                (str "Unsupported container kind: " (pr-str kind))
-                [:container :kind])
-
-    (and (= kind :heading_section) (empty? heading_path))
-    (result/err :anchor/invalid-container
-                "heading_section container requires a non-empty heading_path"
-                [:container :heading_path])
-
-    :else
-    (let [query-path (when (some? heading_path)
-                       (normalize-heading-path heading_path))
-          candidates
-          (case kind
-            :heading_section
-            (if (some? occurrence)
-              (filterv #(and (= :heading_section (:kind %))
-                             (= query-path (:base-slug-path %)))
-                       containers)
-              (filterv #(and (= :heading_section (:kind %))
-                             (= query-path (:heading-path %)))
-                       containers))
-
-            (let [of-kind (filterv #(= kind (:kind %)) containers)
-                  by-heading (cond
-                               (nil? query-path) of-kind
-                               (empty? query-path) (filterv #(empty? (:heading-path %)) of-kind)
-                               :else (filterv #(or (= query-path (:heading-path %))
-                                                   (and (some? occurrence)
-                                                        (= query-path (:base-slug-path %))))
-                                              of-kind))
-                  by-lang (if (and (= kind :fenced_code) (some? lang))
-                            (filterv #(= lang (:lang %)) by-heading)
-                            by-heading)]
-              (if (some? index)
-                (if (nil? query-path)
-                  (if (and (integer? index) (<= 0 index) (< index (count by-lang)))
-                    [(nth by-lang index)]
-                    [])
-                  (filterv #(= index (:index %)) by-lang))
-                by-lang)))]
-      (cond
-        (empty? candidates)
-        (result/err :anchor/missing-container
-                    (str "No container matched selector " (pr-str selector))
-                    [:container])
-
-        (some? occurrence)
-        (if (and (integer? occurrence) (<= 1 occurrence (count candidates)))
-          (result/ok (nth candidates (dec occurrence)))
-          (result/err :anchor/missing-container
-                      (str "Container occurrence " occurrence " out of range (found " (count candidates) ")")
-                      [:container :occurrence]))
-
-        (> (count candidates) 1)
-        (result/err :anchor/ambiguous-container
-                    (str "Container selector matched " (count candidates) " containers without occurrence index")
-                    [:container])
-
-        :else
-        (result/ok (first candidates))))))
+  [containers selector]
+  (markdown/locate-container containers selector))
 
 (def ^:private diagnostic-context-chars 24)
 
@@ -256,7 +192,7 @@
   "Resolves the target text string for `match-mode` (`:raw_markdown` or
   `:rendered_text`) from a Level 2 map returned by `resolve-container-level`."
   [{:keys [effective-bytes container-node scoped-text]} match-mode
-   {:keys [parser decoded-text rendered-doc-text] :as opts}]
+   {:keys [decoded-text rendered-doc-text] :as opts}]
   (cond
     (some? container-node)
     (result/ok (if (= :rendered_text match-mode)
@@ -273,7 +209,7 @@
     (result/ok rendered-doc-text)
 
     (= :rendered_text match-mode)
-    (markdown/render-plain-text (or parser (commonmark/parser)) effective-bytes)
+    (parser/render-plain-text-for (parser/resolve-parsers opts) :markdown effective-bytes nil opts)
 
     :else
     (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))))
@@ -303,8 +239,9 @@
 
 (defn validate-container-selector
   "Validates structural container selector invariants (supported `:kind`,
-  non-empty `heading_path` for `:heading_section`, or standard CSS subset for
-  `:html_element`) without parsing the document."
+  non-empty `heading_path` for `:heading_section`, standard CSS subset for
+  `:html_element`, or RFC 6901 pointer for `:json_pointer`) without parsing the
+  document."
   [container]
   (cond
     (nil? container)
@@ -315,6 +252,9 @@
 
     (= :html_element (:kind container))
     (html/validate-container-spec container)
+
+    (= :json_pointer (:kind container))
+    (json-parser/validate-container-spec container)
 
     (not (contains? markdown/container-kinds (:kind container)))
     (result/err :anchor/unsupported-container
@@ -361,28 +301,31 @@
 (defn parse-document
   "Parses raw UTF-8 document bytes into a reusable, immutable parsed
   representation for `doc-kind` (`:html`, `:markdown`, or
-  `:markdown-plain-text`)."
+  `:markdown-plain-text`), dispatching through `citena.parser`."
   ([doc-kind ^bytes raw-bytes]
    (parse-document doc-kind raw-bytes {}))
-  ([doc-kind ^bytes raw-bytes {:keys [parser] :or {parser (commonmark/parser)} :as opts}]
-   (case doc-kind
-     :html
-     (result/map-ok
-      (html/parse-document raw-bytes (select-keys opts [:max-file-bytes :max-ast-nodes]))
-      (fn [parsed] {:kind :html :parsed parsed}))
+  ([doc-kind ^bytes raw-bytes opts]
+   (let [parsers (parser/resolve-parsers opts)]
+     (case doc-kind
+       :html
+       (if (instance? HtmlParser (:html parsers))
+         (result/map-ok
+          (html/parse-document raw-bytes (select-keys opts [:max-file-bytes :max-ast-nodes]))
+          (fn [parsed] {:kind :html :parsed parsed}))
+         (result/ok {:kind :html-parser :parser (:html parsers)}))
 
-     :markdown
-     (result/map-ok
-      (markdown/parse-containers parser raw-bytes)
-      (fn [containers] {:kind :markdown :containers containers}))
+       :markdown
+       (result/map-ok
+        (parser/list-containers-for parsers :markdown raw-bytes opts)
+        (fn [containers] {:kind :markdown :containers containers}))
 
-     :markdown-plain-text
-     (result/map-ok
-      (markdown/render-plain-text parser raw-bytes)
-      (fn [rendered] {:kind :markdown-plain-text :rendered-text rendered}))
+       :markdown-plain-text
+       (result/map-ok
+        (parser/render-plain-text-for parsers :markdown raw-bytes nil opts)
+        (fn [rendered] {:kind :markdown-plain-text :rendered-text rendered}))
 
-     (result/err :anchor/invalid-container
-                 (str "Unsupported parse document kind: " (pr-str doc-kind))))))
+       (result/err :anchor/invalid-container
+                   (str "Unsupported parse document kind: " (pr-str doc-kind)))))))
 
 (defn scrub-container-node
   "Applies bounded `ignore-spans` scrubbing to a resolved HTML or Markdown
@@ -421,11 +364,11 @@
 
 (defn resolve-container-level
   "Resolves Level 2 projection (`:output_scope`) and/or container
-  (`:container`) against `raw-bytes`, reusing pre-projected `:scoped` and/or
-  pre-parsed `:parsed-doc` from `opts` when provided, and applying bounded
-  `:ignore-spans` scrubbing to the extracted Level 2 text kernel prior to
-  computing `container_exact_sha256`, `container_norm_sha256`, and Level 3
-  spans.
+  (`:container`) against `raw-bytes` through `citena.parser`, reusing
+  pre-projected `:scoped` and/or pre-parsed `:parsed-doc` from `opts` when
+  provided, and applying bounded `:ignore-spans` scrubbing to the extracted
+  Level 2 text kernel prior to computing `container_exact_sha256`,
+  `container_norm_sha256`, and Level 3 spans.
 
   Returns `{:ok true :value {:scoped-text ... :effective-bytes ...
   :container-node ... :container-exact-sha256 ... :container-norm-sha256 ...
@@ -433,31 +376,34 @@
   ([^bytes raw-bytes spec]
    (resolve-container-level raw-bytes spec {}))
   ([^bytes raw-bytes {:keys [output_scope container]}
-    {:keys [parser parsed-doc scoped ignore-spans max-ignore-span-chars]
-     :or {parser (commonmark/parser)} :as opts}]
-   (let [has-scope? (some? output_scope)
+    {:keys [parsed-doc scoped ignore-spans max-ignore-span-chars] :as opts}]
+   (let [parsers (parser/resolve-parsers opts)
+         has-scope? (some? output_scope)
          is-html? (html-container? container)
+         is-md? (= :markdown (parser/format-for-selector container))
          scrub-opts (when (some? max-ignore-span-chars)
                       {:max-ignore-span-chars max-ignore-span-chars})]
      (result/let-ok [scoped-val (cond
                                   (not has-scope?) (result/ok nil)
                                   (some? scoped) (result/ok scoped)
-                                  :else (cli-scope/project-bytes raw-bytes output_scope))
+                                  :else (result/bind
+                                         (parser/lookup-parser parsers :cli)
+                                         #(parser/extract-container % raw-bytes output_scope opts)))
                      :let [^String raw-scoped-text (:text scoped-val)
                            ^bytes effective-bytes (scoped->effective-bytes raw-bytes raw-scoped-text)]
                      raw-container-node (cond
-                                          is-html?
-                                          (if (and (= :html (:kind parsed-doc)) (some? (:parsed parsed-doc)))
-                                            (html/resolve-container-from-doc (:parsed parsed-doc) container)
-                                            (html/resolve-container effective-bytes
-                                                                    container
-                                                                    (select-keys opts [:max-file-bytes :max-ast-nodes])))
+                                          (and is-html?
+                                               (= :html (:kind parsed-doc))
+                                               (some? (:parsed parsed-doc)))
+                                          (html/resolve-container-from-doc (:parsed parsed-doc) container)
+
+                                          (and is-md?
+                                               (= :markdown (:kind parsed-doc))
+                                               (some? (:containers parsed-doc)))
+                                          (markdown/locate-container (:containers parsed-doc) container)
 
                                           (some? container)
-                                          (if (and (= :markdown (:kind parsed-doc)) (some? (:containers parsed-doc)))
-                                            (locate-container (:containers parsed-doc) container)
-                                            (result/bind (markdown/parse-containers parser effective-bytes)
-                                                         #(locate-container % container)))
+                                          (parser/extract-container-for parsers container effective-bytes opts)
 
                                           :else
                                           (result/ok nil))]

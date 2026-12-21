@@ -10,12 +10,11 @@
   `citena.drift/evaluate-citation` before returning `{:ok true}`."
   (:require
    [citena.anchor :as anchor]
-   [citena.cli-scope :as cli-scope]
    [citena.drift :as drift]
    [citena.hash :as hash]
    [citena.html :as html]
    [citena.markdown :as markdown]
-   [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -189,7 +188,7 @@
                    (resolve-pin-policy-context (or (:source-id opts) (:source_id opts))
                                                (:check_policy opts)
                                                opts)
-                   :let [parser (or (:parser opts) (commonmark/parser))
+                   :let [parsers (parser/resolve-parsers opts)
                          preview-chars (or (:preview-chars opts) default-preview-chars)
                          list-containers? (boolean (:list-containers? opts))
                          declared-container (or (decode-container (:container opts))
@@ -201,6 +200,8 @@
                                           (decode-output-scope (:output_scope source-entry))
                                           (decode-output-scope (get-in source-entry [:witness :output_scope])))
                          is-html? (anchor/html-container? eval-container)
+                         is-json? (or (= :json (:format opts))
+                                      (= :json_pointer (:kind eval-container)))
                          ignore-spans (:ignore_spans effective-policy)
                          max-ignore-span-chars (:max-ignore-span-chars opts)
                          scrub-opts (when (some? max-ignore-span-chars)
@@ -208,7 +209,7 @@
                          raw-mm (:match_mode opts)
                          match-mode (when (some? raw-mm) (schema/decode :citena/MatchMode raw-mm))
                          html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
-                         l2-opts (medley/assoc-some (merge {:parser parser} html-opts)
+                         l2-opts (medley/assoc-some (merge {:parsers parsers} html-opts)
                                                     :ignore-spans (when (seq ignore-spans) ignore-spans)
                                                     :max-ignore-span-chars max-ignore-span-chars)]
                    _ (cond
@@ -226,7 +227,8 @@
                    ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
                    :let [file-sha (hash/sha256-bytes raw-bytes)]
                    scoped (if (some? output-scope)
-                            (cli-scope/project-bytes raw-bytes output-scope)
+                            (result/bind (parser/lookup-parser parsers :cli)
+                                         #(parser/extract-container % raw-bytes output-scope opts))
                             (result/ok nil))]
      (let [scoped-text (:text scoped)
            ^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes scoped-text)
@@ -249,9 +251,17 @@
                     :match_count match-count
                     :occurrences (mapv #(format-html-occurrence % ignore-spans scrub-opts) occurrences)})))
 
+         (and is-json? list-containers?)
+         (result/map-ok
+          (parser/list-containers-for parsers :json effective-bytes html-opts)
+          (fn [containers]
+            (merge base
+                   {:mode :json_document
+                    :containers (mapv #(summarize-markdown-container % preview-chars) containers)})))
+
          (and list-containers? (not is-html?) (or (some? eval-container) (nil? output-scope)))
          (result/map-ok
-          (markdown/parse-containers parser effective-bytes)
+          (parser/list-containers-for parsers :markdown effective-bytes html-opts)
           (fn [containers]
             (let [filtered (if (some? eval-container)
                              (filter-markdown-containers containers eval-container)
@@ -293,9 +303,12 @@
                              (:text container-node))
                     counts (if (= :rendered_text eff-mm)
                              (:rendered-ignore-span-counts container-node)
-                             (:ignore-span-counts container-node))]
+                             (:ignore-span-counts container-node))
+                    mode-kw (if (= :json_pointer (:kind container-node))
+                              :json_container
+                              :markdown_container)]
                 (cond-> (merge base
-                               {:mode :markdown_container
+                               {:mode mode-kw
                                 :container (:address container-node)
                                 :match_mode eff-mm
                                 :byte_start (:byte-start container-node)
@@ -319,7 +332,7 @@
          (let [eff-mm (or match-mode :raw_markdown)]
            (result/let-ok [decoded (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))
                            kernel (if (= :rendered_text eff-mm)
-                                    (markdown/render-plain-text parser effective-bytes)
+                                    (parser/render-plain-text-for parsers :markdown effective-bytes nil opts)
                                     (result/ok decoded))]
              (result/ok
               (merge base
@@ -461,7 +474,7 @@
      (let [source-id (:source_id spec)]
        (result/let-ok [{:keys [sources-map catalog-profiles base-profiles source-entry effective-policy]}
                        (resolve-pin-policy-context source-id (:check_policy spec) opts)
-                       :let [parser (or (:parser opts) (commonmark/parser))
+                       :let [parsers (parser/resolve-parsers opts)
                              path (:path spec)
                              mode (if (contains? spec :mode) (schema/decode :citena/Mode (:mode spec)) :cite)
                              v-status (when (contains? spec :verification_status)
@@ -490,7 +503,7 @@
                              html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
                              ignore-spans (:ignore_spans effective-policy)
                              max-ignore-span-chars (:max-ignore-span-chars opts)
-                             resolve-opts (medley/assoc-some (merge {:parser parser} html-opts)
+                             resolve-opts (medley/assoc-some (merge {:parsers parsers} html-opts)
                                                              :ignore-spans (when (seq ignore-spans) ignore-spans)
                                                              :max-ignore-span-chars max-ignore-span-chars)]
                        _ (cond
@@ -596,7 +609,7 @@
                            valid-citation
                            verify-sources
                            (fn [_ _ _] raw-bytes)
-                           (medley/assoc-some {:parser parser
+                           (medley/assoc-some {:parsers parsers
                                                :strict? true
                                                :check-mode :full}
                                               :profiles catalog-profiles

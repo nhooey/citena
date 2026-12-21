@@ -1,0 +1,9 @@
+{
+  "payload": {
+    "count": 3,
+    "status": "ready"
+  },
+  "meta": {
+    "generated": "2026-06-15"
+  }
+}

@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - content-parser-protocol-and-built-in-backends
   - cross-language-external-parser-transport
@@ -24,18 +24,6 @@ Every seam preserves strictly offline verification (`verify`, `drift`, `recover`
 | Audit rules (`--public-only`, unused witnesses, attestation floors) accumulate as ad-hoc CLI flags with inconsistent reporting | Pure `:policy-checks` hooks on `citena.api/verify` and declarative `citena.yaml` policy gates (`require_public`, `min_attestation`, `forbid_unused_witnesses`) report through one unified JSON, human, and exit-code pipeline while locking down non-pluggable core invariants |
 
 **Scope:** API / architecture extension · Targets `citena` core protocols (`citena.parser`, `citena.provider`, `citena.routes`, `citena.frontend`, `citena.policy`), canonical schemas (`src/citena/schema.clj`, Nix-generated `packages.<system>.schemas`), `citena.api`, hardened CLI capture/routing shell, and `spec/SPEC.md` conformance fixtures · Hard constraints: zero network I/O in offline `verify`/`drift`/`pin`, allowlisted Nix/user commands only (never manifest-supplied commands), zero checked-in `schemas/*.schema.json`, and pre-1.0 (`0.x`) unstable-API iteration with zero backwards-compatibility shims.
-
-## Decisions needed
-
-| Decision | Recommended default | Blocks | Details in `_1-decisions.md` |
-| --- | --- | --- | --- |
-| Cross-language external parser transport | Persistent stdio NDJSON worker (one process per run streaming N documents, allowlisted Nix/user binaries only); keep `ContentParser` transport-agnostic for optional future JDK 25 Panama FFM evaluation | `cross-language-external-parser-transport` | [Cross-language parser transport: persistent stdio NDJSON vs. JDK 25 Panama FFM](_1-decisions.md#cross-language-parser-transport-persistent-stdio-ndjson-vs-jdk-25-panama-ffm) |
-| Source provider schema and registration model | Closed canonical witness variants + declarative YAML/JSON provider descriptors (`providers.yaml`) + in-process Clojure `:source-providers` map on `citena.api` | `canonical-source-providers-and-execution-attestation` | [Source provider representation and declarative descriptors](_1-decisions.md#source-provider-representation-and-declarative-descriptors) |
-| Execution attestation tiers and `code_ref` staleness model | Orthogonal `:citena/Attestation` (`ci_signed \| ci_logged \| local_reproducible \| local_claimed`) plus explicit `code_ref` → `git_span` / `git_blob` link flagging experiment-code staleness | `canonical-source-providers-and-execution-attestation` | [Orthogonal execution attestation and `code_ref` staleness](_1-decisions.md#orthogonal-execution-attestation-and-code_ref-staleness) |
-| URL route template syntax and 3-layer merge semantics | Regex-free RFC 6570-style host + path segment templates merged across shipped → user/org → project layers with deterministic specificity precedence (`project > user > shipped`) | `layered-url-pattern-routing-configuration` | [Layered URL route templates and precedence](_1-decisions.md#layered-url-route-templates-and-precedence) |
-| Out-of-band capture trust boundary and plugin invocation | Explicit opt-in `citena capture` and `citena pin --url` invoking allowlisted argv-only fetchers strictly from Nix/user config (never project manifests) via `citena.shell.synth-cmd` isolation | `out-of-band-capture-and-fetch-plugin-protocol` | [Out-of-band capture trust boundary](_1-decisions.md#out-of-band-capture-trust-boundary) |
-| Authoring frontend ingestion protocol shape | Pure `citena.frontend/Frontend` protocol (`raw-files, opts → {:sources :citations :ir :ledgers :watch :works :witnesses}`) injected via `:frontend` / `:frontends` on `citena.api/load-project` | `authoring-frontend-ingestion-seam` | [Authoring frontend ingestion protocol](_1-decisions.md#authoring-frontend-ingestion-protocol) |
-| Policy check severity and declarative gate unification | Pure `:policy-checks` hooks returning `[{:code :severity :message :path}]` unified with declarative `citena.yaml` gates (`require_public`, `min_attestation`, `forbid_unused_witnesses`) | `pure-verification-policy-checks-and-audit-gates` | [Verification policy checks and non-pluggable invariants](_1-decisions.md#verification-policy-checks-and-non-pluggable-invariants) |
 
 ## Desired state
 

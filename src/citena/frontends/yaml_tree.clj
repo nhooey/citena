@@ -3,6 +3,7 @@
   bodies) lowering strictly via `citena.yaml`, `citena.schema`, and
   `citena.markdown` into canonical `citena.ir` documents."
   (:require
+   [citena.frontends.manifests :as manifests]
    [citena.ir :as ir]
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
@@ -152,3 +153,55 @@
    (result/bind
     (yaml/parse-string yaml-str {:key-fn keyword})
     #(lower % opts))))
+
+(defn lower-project-files
+  "Lowers an in-memory `raw-files` map containing Hybrid B `document.yaml` /
+  `document.yml` (or canonical `ir.yaml` / `ir.yml` / `ir.json`) plus optional
+  `sources`, `citations`, `watch`, and `ledger` manifests into canonical
+  `citena` project inputs `{:sources :citations :ir :ledgers :watch}`."
+  ([raw-files]
+   (lower-project-files raw-files {}))
+  ([raw-files opts]
+   (if-not (map? raw-files)
+     (result/err :frontend/invalid-raw-files "raw-files must be a map of {relative-path content}")
+     (let [lower-opts (select-keys opts [:leaf-handlers :extension-keys :known-refs :parser])
+           [doc-path doc-raw] (manifests/find-first-file raw-files ["document.yaml" "document.yml"])
+           [ir-path ir-raw] (when-not doc-path
+                              (manifests/find-first-file raw-files ["ir.yaml" "ir.yml" "ir.json"]))]
+       (result/let-ok [[base-manifests ir-doc]
+                       (result/collect
+                        [(manifests/lower-project-files raw-files opts)
+                         (cond
+                           doc-path
+                           (result/bind
+                            (manifests/decode-file-content doc-raw [doc-path])
+                            (fn [text]
+                              (result/map-error-path (parse-string text lower-opts) [doc-path])))
+
+                           ir-path
+                           (result/bind
+                            (manifests/parse-structured-file ir-path ir-raw)
+                            (fn [raw-ir]
+                              (result/map-error-path
+                               (result/bind
+                                (ir/validate-leaf-handlers (:leaf-handlers lower-opts))
+                                (fn [_]
+                                  (let [reg (ir/extend-registry {:leaf-handlers (:leaf-handlers lower-opts)
+                                                                 :extension-keys (set (or (:extension-keys lower-opts) #{}))})
+                                        decoded (schema/decode :citena/IrDocument raw-ir {:registry reg})]
+                                    (ir/validate decoded
+                                                 (assoc lower-opts :validate-slots? true :check-leakage? true)))))
+                               [ir-path])))
+
+                           :else
+                           (result/ok nil))])]
+         (result/ok
+          (cond-> base-manifests
+            (some? ir-doc) (assoc :ir ir-doc))))))))
+
+(defrecord YamlTreeFrontend [])
+
+(defn frontend
+  "Constructs the built-in `:yaml-tree` (Hybrid B) authoring frontend."
+  []
+  (->YamlTreeFrontend))

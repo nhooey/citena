@@ -378,3 +378,49 @@ Supported subcommands:
 | `2` | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.
+
+## Content parser protocol and format dispatch
+
+`citena.parser/ContentParser` defines one format-agnostic pure parser protocol operating strictly on UTF-8 `byte[]` and closed selector maps:
+
+- `(list-containers parser raw-bytes opts)` enumerates addressable containers with canonical addresses, offsets, and kernels.
+- `(extract-container parser raw-bytes selector opts)` resolves one unambiguous container into `{:kind :address :raw-bytes :text :rendered-text :normalization-mode}`, failing closed on `:anchor/missing-container`, `:anchor/ambiguous-container`, `:anchor/invalid-container`, or `limits.*` violations.
+- `(render-plain-text parser raw-bytes selector opts)` renders deterministic plain text for `selector` or the whole document when `selector` is `nil`.
+
+The immutable format-indexed registry maps container kinds to built-in backends while allowing callers to inject overrides via `:parsers` on `citena.api`:
+
+| Format | Built-in backend | Container kinds | Normalization mode |
+| --- | --- | --- | --- |
+| `:markdown` | `citena.markdown.commonmark` (`commonmark-java`) | `heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table` | `:prose` (prose blocks) or `:verbatim` (`fenced_code`, `table`) |
+| `:html` | `citena.html` (`org.jsoup/jsoup`) | `html_element` | `:prose` |
+| `:json` | `citena.json-parser` (RFC 6901 + RFC 8785 JCS) | `json_pointer` | `:verbatim` |
+| `:cli` | `citena.cli-scope` (`output_scope`) | `columns`, `border_section` (plus `json_pointer` output scopes) | `:verbatim` |
+
+`:citena/JsonPointerContainer` (`kind: json_pointer`, `pointer: <RFC 6901>`) projects the pointed JSON subtree to RFC 8785 JCS canonical JSON bytes for both `container_exact_sha256` and `container_norm_sha256`, unwrapping scalar strings for `match_mode: rendered_text`.
+Key reordering or whitespace changes outside the pointed JSON subtree classify as `ambient-update` (exit `0`), whereas edits inside the pointed JCS subtree classify as `context-drift` or `quote-drift`.
+Cryptographic hashing (`citena.hash`) and `citena.drift/classification-table` remain strictly outside the parser seam.
+
+## External parser worker NDJSON protocol (v1)
+
+`citena.shell.parser-worker` implements `citena.parser/ContentParser` and `java.io.Closeable` over a persistent stdio newline-delimited JSON (NDJSON) child process (`protocol_version: 1`) so one worker process per configured format serves an entire `citena` run with zero per-citation fork overhead.
+
+- **Trust boundary:** Worker `argv` commands are resolved strictly from Nix wrappers, CLI `--parser-worker <format>=<argv>`, or user-owned `$XDG_CONFIG_HOME/citena/config.yaml` (`parser_workers:`).
+  Project manifests (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`) must never declare worker commands and fail closed with `:parser/untrusted-command`.
+- **Isolation:** Workers launch strictly via `ProcessBuilder` `argv` vectors with scrubbed environments (`default-env-allowlist`), receive Base64-encoded UTF-8 document bytes over stdin (never host file paths), and enforce `parser_worker.timeout_seconds` and `parser_worker.max_frame_bytes` via bounded byte-stream line reading and full process-tree teardown on close, crash, EOF, timeout, or frame overflow.
+- **Operations:**
+  - `hello`: `{"protocol_version":1,"id":N,"op":"hello"}` → `{"protocol_version":1,"id":N,"ok":true,"formats":["markdown"],"worker":"..."}`.
+  - `list_containers`: sends `format`, `payload_base64`, and `limits` → returns `containers` array with `kind`, `address`, `byte_start`, `byte_end`, `raw_bytes_base64`, `rendered_text`, and `normalization_mode`.
+  - `extract_container`: sends `format`, `payload_base64`, `selector`, and `limits` → returns `container` or `{"ok":false,"error":{"code":"anchor/...","message":"...","path":[...]}}`.
+  - `render_plain_text`: sends `format`, `payload_base64`, optional `selector`, and `limits` → returns `rendered_text`.
+  - `shutdown`: `{"protocol_version":1,"id":N,"op":"shutdown"}` → `{"protocol_version":1,"id":N,"ok":true}` before clean worker exit.
+
+`tools/verify-pulldown-cmark-parity.rs --serve-ndjson` implements protocol v1 for `:markdown` over Rust `pulldown-cmark` and passes 100% of `spec/fixtures/markdown/` byte-for-byte against `commonmark-java`.
+
+## Authoring frontend ingestion seam
+
+`citena.frontend/Frontend` defines a pure, side-effect-free ingestion protocol lowering in-memory project file maps `{relative-path utf8-string-or-bytes}` into canonical `citena` inputs `{:works :sources :witnesses :citations :ir :ledgers :watch}` (all keys optional):
+
+- `(frontend-id frontend)` returns the canonical keyword identifier (built-in `:yaml-tree` for Hybrid B `document.yaml` plus manifests, and `:manifests` for standalone `sources.yaml` + `citations.yaml`).
+- `(lower-project frontend raw-files opts)` lowers authoring trees in memory and returns structured `citena.result` errors with source file paths on malformed inputs.
+- `citena.api/load-project` accepts `:raw-files`, `:frontend`, and `:frontends` (and CLI exposes AOT-safe `--frontend <id>`), keeping `synth.lock.json` and `:defaults` outside `Frontend/lower-project` and enforcing `citena.schema`, `citena.graph`, `citena.drift`, and `citena.privacy` unconditionally on all lowered outputs.
+- Any two frontends lowering to identical canonical IR and citations produce byte-identical drift reports, provenance JSON, and composed outputs.

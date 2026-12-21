@@ -215,3 +215,71 @@
             :counts {}
             :headings []}
            headings)))
+
+(defn locate-container
+  "Locates a single logical Markdown AST container inside parsed `containers`
+  matching structural address `selector`, returning a `citena.result`."
+  [containers {:keys [kind heading_path index lang occurrence] :as selector}]
+  (cond
+    (not (contains? container-kinds kind))
+    (result/err :anchor/unsupported-container
+                (str "Unsupported container kind: " (pr-str kind))
+                [:container :kind])
+
+    (and (= kind :heading_section) (empty? heading_path))
+    (result/err :anchor/invalid-container
+                "heading_section container requires a non-empty heading_path"
+                [:container :heading_path])
+
+    :else
+    (let [query-path (when (some? heading_path)
+                       (mapv slugify-heading heading_path))
+          candidates
+          (case kind
+            :heading_section
+            (if (some? occurrence)
+              (filterv #(and (= :heading_section (:kind %))
+                             (= query-path (:base-slug-path %)))
+                       containers)
+              (filterv #(and (= :heading_section (:kind %))
+                             (= query-path (:heading-path %)))
+                       containers))
+
+            (let [of-kind (filterv #(= kind (:kind %)) containers)
+                  by-heading (cond
+                               (nil? query-path) of-kind
+                               (empty? query-path) (filterv #(empty? (:heading-path %)) of-kind)
+                               :else (filterv #(or (= query-path (:heading-path %))
+                                                   (and (some? occurrence)
+                                                        (= query-path (:base-slug-path %))))
+                                              of-kind))
+                  by-lang (if (and (= kind :fenced_code) (some? lang))
+                            (filterv #(= lang (:lang %)) by-heading)
+                            by-heading)]
+              (if (some? index)
+                (if (nil? query-path)
+                  (if (and (integer? index) (<= 0 index) (< index (count by-lang)))
+                    [(nth by-lang index)]
+                    [])
+                  (filterv #(= index (:index %)) by-lang))
+                by-lang)))]
+      (cond
+        (empty? candidates)
+        (result/err :anchor/missing-container
+                    (str "No container matched selector " (pr-str selector))
+                    [:container])
+
+        (some? occurrence)
+        (if (and (integer? occurrence) (<= 1 occurrence (count candidates)))
+          (result/ok (nth candidates (dec occurrence)))
+          (result/err :anchor/missing-container
+                      (str "Container occurrence " occurrence " out of range (found " (count candidates) ")")
+                      [:container :occurrence]))
+
+        (> (count candidates) 1)
+        (result/err :anchor/ambiguous-container
+                    (str "Container selector matched " (count candidates) " containers without occurrence index")
+                    [:container])
+
+        :else
+        (result/ok (first candidates))))))

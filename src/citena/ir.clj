@@ -9,6 +9,7 @@
    [clojure.set :as set]
    [clojure.string :as string])
   (:import
+   (citena.markdown.commonmark CommonMarkAdapter)
    (java.nio.charset StandardCharsets)))
 
 (def ir-schema-key
@@ -62,6 +63,12 @@
   [^String s]
   (alength (.getBytes s StandardCharsets/UTF_8)))
 
+(defn- resolve-commonmark-adapter
+  [p]
+  (if (instance? CommonMarkAdapter p)
+    p
+    (commonmark/parser)))
+
 (defn scan-quote-slots
   "Scans Markdown `body` AST-safely (skipping fenced code blocks, indented code
   blocks, inline code spans, and raw HTML) for `{{ref:id}}` quote slots.
@@ -70,13 +77,13 @@
   `{:slot-id id :byte-start s :byte-end e :raw \"{{ref:id}}\"}`."
   ([body]
    (scan-quote-slots body {}))
-  ([body {:keys [parser] :or {parser (commonmark/parser)}}]
+  ([body {:keys [parser]}]
    (cond
      (nil? body) (result/ok [])
      (not (string? body)) (result/err :ir/invalid-body "Node body must be a string")
      :else
      (result/map-ok
-      (commonmark/non-code-text-spans parser body)
+      (commonmark/non-code-text-spans (resolve-commonmark-adapter parser) body)
       (fn [spans]
         (into []
               (mapcat (fn [{:keys [byte-start text]}]
@@ -116,10 +123,10 @@
   Returns a vector of `citena.result` error maps (empty when clean)."
   ([body path]
    (scan-inline-leakage body path {}))
-  ([body path {:keys [parser] :or {parser (commonmark/parser)}}]
+  ([body path {:keys [parser]}]
    (if-not (string? body)
      []
-     (let [spans-res (commonmark/non-code-text-spans parser body {:include-html? true})]
+     (let [spans-res (commonmark/non-code-text-spans (resolve-commonmark-adapter parser) body {:include-html? true})]
        (if (result/err? spans-res)
          (result/errors-at spans-res path)
          (let [spans (:value spans-res)

@@ -11,7 +11,7 @@
    [citena.drift :as drift]
    [citena.hash :as hash]
    [citena.markdown :as markdown]
-   [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
@@ -206,7 +206,7 @@
          max-file-bytes (long (or (:max-file-bytes opts) (:max_file_bytes limits-cfg)))
          max-ast-nodes (or (:max-ast-nodes opts) (:max_ast_nodes limits-cfg))
          max-ignore-span-chars (or (:max-ignore-span-chars opts) (:max_ignore_span_chars limits-cfg))
-         parser (or (:parser opts) (commonmark/parser))
+         parsers (parser/resolve-parsers opts)
          source-store (:source-store opts)
          sources-map (or sources {})]
      (cond
@@ -259,7 +259,7 @@
                                            :matching same-source-cits}))))
                          :let [snapshot-sha (when (contains? privacy/snapshot-witness-kinds (:kind witness))
                                               (:snapshot_sha256 witness))
-                               cache-opts {:parser parser
+                               cache-opts {:parsers parsers
                                            :max-file-bytes max-file-bytes
                                            :max-ast-nodes max-ast-nodes
                                            :max-ignore-span-chars max-ignore-span-chars}
@@ -306,7 +306,7 @@
                                                     :no-suppress? false
                                                     :show-private show-private
                                                     :max-ignore-span-chars max-ignore-span-chars
-                                                    :parser parser})
+                                                    :parsers parsers})
                                      raw-items (:results drift-report)]
                                  (if (every? #(= :unanchored (:status %)) raw-items)
                                    (result/ok

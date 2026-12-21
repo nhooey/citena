@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - canonical-source-providers-and-execution-attestation
   - layered-url-pattern-routing-configuration

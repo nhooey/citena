@@ -1,0 +1,19 @@
+schema_version: 1
+sources:
+  json-api:
+    path: snapshots/payload.txt
+    witness:
+      witness_id: w-json-api
+      kind: local_file
+      path: snapshots/payload.txt
+    container:
+      kind: json_pointer
+      pointer: /payload
+    span:
+      exact: '"status":"ready"'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:6436f10e7d5fcaba6d52db642dca0e4eb29b33beb84611f06d8e5c36ebb89d98
+      container_exact_sha256: sha256:f515cadad031873aee2a604a554d3a9126160751502a52a6e79c24cc6ea4ef4c
+      container_norm_sha256: sha256:f515cadad031873aee2a604a554d3a9126160751502a52a6e79c24cc6ea4ef4c
+      quote_sha256: sha256:1b5dd41713b2f1aaa4b709c00821a4832f5c85009d622e9dc0e6710585b5a34f

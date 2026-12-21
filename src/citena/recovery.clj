@@ -7,13 +7,11 @@
   `citena.drift` or offline `verify`."
   (:require
    [citena.anchor :as anchor]
-   [citena.cli-scope :as cli-scope]
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
-   [citena.html :as html]
    [citena.markdown :as markdown]
-   [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
@@ -179,7 +177,7 @@
    (propose-candidates doc-input anchor-spec {}))
   ([doc-input {:keys [path witness output_scope container span] :as anchor-spec} opts]
    (let [limits (defaults/section :limits)
-         parser (or (:parser opts) (commonmark/parser))
+         parsers (parser/resolve-parsers opts)
          max-candidates (or (:max-candidates opts) (:max_recovery_candidates limits))
          threshold (or (:match-threshold opts) 0.5)
          explicit-distance (:match-distance opts)
@@ -225,7 +223,8 @@
                          :else (result/ok nil))
                      ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
                      scoped (if (some? output_scope)
-                              (cli-scope/project-bytes raw-bytes output_scope)
+                              (result/bind (parser/lookup-parser parsers :cli)
+                                           #(parser/extract-container % raw-bytes output_scope opts))
                               (result/ok nil))]
        (let [file-sha (hash/sha256-bytes raw-bytes)
              label (or path "document")
@@ -246,12 +245,13 @@
                             (if (and (some? scoped-text) (seq ignore-spans))
                               (result/let-ok [{scrubbed-scoped :text rule-counts :rule-counts}
                                               (policy/scrub-volatile-spans scoped-text ignore-spans scrub-opts)
-                                              rendered (markdown/render-plain-text
-                                                        parser
-                                                        (.getBytes ^String scrubbed-scoped StandardCharsets/UTF_8))]
+                                              rendered (parser/render-plain-text-for
+                                                        parsers :markdown
+                                                        (.getBytes ^String scrubbed-scoped StandardCharsets/UTF_8)
+                                                        nil opts)]
                                 (result/ok {:text rendered :rule-counts rule-counts}))
                               (result/map-ok
-                               (markdown/render-plain-text parser effective-bytes)
+                               (parser/render-plain-text-for parsers :markdown effective-bytes nil opts)
                                (fn [rendered] {:text rendered :rule-counts []})))
 
                             :else
@@ -267,16 +267,16 @@
 
            is-html?
            (result/map-ok
-            (html/inspect-containers effective-bytes
-                                     effective-container
-                                     (select-keys opts [:max-file-bytes :max-ast-nodes]))
-            (fn [{:keys [occurrences]}]
+            (parser/list-containers-for parsers :html effective-bytes
+                                        (merge (select-keys opts [:max-file-bytes :max-ast-nodes])
+                                               {:selector effective-container}))
+            (fn [occurrences]
               (rank-container-candidates (filterv :valid? occurrences)
                                          :rendered_text ignore-spans scrub-opts max-candidates eval-fn)))
 
            :else
            (result/map-ok
-            (markdown/parse-containers parser effective-bytes)
+            (parser/list-containers-for parsers effective-container effective-bytes opts)
             (fn [containers]
               (rank-container-candidates containers
                                          match-mode ignore-spans scrub-opts max-candidates eval-fn)))))))))

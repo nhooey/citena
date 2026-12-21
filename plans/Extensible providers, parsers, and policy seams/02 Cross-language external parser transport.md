@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs:
   - content-parser-protocol-and-built-in-backends
 touches:

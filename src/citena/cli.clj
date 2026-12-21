@@ -19,6 +19,7 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.shell.fs :as fs]
+   [citena.shell.parser-worker :as parser-worker]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
    [citena.yaml :as yaml]
@@ -199,6 +200,8 @@
    :document {:ref "<file>" :desc "Override Hybrid B or IR document path"}
    :sources {:ref "<file>" :desc "Override sources.yaml path"}
    :citations {:ref "<file>" :desc "Override citations.yaml path"}
+   :frontend {:ref "<id>" :coerce :string :desc "Authoring frontend ID (yaml-tree|manifests)"}
+   :parser-worker {:ref "<FMT=CMD>" :coerce [:string] :desc "External NDJSON parser worker command (repeatable)"}
    :allow-store-root {:ref "<path>" :coerce [] :desc "Declared read-only /nix/store symlink root (repeatable)"}
    :show-private {:coerce :boolean :desc "Disable private witness redaction"}
    :format default-format-opt})
@@ -236,6 +239,7 @@
    :source-id {:ref "<ID>" :coerce :string :desc "Source ID for emitted citation (required with --source, --sources, and for pinning with --file)"}
    :path {:ref "<relpath>" :coerce :string :desc "Relative path inside --source root (or optional citation path with --file)"}
    :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
+   :parser-worker {:ref "<FMT=CMD>" :coerce [:string] :desc "External NDJSON parser worker command (repeatable)"}
    :container-kind {:ref "<kind>" :coerce :string :desc "Markdown container kind (heading_section|paragraph|list_item|blockquote|fenced_code|table)"}
    :heading-path {:ref "<heading>" :coerce [:string] :desc "Markdown heading path segment (repeatable)"}
    :index {:ref "<N>" :coerce :long :desc "0-based Markdown container index"}
@@ -292,9 +296,38 @@
 
 (defn- assoc-cli-show-private
   [api-opts cli-opts]
-  (if (contains? cli-opts :show-private)
-    (assoc api-opts :show-private (boolean (:show-private cli-opts)))
-    api-opts))
+  (let [with-priv (if (contains? cli-opts :show-private)
+                    (assoc api-opts :show-private (boolean (:show-private cli-opts)))
+                    api-opts)]
+    (if-let [fe (:frontend cli-opts)]
+      (assoc with-priv :frontend (keyword fe))
+      with-priv)))
+
+(defn- with-cli-parsers
+  [cli-opts project-defaults f]
+  (let [user-specs (or (parser-worker/load-user-parser-workers) {})
+        cli-specs-res (result/collect
+                       (map parser-worker/parse-cli-worker-spec
+                            (or (:parser-worker cli-opts) [])))]
+    (if (result/err? cli-specs-res)
+      cli-specs-res
+      (let [merged-specs (merge user-specs (into {} (:value cli-specs-res)))]
+        (if (empty? merged-specs)
+          (f nil)
+          (let [cfg-res (defaults/resolve-config project-defaults)
+                pw-cfg (when (result/ok? cfg-res) (:parser_worker (:value cfg-res)))
+                workers-res (parser-worker/open-workers
+                             merged-specs
+                             (medley/assoc-some {}
+                                                :timeout-seconds (:timeout_seconds pw-cfg)
+                                                :max-frame-bytes (:max_frame_bytes pw-cfg)))]
+            (if (result/err? workers-res)
+              workers-res
+              (let [workers (:value workers-res)]
+                (try
+                  (f workers)
+                  (finally
+                    (parser-worker/close-workers! workers)))))))))))
 
 (defn- load-project-and-sources
   [opts need-inventory?]
@@ -401,19 +434,22 @@
    (result/let-ok [{:keys [raw-project source-store source-inventory]}
                    (load-project-and-sources opts true)
                    :let [show-suppressed? (resolve-cli-show-suppressed opts raw-project)]
-                   v (api/verify raw-project
-                                 (-> {:strict? (resolve-cli-strict opts raw-project)
-                                      :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
-                                      :public-only? (boolean (:public-only opts))
-                                      :show-suppressed? show-suppressed?
-                                      :no-suppress? (boolean (:no-suppress opts))
-                                      :source-store source-store
-                                      :source-inventory source-inventory}
-                                     (assoc-cli-show-private opts)
-                                     (medley/assoc-some
-                                      :full-audit (when (:full-audit opts) true)
-                                      :as-of (:as-of opts)
-                                      :target-release (:target-release opts))))]
+                   v (with-cli-parsers opts (:defaults raw-project)
+                       (fn [workers]
+                         (api/verify raw-project
+                                     (-> {:strict? (resolve-cli-strict opts raw-project)
+                                          :skip-drift? (boolean (or (:no-drift opts) (:graph-only opts)))
+                                          :public-only? (boolean (:public-only opts))
+                                          :show-suppressed? show-suppressed?
+                                          :no-suppress? (boolean (:no-suppress opts))
+                                          :source-store source-store
+                                          :source-inventory source-inventory}
+                                         (assoc-cli-show-private opts)
+                                         (medley/assoc-some
+                                          :parsers workers
+                                          :full-audit (when (:full-audit opts) true)
+                                          :as-of (:as-of opts)
+                                          :target-release (:target-release opts))))))]
      (result/ok {:v v :show-suppressed? show-suppressed?}))
    (fn [{:keys [v show-suppressed?]}]
      {:exit (:exit_code v)
@@ -431,14 +467,17 @@
   (result->cli-response
    fmt
    (result/let-ok [{:keys [raw-project source-store]} (load-project-and-sources opts false)
-                   build-val (api/build raw-project
-                                        (-> {:source-store source-store
-                                             :require-synth? true}
-                                            (assoc-cli-show-private opts)
-                                            (medley/assoc-some
-                                             :strict? (when (contains? opts :strict) (boolean (:strict opts)))
-                                             :as-of (:as-of opts)
-                                             :target-release (:target-release opts))))]
+                   build-val (with-cli-parsers opts (:defaults raw-project)
+                               (fn [workers]
+                                 (api/build raw-project
+                                            (-> {:source-store source-store
+                                                 :require-synth? true}
+                                                (assoc-cli-show-private opts)
+                                                (medley/assoc-some
+                                                 :parsers workers
+                                                 :strict? (when (contains? opts :strict) (boolean (:strict opts)))
+                                                 :as-of (:as-of opts)
+                                                 :target-release (:target-release opts))))))]
      (result/ok (:files build-val)))
    (fn [files]
      (check-or-write-outputs opts fmt (:out opts) files
@@ -458,14 +497,18 @@
                    (load-project-and-sources opts true)
                    :let [strict? (resolve-cli-strict opts raw-project)
                          show-suppressed? (resolve-cli-show-suppressed opts raw-project)]
-                   report (api/drift raw-project
-                                     (-> {:strict? strict?
-                                          :show-suppressed? show-suppressed?
-                                          :no-suppress? (boolean (:no-suppress opts))
-                                          :source-store source-store
-                                          :source-inventory source-inventory}
-                                         (assoc-cli-show-private opts)
-                                         (medley/assoc-some :full-audit (when (:full-audit opts) true))))]
+                   report (with-cli-parsers opts (:defaults raw-project)
+                            (fn [workers]
+                              (api/drift raw-project
+                                         (-> {:strict? strict?
+                                              :show-suppressed? show-suppressed?
+                                              :no-suppress? (boolean (:no-suppress opts))
+                                              :source-store source-store
+                                              :source-inventory source-inventory}
+                                             (assoc-cli-show-private opts)
+                                             (medley/assoc-some
+                                              :parsers workers
+                                              :full-audit (when (:full-audit opts) true))))))]
      (result/ok {:report report :show-suppressed? show-suppressed?}))
    (fn [{:keys [report show-suppressed?]}]
      (let [failed? (or (pos? (get-in report [:summary :failed] 0))
@@ -480,8 +523,12 @@
   (result->cli-response
    fmt
    (result/let-ok [{:keys [raw-project source-store]} (load-project-and-sources opts false)]
-     (api/recover raw-project
-                  (assoc-cli-show-private {:source-store source-store} opts)))
+     (with-cli-parsers opts (:defaults raw-project)
+       (fn [workers]
+         (api/recover raw-project
+                      (-> {:source-store source-store}
+                          (assoc-cli-show-private opts)
+                          (medley/assoc-some :parsers workers))))))
    (fn [v]
      {:exit exit-ok
       :out (if (= "json" fmt) (format-json v) (human-recover v))
@@ -1005,34 +1052,37 @@
                                                             :source-id source-id
                                                             :base-profiles base-profiles
                                                             :max-ignore-span-chars max-ignore-span-chars)]]
-         (if inspect-only?
-           (result/let-ok [insp-val (api/inspect-source
-                                     bytes
-                                     (merge policy-opts
-                                            (medley/assoc-some
-                                             {:list-containers? (boolean (:list-containers opts))
-                                              :preview? (boolean (:preview opts))}
-                                             :output_scope output-scope
-                                             :container container
-                                             :match_mode (some-> (:match-mode opts) keyword))))]
-             (case fmt
-               "json" (result/ok (format-json insp-val))
-               "human" (result/ok (human-pin-inspect insp-val))
-               (yaml/emit-string insp-val)))
-           (result/let-ok [pin-val (api/pin
-                                    bytes
-                                    (medley/assoc-some {:source_id source-id
-                                                        :mode (keyword (:mode opts))
-                                                        :auto-borders (boolean (:auto-borders opts))}
-                                                       :path path
-                                                       :output_scope output-scope
-                                                       :container container
-                                                       :span (build-pin-span opts))
-                                    policy-opts)]
-             (if (= "json" fmt)
-               (result/ok (format-json pin-val))
-               (result/map-ok (yaml/emit-string (:citation pin-val))
-                              #(if (= "human" fmt) (human-pin-result pin-val %) %))))))
+         (with-cli-parsers opts nil
+           (fn [workers]
+             (let [eff-policy-opts (medley/assoc-some policy-opts :parsers workers)]
+               (if inspect-only?
+                 (result/let-ok [insp-val (api/inspect-source
+                                           bytes
+                                           (merge eff-policy-opts
+                                                  (medley/assoc-some
+                                                   {:list-containers? (boolean (:list-containers opts))
+                                                    :preview? (boolean (:preview opts))}
+                                                   :output_scope output-scope
+                                                   :container container
+                                                   :match_mode (some-> (:match-mode opts) keyword))))]
+                   (case fmt
+                     "json" (result/ok (format-json insp-val))
+                     "human" (result/ok (human-pin-inspect insp-val))
+                     (yaml/emit-string insp-val)))
+                 (result/let-ok [pin-val (api/pin
+                                          bytes
+                                          (medley/assoc-some {:source_id source-id
+                                                              :mode (keyword (:mode opts))
+                                                              :auto-borders (boolean (:auto-borders opts))}
+                                                             :path path
+                                                             :output_scope output-scope
+                                                             :container container
+                                                             :span (build-pin-span opts))
+                                          eff-policy-opts)]
+                   (if (= "json" fmt)
+                     (result/ok (format-json pin-val))
+                     (result/map-ok (yaml/emit-string (:citation pin-val))
+                                    #(if (= "human" fmt) (human-pin-result pin-val %) %)))))))))
        (fn [out-str]
          {:exit exit-ok :out out-str :err ""})
        pin-error-response))))

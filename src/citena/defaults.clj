@@ -66,6 +66,10 @@
       [:max_ignore_span_chars {:optional true} pos-int-schema]
       [:max_recovery_candidates {:optional true} pos-int-schema]
       [:max_yaml_code_points {:optional true} pos-int-schema]]]
+    [:parser_worker {:optional true}
+     [:map {:closed true}
+      [:max_frame_bytes {:optional true} pos-int-schema]
+      [:timeout_seconds {:optional true} pos-int-schema]]]
     [:privacy {:optional true}
      [:map {:closed true}
       [:redacted_excerpt_placeholder {:optional true} non-empty-string]
@@ -95,10 +99,39 @@
    (mt/key-transformer {:decode normalize-key})
    {:decoders {:map-of {:enter (fn [x] (if (map? x) (update-keys x normalize-key) x))}}}))
 
+(def ^:private untrusted-parser-worker-top-keys
+  #{:parser_workers :parsers})
+
+(def ^:private untrusted-parser-worker-subkeys
+  #{:cmd :command :commands :argv :workers :bin :exec :executable :markdown :html :json :cli})
+
+(defn- untrusted-parser-command-error
+  [normalized]
+  (let [top-bad (first (filter #(contains? normalized %) untrusted-parser-worker-top-keys))
+        pw (get normalized :parser_worker)
+        sub-bad (when (map? pw)
+                  (first (filter #(contains? pw %) untrusted-parser-worker-subkeys)))]
+    (cond
+      (some? top-bad)
+      (result/err :parser/untrusted-command
+                  (str "Project manifests must not declare external parser worker commands (" (name top-bad)
+                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [top-bad])
+
+      (some? sub-bad)
+      (result/err :parser/untrusted-command
+                  (str "Project manifests must not declare external parser worker commands (parser_worker."
+                       (name sub-bad)
+                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [:parser_worker sub-bad])
+
+      :else nil)))
+
 (defn validate-override
   "Validates and normalizes a sparse configuration override map against the
   closed `resources/citena/defaults.yaml` schema, rejecting unknown sections,
-  unknown fields, and malformed values."
+  unknown fields, executable parser worker command declarations, and malformed
+  values."
   [overrides]
   (cond
     (nil? overrides)
@@ -110,21 +143,23 @@
 
     :else
     (let [normalized (m/decode config-schema overrides key-transformer)]
-      (if-let [explanation (m/explain config-schema normalized)]
-        (let [with-msgs (me/with-error-messages explanation)]
-          (result/errors
-           (mapv (fn [{:keys [in type message]}]
-                   (let [path (vec in)
-                         unknown? (= ::m/extra-key type)]
-                     (result/error (if unknown? :defaults/unknown-key :defaults/invalid-value)
-                                   (if unknown?
-                                     (str "Unknown configuration key " (pr-str path))
-                                     (str "Invalid configuration value"
-                                          (when (seq path) (str " at " (pr-str path)))
-                                          ": " message))
-                                   path)))
-                 (:errors with-msgs))))
-        (result/ok normalized)))))
+      (if-let [untrusted (untrusted-parser-command-error normalized)]
+        untrusted
+        (if-let [explanation (m/explain config-schema normalized)]
+          (let [with-msgs (me/with-error-messages explanation)]
+            (result/errors
+             (mapv (fn [{:keys [in type message]}]
+                     (let [path (vec in)
+                           unknown? (= ::m/extra-key type)]
+                       (result/error (if unknown? :defaults/unknown-key :defaults/invalid-value)
+                                     (if unknown?
+                                       (str "Unknown configuration key " (pr-str path))
+                                       (str "Invalid configuration value"
+                                            (when (seq path) (str " at " (pr-str path)))
+                                            ": " message))
+                                     path)))
+                   (:errors with-msgs))))
+          (result/ok normalized))))))
 
 (defn deep-merge
   "Recursively merges maps while replacing non-map values (including vectors)

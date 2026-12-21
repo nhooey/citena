@@ -802,3 +802,18 @@
    (result/map-ok
     (parse-html-document doc-input opts)
     render-document-text-from-doc)))
+
+(defrecord HtmlParser [limits])
+
+(defn parser
+  "Constructs an `HtmlParser` backend for `citena.parser/ContentParser`."
+  ([]
+   (parser {}))
+  ([{:keys [max-file-bytes max-ast-nodes]}]
+   (let [default-limits (defaults/section :limits)]
+     (->HtmlParser {:max-file-bytes (if (some? max-file-bytes)
+                                      max-file-bytes
+                                      (:max_file_bytes default-limits))
+                    :max-ast-nodes (if (some? max-ast-nodes)
+                                     max-ast-nodes
+                                     (:max_ast_nodes default-limits))}))))

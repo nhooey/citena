@@ -19,7 +19,7 @@
 (def line-sensitive-container-kinds
   "Container kinds where newlines and indentation are preserved during
   `container_norm_sha256` normalization."
-  #{:fenced_code :table})
+  #{:fenced_code :table :json_pointer})
 
 (def ^:private hex-format
   (HexFormat/of))

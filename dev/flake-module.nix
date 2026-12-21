@@ -160,10 +160,12 @@
 
         tests = pkgs.runCommand "citena-tests" {
           inherit depsCache;
+          CITENA_RUST_PARSER_WORKER = "${pulldownCmarkParity}/bin/verify-pulldown-cmark-parity";
           src = cljSrc;
           nativeBuildInputs = [
             pinnedClojure
             pinnedJdk
+            pulldownCmarkParity
           ];
         } (builtins.readFile ../tools/check-tests);
       }

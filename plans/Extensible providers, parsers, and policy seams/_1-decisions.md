@@ -1,7 +1,7 @@
 # Decisions — Extensible providers, parsers, and policy seams
 
-This document records the settled architectural boundaries and open design trade-offs for [Extensible providers, parsers, and policy seams](_0-overview.md).
-Every open decision states a reversible recommended default and the serious alternatives evaluated against `citena`'s pure-core / thin-shell architecture, offline determinism, pre-1.0 (`0.x`) schema posture, and cross-language Rust conformance.
+This document records the settled architectural boundaries and design trade-offs for [Extensible providers, parsers, and policy seams](_0-overview.md).
+Every decision records the settled approach and the serious alternatives evaluated against `citena`'s pure-core / thin-shell architecture, offline determinism, pre-1.0 (`0.x`) schema posture, and cross-language Rust conformance.
 
 ## Non-pluggable core invariants
 
@@ -20,8 +20,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Cross-language parser transport: persistent stdio NDJSON vs. JDK 25 Panama FFM
 
-- **Status:** Open (blocks `cross-language-external-parser-transport`).
-- **Recommended default:** Use a **persistent stdio NDJSON worker** (Babashka-pod / LSP style: one long-lived child process per `citena` run streaming N documents over stdin/stdout with zero per-citation fork overhead, allowlisted strictly from Nix wrappers or `$XDG_CONFIG_HOME/citena/config.yaml`, never from project manifests) as the primary cross-language external parser transport, while keeping `citena.parser/ContentParser` transport-agnostic so an optional JDK 25 Foreign Function & Memory API (`java.lang.foreign`, Panama FFM) `cdylib` adapter can be benchmarked later under [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) if IPC serialization ever becomes measurable.
+- **Status:** Settled.
+- **Decision:** Use a **persistent stdio NDJSON worker** (Babashka-pod / LSP style: one long-lived child process per `citena` run streaming N documents over stdin/stdout with zero per-citation fork overhead, allowlisted strictly from Nix wrappers or `$XDG_CONFIG_HOME/citena/config.yaml`, never from project manifests) as the primary cross-language external parser transport, while keeping `citena.parser/ContentParser` transport-agnostic so an optional JDK 25 Foreign Function & Memory API (`java.lang.foreign`, Panama FFM) `cdylib` adapter can be benchmarked later under [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) if IPC serialization ever becomes measurable.
 - **Drivers:** `citena` already pins `pkgs.jdk25` (`nix/toolchain.nix`) and ships `tools/verify-pulldown-cmark-parity.rs`, which already implements nearly the entire Rust Markdown container extractor.
   Elevating that binary into an NDJSON worker lets `citena` swap `commonmark-java` → Rust `pulldown-cmark`, `jsoup` → Rust `scraper`, or add Rust `tree-sitter` `code_form` parsing incrementally while keeping the application in Clojure—without sacrificing process isolation or tying the plugin wire protocol to the JVM.
 
@@ -42,8 +42,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Source provider representation and declarative descriptors
 
-- **Status:** Open (blocks `canonical-source-providers-and-execution-attestation`).
-- **Recommended default:** Combine closed canonical witness variants (`git_blob`, `github_issue`, `github_pr`, `github_pr_comment`, `ci_run`, `code_experiment` alongside `git_span`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`), an optional human-clickable `presentation_url` field preserved solely for display/links (never scraped when a canonical provider exists), **declarative YAML/JSON provider descriptors** (`resources/citena/providers.yaml` + user/project overrides mapping a provider name to canonical `format`, kernel projection rules such as RFC 6901 JSON Pointer + JCS or Markdown/HTML container defaults, and `presentation_url` template), and an in-process Clojure `:source-providers` map on `citena.api` (mirroring `:leaf-handlers` and `:projectors`).
+- **Status:** Settled.
+- **Decision:** Combine closed canonical witness variants (`git_blob`, `github_issue`, `github_pr`, `github_pr_comment`, `ci_run`, `code_experiment` alongside `git_span`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`), an optional human-clickable `presentation_url` field preserved solely for display/links (never scraped when a canonical provider exists), **declarative YAML/JSON provider descriptors** (`resources/citena/providers.yaml` + user/project overrides mapping a provider name to canonical `format`, kernel projection rules such as RFC 6901 JSON Pointer + JCS or Markdown/HTML container defaults, and `presentation_url` template), and an in-process Clojure `:source-providers` map on `citena.api` (mirroring `:leaf-handlers` and `:projectors`).
 - **Drivers:** Roughly 90% of forge and API entities (`github_issue`, `github_pr`, `github_pr_comment`, GitLab/Forgejo issues, CI run JSON payloads, Git blobs) project canonically into `citena`'s 3-level envelope purely via declarative JSON Pointer + JCS or Markdown/HTML container extraction, requiring zero custom Clojure code.
   Retaining an in-process `:source-providers` protocol on `citena.api` covers the remaining custom offline transformations cleanly without breaking closed schema validation.
 
@@ -55,8 +55,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Orthogonal execution attestation and `code_ref` staleness
 
-- **Status:** Open (blocks `canonical-source-providers-and-execution-attestation`).
-- **Recommended default:** Add an orthogonal closed `:citena/Attestation` metadata schema attachable to execution-backed witnesses (`ci_run`, `code_experiment`, `experiment`, `local_cli`) with four ordered trust tiers:
+- **Status:** Settled.
+- **Decision:** Add an orthogonal closed `:citena/Attestation` metadata schema attachable to execution-backed witnesses (`ci_run`, `code_experiment`, `experiment`, `local_cli`) with four ordered trust tiers:
   - `ci_signed`: cryptographically attested CI execution (`run_url`, `workflow`, `commit`, `oidc_issuer` / `slsa_provenance_sha256`, optional `artifact_sha256`).
   - `ci_logged`: publicly or internally logged CI job (`run_url`, `workflow`, `commit`, optional `job_name`).
   - `local_reproducible`: pinned local reproduction (`repo`, `rev`, `env_lock_sha256`, `command`, `stdout_sha256`, optional `stderr_sha256`).
@@ -73,8 +73,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Layered URL route templates and precedence
 
-- **Status:** Open (blocks `layered-url-pattern-routing-configuration`).
-- **Recommended default:** Define a closed, regex-free RFC 6570-inspired host and path segment template grammar merged across three `citena.defaults` layers:
+- **Status:** Settled.
+- **Decision:** Define a closed, regex-free RFC 6570-inspired host and path segment template grammar merged across three `citena.defaults` layers:
   1. **Shipped defaults (`resources/citena/routes.yaml`):** public forge projections (`github.com/{owner}/{repo}/blob/{ref}/{*path}` → `git_blob`, `raw.githubusercontent.com/{owner}/{repo}/{ref}/{*path}` → `git_blob`, `github.com/{owner}/{repo}/issues/{number}` → `github_issue`, `github.com/{owner}/{repo}/pull/{number}` → `github_pr`, `github.com/{owner}/{repo}/actions/runs/{run_id}` → `ci_run`, and lowest-precedence catch-all `schemes: [https, http]`, `host: "*"`, `path: "/{*rest}"` → `web_doc`).
   2. **User / org config (`$XDG_CONFIG_HOME/citena/config.yaml` or Nix module):** self-hosted forges (GitHub Enterprise, GitLab, Forgejo), Buildkite, Jira, or Linear routes.
   3. **Project config (`citena.yaml`):** repository-specific routes—including mapping rendered documentation sites (`docs.vendor.com/{*slug}`) straight to their canonical Git Markdown repository (`github.com/vendor/docs` `content/{slug}.md`), eliminating HTML scraping completely.
@@ -89,8 +89,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Out-of-band capture trust boundary
 
-- **Status:** Open (blocks `out-of-band-capture-and-fetch-plugin-protocol`).
-- **Recommended default:** Keep `verify`, `drift`, `recover`, `compose`, `build`, `pairs`, `provenance`, and default `citena pin` 100% offline; expose explicit opt-in `citena capture` and `citena pin --url` shell commands that resolve a URL through `citena.routes` and invoke an allowlisted argv-only capture plugin configured strictly in Nix wrappers, CLI `--capture-cmd`, or `$XDG_CONFIG_HOME/citena/config.yaml` (never in project `citena.yaml`, `sources.yaml`, or `document.yaml`), reusing `citena.shell.synth-cmd`'s `ProcessBuilder` env scrubbing, explicit env/secret allowlisting, timeouts, and bounded stdout limits.
+- **Status:** Settled.
+- **Decision:** Keep `verify`, `drift`, `recover`, `compose`, `build`, `pairs`, `provenance`, and default `citena pin` 100% offline; expose explicit opt-in `citena capture` and `citena pin --url` shell commands that resolve a URL through `citena.routes` and invoke an allowlisted argv-only capture plugin configured strictly in Nix wrappers, CLI `--capture-cmd`, or `$XDG_CONFIG_HOME/citena/config.yaml` (never in project `citena.yaml`, `sources.yaml`, or `document.yaml`), reusing `citena.shell.synth-cmd`'s `ProcessBuilder` env scrubbing, explicit env/secret allowlisting, timeouts, and bounded stdout limits.
 - **Drivers:** Checking out an untrusted repository and running `citena capture` or `citena pin --url` must never execute arbitrary binaries declared inside the repository's manifests.
   Separating capture plugins from offline verification preserves reproducible `nix flake check` sandboxes while letting human and agent workflows capture canonical Git blobs, API JSON, or last-resort HTML snapshots through one uniform UX.
 
@@ -102,8 +102,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Authoring frontend ingestion protocol
 
-- **Status:** Open (blocks `authoring-frontend-ingestion-seam`).
-- **Recommended default:** Define a pure `citena.frontend/Frontend` protocol with `(lower-project [frontend raw-files opts] → citena.result {:sources :citations :ir :ledgers :watch :works :witnesses})`, refactor `citena.frontends.yaml-tree` to implement it as the built-in `:yaml-tree` frontend alongside `:manifests`, and accept `:frontend` / `:frontends` in `citena.api/load-project` (and custom Nix-wrapped Clojure CLIs) so future Hybrid A (`*.src.md`) and domain registries like `agent-harness-specs` (`harnesses/<h>/<domain>.yaml`) lower directly in memory with zero external `jq` or Babashka bridge scripts.
+- **Status:** Settled.
+- **Decision:** Define a pure `citena.frontend/Frontend` protocol with `(lower-project [frontend raw-files opts] → citena.result {:sources :citations :ir :ledgers :watch :works :witnesses})`, refactor `citena.frontends.yaml-tree` to implement it as the built-in `:yaml-tree` frontend alongside `:manifests`, and accept `:frontend` / `:frontends` in `citena.api/load-project` (and custom Nix-wrapped Clojure CLIs) so future Hybrid A (`*.src.md`) and domain registries like `agent-harness-specs` (`harnesses/<h>/<domain>.yaml`) lower directly in memory with zero external `jq` or Babashka bridge scripts.
 - **Drivers:** `citena.api/load-project` normalizes in-memory maps without filesystem I/O, yet hardcodes Hybrid B (`citena.frontends.yaml-tree`) and flat `sources.yaml` + `citations.yaml` loading.
   Generalizing ingestion into a small pure protocol matches `:leaf-handlers` and `:projectors`, keeps `citena` strictly domain-agnostic, and eliminates brittle file-generation glue in downstream Nix flakes.
 
@@ -114,8 +114,8 @@ Every open decision states a reversible recommended default and the serious alte
 
 ## Verification policy checks and non-pluggable invariants
 
-- **Status:** Open (blocks `pure-verification-policy-checks-and-audit-gates`).
-- **Recommended default:** Add a pure `:policy-checks` option to `citena.api/verify` accepting check functions `(fn [graph drift-report ledger-report opts] → [{:code :severity :message :path}])` (with optional `:details`, `:severity` in `:error | :warning | :info`, and immutable `:synth`, `:unused-witnesses`, `:config`, and `:strict?` in `opts`), compile built-in declarative `policy:` gates in `citena.yaml` (`require_public`, `min_attestation`, `forbid_unused_witnesses`) into the exact same check runner (unifying `--public-only` and unused-witness checks), scrub every emitted finding through `citena.privacy`, and include `:policy_findings` in `verify` JSON/human output with uniform exit-code rules (`:error` → exit `1`; `:warning` → exit `1` under `--strict`; `:info` → exit `0`).
+- **Status:** Settled.
+- **Decision:** Add a pure `:policy-checks` option to `citena.api/verify` accepting check functions `(fn [graph drift-report ledger-report opts] → [{:code :severity :message :path}])` (with optional `:details`, `:severity` in `:error | :warning | :info`, and immutable `:synth`, `:unused-witnesses`, `:config`, and `:strict?` in `opts`), compile built-in declarative `policy:` gates in `citena.yaml` (`require_public`, `min_attestation`, `forbid_unused_witnesses`) into the exact same check runner (unifying `--public-only` and unused-witness checks), scrub every emitted finding through `citena.privacy`, and include `:policy_findings` in `verify` JSON/human output with uniform exit-code rules (`:error` → exit `1`; `:warning` → exit `1` under `--strict`; `:info` → exit `0`).
 - **Drivers:** Downstream repositories enforce domain-specific audit policies (such as requiring `min_attestation: ci_logged` on production capability claims or forbidding private witnesses in public releases) alongside `citena`'s built-in checks.
   Unifying built-in declarative gates and custom pure Clojure `:policy-checks` under one read-only post-verification hook prevents flag sprawl while guaranteeing policy code can never alter core hashing, drift statuses, privacy redaction, or DAG soundness.
 

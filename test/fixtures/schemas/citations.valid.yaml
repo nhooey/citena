@@ -85,3 +85,18 @@ citations:
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  - source_id: src-json-api
+    mode: cite
+    verification_status: verified
+    path: snapshots/payload.txt
+    container:
+      kind: json_pointer
+      pointer: /payload/items~1v1/0
+    span:
+      exact: ready
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

@@ -316,6 +316,12 @@
     [:inherit_exclude {:optional true} :boolean]
     [:occurrence {:optional true} positive-int]]
 
+   :citena/JsonPointerContainer
+   [:map {:closed true}
+    [:kind [:= :json_pointer]]
+    [:pointer [:re {:error/message "must be an empty string or RFC 6901 JSON Pointer starting with /"}
+               rfc6901-pointer-re]]]
+
    :citena/Container
    [:multi {:dispatch :kind}
     [:heading_section [:ref :citena/HeadingSectionContainer]]
@@ -325,7 +331,8 @@
     [:fenced_code [:ref :citena/FencedCodeContainer]]
     [:table [:ref :citena/TableContainer]]
     [:code_form [:ref :citena/CodeFormContainer]]
-    [:html_element [:ref :citena/HtmlElementContainer]]]
+    [:html_element [:ref :citena/HtmlElementContainer]]
+    [:json_pointer [:ref :citena/JsonPointerContainer]]]
 
    :citena/ExactSpan
    (into [:map {:closed true}

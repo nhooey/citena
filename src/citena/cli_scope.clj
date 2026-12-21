@@ -2,9 +2,8 @@
   "Pure, deterministic, regex-free stdout projection selectors (`columns`,
   `json_pointer`, `border_section`) for mounted `local_cli` snapshots."
   (:require
-   [cheshire.factory :as json-factory]
-   [cheshire.parse :as json-parse]
-   [citena.hash :as hash]
+   [citena.defaults :as defaults]
+   [citena.json-parser :as json-parser]
    [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -12,7 +11,6 @@
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
-   (com.fasterxml.jackson.core JsonFactory JsonParser)
    (java.util.regex Pattern)))
 
 (defn- ascii-blank-line?
@@ -175,98 +173,30 @@
                        (conj! emitted (string/join out-sep selected))))))
           (result/ok (string/join "\n" (persistent! emitted))))))))
 
+(def ^:private scope-json-error-opts
+  {:invalid-pointer-code :scope/invalid-json-pointer
+   :not-found-code :scope/json-pointer-not-found
+   :invalid-json-code :scope/invalid-json
+   :error-path [:output_scope]})
+
 (defn parse-json-pointer
   "Parses an RFC 6901 JSON Pointer string into a vector of unescaped reference
   tokens, returning a `citena.result`."
   [pointer]
-  (cond
-    (not (string? pointer))
-    (result/err :scope/invalid-json-pointer
-                "JSON Pointer must be a string"
-                [:output_scope :pointer])
-
-    (empty? pointer)
-    (result/ok [])
-
-    (not (re-matches schema/rfc6901-pointer-re pointer))
-    (result/err :scope/invalid-json-pointer
-                (str "Invalid RFC 6901 JSON Pointer: " (pr-str pointer))
-                [:output_scope :pointer])
-
-    :else
-    (result/ok
-     (mapv (fn [tok]
-             (-> tok
-                 (string/replace "~1" "/")
-                 (string/replace "~0" "~")))
-           (string/split (subs pointer 1) #"/" -1)))))
-
-(defn- parse-rfc6901-array-index
-  [^String tok]
-  (when (re-matches #"^(?:0|[1-9][0-9]*)$" tok)
-    (try
-      (Long/parseLong tok)
-      (catch NumberFormatException _ nil))))
+  (json-parser/parse-json-pointer pointer scope-json-error-opts))
 
 (defn resolve-json-pointer
   "Resolves parsed RFC 6901 `tokens` against decoded JSON `data` (with exact
   string map keys), returning a `citena.result`."
   [data tokens]
-  (loop [cur data
-         rem-tokens tokens]
-    (if-let [tok (first rem-tokens)]
-      (cond
-        (map? cur)
-        (if (contains? cur tok)
-          (recur (get cur tok) (rest rem-tokens))
-          (result/err :scope/json-pointer-not-found
-                      (str "JSON Pointer key not found: " (pr-str tok))
-                      [:output_scope :pointer]))
-
-        (vector? cur)
-        (let [idx (parse-rfc6901-array-index tok)]
-          (if (and (some? idx) (< idx (count cur)))
-            (recur (nth cur idx) (rest rem-tokens))
-            (result/err :scope/json-pointer-not-found
-                        (str "JSON Pointer array index invalid or out of range: " (pr-str tok))
-                        [:output_scope :pointer])))
-
-        :else
-        (result/err :scope/json-pointer-not-found
-                    (str "Cannot traverse JSON Pointer token " (pr-str tok) " into scalar value")
-                    [:output_scope :pointer]))
-      (result/ok cur))))
-
-(defn- parse-json-strict
-  [^String text]
-  (if (or (nil? text) (string/blank? text))
-    (result/err :scope/invalid-json
-                "JSON stdout is empty or blank for json_pointer output_scope"
-                [:output_scope])
-    (try
-      (let [^JsonFactory factory (or json-factory/*json-factory* json-factory/json-factory)]
-        (with-open [^JsonParser jp (.createParser factory text)]
-          (let [val (json-parse/parse jp false nil nil)]
-            (if (some? (.nextToken jp))
-              (result/err :scope/invalid-json
-                          "Trailing tokens found after root JSON value in json_pointer output_scope"
-                          [:output_scope])
-              (result/ok val)))))
-      (catch Exception ex
-        (result/err :scope/invalid-json
-                    (str "Failed to parse JSON stdout for json_pointer output_scope: "
-                         (.getMessage ex))
-                    [:output_scope])))))
+  (json-parser/resolve-json-pointer data tokens scope-json-error-opts))
 
 (defn project-json-pointer
   "Decodes UTF-8 JSON stdout strictly as a single JSON value, resolves RFC 6901
   `:pointer`, and serializes the selected value via RFC 8785 JCS
   (`citena.hash/canonical-json`)."
-  [^String text {:keys [pointer]}]
-  (result/let-ok [tokens (parse-json-pointer pointer)
-                  parsed (parse-json-strict text)
-                  selected (resolve-json-pointer parsed tokens)]
-    (result/ok (hash/canonical-json selected))))
+  [^String text spec]
+  (json-parser/project-json-pointer text spec scope-json-error-opts))
 
 (defn project-border-section
   "Extracts the UTF-8 substring bounded by literal `:start` and `:end` markers
@@ -350,3 +280,15 @@
                                             [:output_scope :kind]))]
       (result/ok {:text projected
                   :kind kind}))))
+
+(defrecord CliScopeParser [limits])
+
+(defn parser
+  "Constructs a `CliScopeParser` backend for `citena.parser/ContentParser`."
+  ([]
+   (parser {}))
+  ([{:keys [max-file-bytes]}]
+   (let [default-limits (defaults/section :limits)]
+     (->CliScopeParser {:max-file-bytes (if (some? max-file-bytes)
+                                          max-file-bytes
+                                          (:max_file_bytes default-limits))}))))

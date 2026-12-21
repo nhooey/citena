@@ -121,3 +121,12 @@ sources:
       kind: web_doc
       url: https://example.org/spec/html-guide
       snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  src-json-api:
+    path: snapshots/payload.txt
+    container:
+      kind: json_pointer
+      pointer: /payload
+    witness:
+      witness_id: w-json-api
+      kind: local_file
+      path: snapshots/payload.txt

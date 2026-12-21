@@ -4,115 +4,42 @@
   environment to an explicit allowlist, and enforcing timeout and stdout byte
   limits from `resources/citena/defaults.yaml`."
   (:require
-   [babashka.fs :as bfs]
    [cheshire.core :as json]
    [citena.defaults :as defaults]
    [citena.result :as result]
-   [citena.shell.fs :as fs]
+   [citena.shell.proc :as shell-proc]
    [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
    [clojure.java.process :as proc]
    [clojure.string :as string])
   (:import
-   (java.io ByteArrayOutputStream IOException InputStream)
+   (java.io IOException)
    (java.nio.charset StandardCharsets)))
 
 (def default-env-allowlist
   "Explicit environment variable names forwarded to external synthesizer commands."
-  ["PATH" "HOME" "LANG" "LC_ALL" "LC_CTYPE" "TMPDIR" "TZ" "USER"])
+  shell-proc/default-env-allowlist)
 
 (defn validate-argv
   "Validates that `argv` is a non-empty vector of strings without NUL bytes."
   [argv]
-  (cond
-    (not (sequential? argv))
-    (result/err :synth/invalid-command "Synthesizer command must be an argv vector")
-
-    (empty? argv)
-    (result/err :synth/invalid-command "Synthesizer command argv must not be empty")
-
-    :else
-    (let [v (vec argv)]
-      (cond
-        (not (every? string? v))
-        (result/err :synth/invalid-command "Synthesizer argv entries must all be strings")
-
-        (string/blank? (first v))
-        (result/err :synth/invalid-command "Synthesizer executable must not be blank")
-
-        (some #(not (neg? (.indexOf ^String % 0))) v)
-        (result/err :synth/invalid-command "Synthesizer argv entries must not contain NUL bytes")
-
-        :else
-        (result/ok v)))))
+  (shell-proc/validate-argv argv {:error-code :synth/invalid-command
+                                  :label "Synthesizer command"}))
 
 (defn load-user-synth-cmd
   "Reads an optional user-level synthesizer argv vector from
   `$XDG_CONFIG_HOME/citena/config.yaml` (or `~/.config/citena/config.yaml`).
   Never reads command specifications from project manifests."
   ([]
-   (let [xdg (System/getenv "XDG_CONFIG_HOME")
-         home (System/getenv "HOME")
-         cfg-path (cond
-                    (and xdg (not (string/blank? xdg))) (str xdg "/citena/config.yaml")
-                    (and home (not (string/blank? home))) (str home "/.config/citena/config.yaml")
-                    :else nil)]
-     (when cfg-path
-       (load-user-synth-cmd cfg-path))))
+   (when-let [cfg (shell-proc/load-user-config)]
+     (let [cmd (get-in cfg [:synthesis :cmd])]
+       (when (sequential? cmd)
+         (vec cmd)))))
   ([cfg-path]
-   (when (and cfg-path (bfs/exists? cfg-path))
-     (let [res (fs/read-yaml-file cfg-path {:key-fn keyword})]
-       (when (result/ok? res)
-         (let [cmd (get-in (:value res) [:synthesis :cmd])]
-           (when (sequential? cmd)
-             (vec cmd))))))))
-
-(defn- read-bounded-drain
-  "Drains `in` completely to EOF while retaining at most `max-bytes` bytes.
-  Invokes `on-exceed` once when output first exceeds `max-bytes`, preventing
-  pipe deadlocks and allowing immediate termination on stdout overflow."
-  [^InputStream in max-bytes on-exceed]
-  (let [out (ByteArrayOutputStream.)
-        buf (byte-array 8192)
-        cap (long max-bytes)]
-    (loop [retained 0
-           exceeded? false]
-      (let [n (.read in buf)]
-        (if (neg? n)
-          {:bytes (.toByteArray out)
-           :exceeded? exceeded?}
-          (let [room (- cap retained)]
-            (if (pos? room)
-              (let [keep-n (int (min (long n) room))
-                    now-exceeded? (or exceeded? (> (long n) room))]
-                (.write out buf 0 keep-n)
-                (when (and now-exceeded? (not exceeded?) on-exceed)
-                  (on-exceed))
-                (recur (+ retained keep-n) now-exceeded?))
-              (do
-                (when (and (not exceeded?) on-exceed)
-                  (on-exceed))
-                (recur retained true)))))))))
-
-(defn- destroy-process-tree!
-  [^Process proc]
-  (when proc
-    (try
-      (doseq [^java.lang.ProcessHandle child (.toList (.descendants proc))]
-        (try
-          (.destroyForcibly child)
-          (catch Exception _ nil)))
-      (catch Exception _ nil))
-    (try
-      (.destroyForcibly proc)
-      (catch Exception _ nil))))
-
-(defn- destroy-and-cancel!
-  [^Process proc futures]
-  (destroy-process-tree! proc)
-  (doseq [f futures]
-    (when f
-      (future-cancel f))))
+   (when-let [cfg (shell-proc/load-user-config cfg-path)]
+     (let [cmd (get-in cfg [:synthesis :cmd])]
+       (when (sequential? cmd)
+         (vec cmd))))))
 
 (defn make-runner
   "Creates a pure-interface synthesizer runner function
@@ -132,12 +59,7 @@
                                   (:max_stdout_bytes synth-cfg)
                                   (:max_file_bytes (defaults/section :limits))
                                   16777216))
-         eff-env (or env-map (into {} (System/getenv)))
-         scrubbed-env (into {}
-                            (keep (fn [k]
-                                    (when-let [v (get eff-env k)]
-                                      [k v])))
-                            env-allowlist)]
+         scrubbed-env (shell-proc/scrub-env env-allowlist env-map)]
      (fn [payload]
        (result/bind
         (validate-argv argv)
@@ -152,18 +74,18 @@
                     stdout-exceeded (volatile! false)
                     stdout-f (future
                                (try
-                                 (read-bounded-drain (proc/stdout proc)
-                                                     eff-max-stdout
-                                                     (fn []
-                                                       (vreset! stdout-exceeded true)
-                                                       (destroy-process-tree! proc)))
+                                 (shell-proc/read-bounded-drain (proc/stdout proc)
+                                                                eff-max-stdout
+                                                                (fn []
+                                                                  (vreset! stdout-exceeded true)
+                                                                  (shell-proc/destroy-process-tree! proc)))
                                  (catch IOException _
                                    {:bytes (byte-array 0)
                                     :exceeded? @stdout-exceeded
                                     :io-error? (not @stdout-exceeded)})))
                     stderr-f (future
                                (try
-                                 (read-bounded-drain (proc/stderr proc) 65536 nil)
+                                 (shell-proc/read-bounded-drain (proc/stderr proc) 65536 nil)
                                  (catch IOException _
                                    {:bytes (byte-array 0) :exceeded? false})))
                     stdin-f (future
@@ -176,7 +98,7 @@
                     exit-code (deref (proc/exit-ref proc) eff-timeout-ms ::timeout)]
                 (if (= ::timeout exit-code)
                   (do
-                    (destroy-and-cancel! proc [stdin-f stdout-f stderr-f])
+                    (shell-proc/destroy-and-cancel! proc [stdin-f stdout-f stderr-f])
                     (deref (proc/exit-ref proc) 2000 nil)
                     (result/err :synth/timeout
                                 (str "Synthesizer command exceeded timeout (" eff-timeout-ms " ms)")))
@@ -192,7 +114,7 @@
 
                       (= ::drain-timeout stdout-res)
                       (do
-                        (destroy-and-cancel! proc [stdin-f stdout-f stderr-f])
+                        (shell-proc/destroy-and-cancel! proc [stdin-f stdout-f stderr-f])
                         (result/err :synth/timeout
                                     "Synthesizer stdout did not close before drain timeout"))
 
@@ -215,7 +137,7 @@
                             (str "Failed to start synthesizer command: " (.getMessage ex))))
               (finally
                 (when-not @finished-ok?
-                  (destroy-and-cancel! @proc-ref @futures-ref)))))))))))
+                  (shell-proc/destroy-and-cancel! @proc-ref @futures-ref)))))))))))
 
 (defn parse-user-config-string
   "Helper parsing user-level synthesizer config YAML strictly via `citena.yaml`."

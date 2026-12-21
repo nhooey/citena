@@ -31,6 +31,9 @@ limits:
   max_ignore_span_chars: 128
   max_recovery_candidates: 5
   max_yaml_code_points: 3145728
+parser_worker:
+  max_frame_bytes: 33554432
+  timeout_seconds: 30
 privacy:
   redacted_excerpt_placeholder: "[redacted-excerpt]"
   redacted_path_placeholder: "[redacted-local-file]"

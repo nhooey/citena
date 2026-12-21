@@ -6,18 +6,20 @@
   respects `citena.privacy` redaction unless `:show-private true`, and performs
   zero implicit filesystem, clock, or network I/O."
   (:require
-   [cheshire.core :as json]
    [citena.anchor :as anchor]
    [citena.compose :as compose]
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.emit :as emit]
    [citena.emit.provenance :as emit-prov]
+   [citena.frontend :as frontend]
+   [citena.frontends.manifests :as manifests]
    [citena.frontends.yaml-tree :as yaml-tree]
    [citena.graph :as graph]
    [citena.ir :as ir]
    [citena.ledger :as ledger]
    [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.pin :as pin]
    [citena.privacy :as privacy]
    [citena.recovery :as recovery]
@@ -25,7 +27,6 @@
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
    [citena.synth :as synth]
-   [citena.yaml :as yaml]
    [medley.core :as medley])
   (:import
    (clojure.lang RestFn)
@@ -34,25 +35,15 @@
 (def ^:private ir-citation-only-keys
   [:id :citation_id :quote])
 
-(defn- parse-yaml-string
-  [s path]
-  (result/map-error-path (yaml/parse-string s) path))
-
-(defn- parse-json-string
-  [s path]
-  (if-not (string? s)
-    (result/err :api/invalid-json "JSON input must be a string" path)
-    (try
-      (result/ok (json/parse-string s))
-      (catch Exception ex
-        (result/err :api/invalid-json
-                    (str "Failed to parse JSON: " (.getMessage ex))
-                    path)))))
+(defn- resolve-parsers
+  [opts]
+  (parser/resolve-parsers opts))
 
 (defn- resolve-parser
   [opts]
   (or (:markdown-adapter opts)
       (:parser opts)
+      (get-in opts [:parsers :markdown])
       (commonmark/parser)))
 
 (defn- resolve-show-private
@@ -134,39 +125,6 @@
                (:source-store opts))
     :else {}))
 
-(defn- load-schema-artifact
-  [raw-project {:keys [text-key text-present-fn parser-fn map-keys schema-key path nil-value reject-nil-from-text?]
-                :or {text-present-fn contains?
-                     nil-value nil
-                     reject-nil-from-text? false}}]
-  (let [has-text? (text-present-fn raw-project text-key)
-        raw-res (if has-text?
-                  (parser-fn (get raw-project text-key) path)
-                  (result/ok (first (remove nil? (map #(get raw-project %) map-keys)))))]
-    (result/let-ok [raw raw-res]
-      (if (and (nil? raw) (not (and reject-nil-from-text? has-text?)))
-        (result/ok nil-value)
-        (let [decoded (schema/decode schema-key raw)]
-          (result/map-error-path (schema/validate schema-key decoded) path))))))
-
-(defn- load-sources
-  [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :sources-yaml
-                         :parser-fn parse-yaml-string
-                         :map-keys [:sources]
-                         :schema-key :citena/SourcesCatalog
-                         :path [:sources]}))
-
-(defn- load-citations-manifest
-  [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :citations-yaml
-                         :parser-fn parse-yaml-string
-                         :map-keys [:citations]
-                         :schema-key :citena/CitationsManifest
-                         :path [:citations]}))
-
 (defn- load-ir-document
   [raw-project {:keys [leaf-handlers extension-keys known-refs] :as opts}]
   (let [parser (resolve-parser opts)
@@ -199,76 +157,6 @@
 
       :else
       (result/ok nil))))
-
-(defn- load-ledgers
-  [raw-project opts]
-  (let [ledger-detail-schemas (:ledger-detail-schemas opts)
-        registry (resolve-registry opts)
-        as-of (:as-of opts)
-        raw-entries (cond
-                      (seq (:ledgers-yaml raw-project))
-                      (map-indexed (fn [i s]
-                                     (parse-yaml-string s [:ledgers i]))
-                                   (:ledgers-yaml raw-project))
-
-                      (vector? (:ledgers raw-project))
-                      (map result/ok (:ledgers raw-project))
-
-                      (some? (:ledger raw-project))
-                      [(result/ok (:ledger raw-project))]
-
-                      :else
-                      [])]
-    (result/collect
-     (map-indexed
-      (fn [idx res]
-        (result/bind
-         res
-         (fn [raw]
-           (let [decoded (schema/decode :citena/Ledger raw {:registry registry})]
-             (result/map-error-path
-              (ledger/validate-ledger decoded
-                                      {:ledger-detail-schemas ledger-detail-schemas
-                                       :registry registry
-                                       :as-of as-of})
-              [:ledgers idx])))))
-      raw-entries))))
-
-(defn- load-synth-lock
-  [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :synth-lock-json
-                         :text-present-fn #(some? (get %1 %2))
-                         :parser-fn parse-json-string
-                         :map-keys [:synth-lock :synth_lock]
-                         :schema-key :citena/SynthLock
-                         :path [:synth-lock]}))
-
-(defn- validate-watch-globs
-  [entries]
-  (let [errs (into []
-                   (mapcat (fn [[entry-idx entry]]
-                             (keep-indexed
-                              (fn [pat-idx pat]
-                                (first (result/errors-at (drift/validate-glob-pattern pat)
-                                                         [:watch entry-idx :patterns pat-idx])))
-                              (:patterns entry))))
-                   (map-indexed vector entries))]
-    (if (seq errs)
-      (result/errors errs)
-      (result/ok entries))))
-
-(defn- load-watch
-  [raw-project]
-  (result/let-ok [valid (load-schema-artifact raw-project
-                                              {:text-key :watch-yaml
-                                               :parser-fn parse-yaml-string
-                                               :map-keys [:watch]
-                                               :schema-key :citena/WatchDocument
-                                               :path [:watch]
-                                               :nil-value []
-                                               :reject-nil-from-text? true})]
-    (validate-watch-globs (if (map? valid) (:watch valid) valid))))
 
 (defn- subtree-has-citations?
   [node]
@@ -373,12 +261,57 @@
                           (ir/flatten-nodes ir-doc)))]
     (vec (concat from-manifest from-ir))))
 
+(def ^:private frontend-output-keys
+  [:works :sources :witnesses :citations :ir :ledgers :watch])
+
+(defn- resolve-frontend-input
+  [raw-project config opts]
+  (let [raw-files (or (:raw-files raw-project) (:raw-files opts))
+        requested-fe (or (:frontend opts) (:frontend raw-project))]
+    (cond
+      (some? raw-files)
+      (result/map-ok
+       (frontend/lower-raw-files
+        raw-files
+        (medley/assoc-some {:config config
+                            :parsers (resolve-parsers opts)
+                            :parser (resolve-parser opts)
+                            :registry (resolve-registry opts)}
+                           :frontend requested-fe
+                           :frontends (:frontends opts)
+                           :leaf-handlers (:leaf-handlers opts)
+                           :extension-keys (:extension-keys opts)
+                           :known-refs (:known-refs opts)
+                           :ledger-detail-schemas (:ledger-detail-schemas opts)
+                           :as-of (:as-of opts)))
+       (fn [{:keys [frontend-id lowered]}]
+         {:frontend-id frontend-id
+          :project (merge (select-keys lowered frontend-output-keys)
+                          (select-keys raw-project [:defaults :synth-lock :synth_lock :synth-lock-json]))}))
+
+      (some? requested-fe)
+      (result/map-ok
+       (frontend/lookup-frontend (frontend/resolve-frontends opts) requested-fe)
+       (fn [fe]
+         (let [fid (frontend/frontend-id fe)
+               proj (if (= :manifests fid)
+                      (dissoc raw-project :document :document-yaml :ir)
+                      raw-project)]
+           {:frontend-id fid
+            :project proj})))
+
+      :else
+      (result/ok {:frontend-id nil
+                  :project raw-project}))))
+
 (defn load-project
   "Validates and normalizes an in-memory project specification into a canonical
   loaded project map with zero filesystem, clock, or network I/O.
 
   Recognized `raw-project` keys (all optional):
   - `:defaults` — sparse project-level config overrides merged over shipped defaults.
+  - `:raw-files` — in-memory `{relative-path utf8-string-or-bytes}` lowered through `citena.frontend`.
+  - `:frontend` — optional `citena.frontend/Frontend` instance or registered keyword id.
   - `:sources` / `:sources-yaml` — `sources.yaml` catalog.
   - `:citations` / `:citations-yaml` — standalone `citations.yaml` manifest.
   - `:document` / `:document-yaml` / `:ir` — Hybrid B tree or canonical IR document.
@@ -393,37 +326,42 @@
   ([raw-project opts]
    (if-not (map? raw-project)
      (result/err :api/invalid-project "Project must be a map")
-     (result/let-ok [[config _ sources-catalog manifest ir-doc ledgers synth-lock watch]
+     (result/let-ok [[config _]
                      (result/collect
                       [(result/bind (defaults/resolve-config (:defaults raw-project))
                                     #(defaults/resolve-config % (:defaults opts)))
-                       (ir/validate-leaf-handlers (:leaf-handlers opts))
-                       (load-sources raw-project)
-                       (load-citations-manifest raw-project)
-                       (load-ir-document raw-project opts)
-                       (load-ledgers raw-project opts)
-                       (load-synth-lock raw-project)
-                       (load-watch raw-project)])
+                       (ir/validate-leaf-handlers (:leaf-handlers opts))])
+                     {:keys [frontend-id project]} (resolve-frontend-input raw-project config opts)
+                     [sources-catalog manifest ir-doc ledgers synth-lock watch]
+                     (result/collect
+                      [(manifests/load-sources project)
+                       (manifests/load-citations-manifest project)
+                       (load-ir-document project opts)
+                       (manifests/load-ledgers project opts)
+                       (manifests/load-synth-lock project)
+                       (manifests/load-watch project)])
                      :let [strict? (resolve-strict? config opts)]
-                     graph-map (build-project-graph raw-project config sources-catalog manifest ir-doc synth-lock)
+                     graph-map (build-project-graph project config sources-catalog manifest ir-doc synth-lock)
                      validated-graph (graph/validate-graph graph-map {:strict? strict?})]
        (result/ok
-        {::loaded? true
-         ::strict? strict?
-         ::project-defaults (:defaults raw-project)
-         :config config
-         :sources-catalog sources-catalog
-         :profiles (:profiles validated-graph)
-         :works (:works validated-graph)
-         :sources (:sources validated-graph)
-         :witnesses (:witnesses validated-graph)
-         :citations-manifest manifest
-         :ir ir-doc
-         :ledgers ledgers
-         :synth-lock synth-lock
-         :watch watch
-         :graph validated-graph
-         :all-citations (collect-all-citations manifest ir-doc)})))))
+        (medley/assoc-some
+         {::loaded? true
+          ::strict? strict?
+          ::project-defaults (:defaults raw-project)
+          :config config
+          :sources-catalog sources-catalog
+          :profiles (:profiles validated-graph)
+          :works (:works validated-graph)
+          :sources (:sources validated-graph)
+          :witnesses (:witnesses validated-graph)
+          :citations-manifest manifest
+          :ir ir-doc
+          :ledgers ledgers
+          :synth-lock synth-lock
+          :watch watch
+          :graph validated-graph
+          :all-citations (collect-all-citations manifest ir-doc)}
+         :frontend-id frontend-id))))))
 
 (defn- scrub-for-project
   [proj data show-private]
@@ -448,6 +386,9 @@
              (true? (::loaded? project))
              (not strict-escalation?)
              (nil? (:defaults opts))
+             (nil? (:raw-files opts))
+             (nil? (:frontend opts))
+             (nil? (:frontends opts))
              (nil? (:leaf-handlers opts))
              (nil? (:extension-keys opts))
              (nil? (:ledger-detail-schemas opts)))
@@ -499,7 +440,7 @@
       :no-suppress? (if (some? no-suppress?) no-suppress? (boolean (:no-suppress? opts)))
       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
       :show-private (if (some? show-private) show-private (resolve-show-private config opts))
-      :parser (resolve-parser opts)})))
+      :parsers (resolve-parsers opts)})))
 
 (def ^:private empty-synth-result
   {:fresh? true
@@ -555,7 +496,7 @@
      (fn [proj]
        (let [config (:config proj)
              show-private (resolve-show-private config opts)
-             parser (resolve-parser opts)
+             parsers (resolve-parsers opts)
              store (adapt-source-store (:source-store opts))
              sources (:sources proj)
              max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
@@ -621,7 +562,7 @@
                                                         :span (:span overlay)}
                                                        :output_scope (:output_scope overlay)
                                                        :pinned_quote (:pinned_text cit))
-                                    (medley/assoc-some {:parser parser
+                                    (medley/assoc-some {:parsers parsers
                                                         :show-private show-private
                                                         :effective-policy (:effective_policy overlay)
                                                         :max-ignore-span-chars max-ignore-span-chars}
@@ -661,7 +602,7 @@
       with-explicit)))
 
 (defn- resolve-transclude-excerpts
-  [proj store parser base-excerpts lenient?]
+  [proj store parsers base-excerpts lenient?]
   (let [sources (:sources proj)
         max-ignore-span-chars (get-in (:config proj) [:limits :max_ignore_span_chars])
         overlay-opts {:profiles (:profiles proj)
@@ -689,7 +630,7 @@
                               (let [anchor-res (anchor/resolve-anchor
                                                 raw
                                                 (select-keys overlay [:output_scope :container :span])
-                                                (cond-> {:parser parser
+                                                (cond-> {:parsers parsers
                                                          :max-ignore-span-chars max-ignore-span-chars}
                                                   (seq (get-in overlay [:effective_policy :ignore_spans]))
                                                   (assoc :ignore-spans (get-in overlay [:effective_policy :ignore_spans]))))]
@@ -727,9 +668,10 @@
      (result/err :api/missing-ir "Project has no :ir or :document to compose")
      (let [config (:config proj)
            parser (resolve-parser opts)
+           parsers (resolve-parsers opts)
            store (adapt-source-store (:source-store opts))
            show-private (resolve-show-private config opts)]
-       (result/let-ok [excerpts (resolve-transclude-excerpts proj store parser (:excerpts opts) lenient-excerpts?)
+       (result/let-ok [excerpts (resolve-transclude-excerpts proj store parsers (:excerpts opts) lenient-excerpts?)
                        :let [base-opts {:excerpts excerpts
                                         :leaf-handlers (or (:leaf-handlers opts) {})
                                         :extension-keys (:extension-keys opts)
@@ -1028,7 +970,7 @@
   ([consumer-schema opts]
    (let [parsed-res (cond
                       (map? consumer-schema) (result/ok consumer-schema)
-                      (string? consumer-schema) (parse-json-string consumer-schema [:input])
+                      (string? consumer-schema) (manifests/parse-json-string consumer-schema [:input])
                       :else (result/err :schema/invalid-input
                                         "Consumer schema must be a JSON object map or JSON string"
                                         [:input]))]
@@ -1048,7 +990,7 @@
   ([doc-input]
    (inspect-source doc-input {}))
   ([doc-input opts]
-   (pin/inspect-source doc-input (assoc opts :parser (resolve-parser opts)))))
+   (pin/inspect-source doc-input (assoc opts :parsers (resolve-parsers opts)))))
 
 (defn pin
   "Deterministically pins a single unambiguous citation against offline UTF-8
@@ -1062,7 +1004,7 @@
   ([doc-input spec]
    (pin doc-input spec {}))
   ([doc-input spec opts]
-   (pin/pin doc-input spec (assoc opts :parser (resolve-parser opts)))))
+   (pin/pin doc-input spec (assoc opts :parsers (resolve-parsers opts)))))
 
 (defn check-snapshot
   "Evaluates offline candidate UTF-8 bytes (`candidate-input`) for
@@ -1091,6 +1033,6 @@
                                       :max-file-bytes (get-in config [:limits :max_file_bytes])
                                       :max-ast-nodes (get-in config [:limits :max_ast_nodes])
                                       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-                                      :parser (resolve-parser opts)}
+                                      :parsers (resolve-parsers opts)}
                                      :path (:path opts)))]
          (result/map-ok res #(scrub-for-project proj % show-private)))))))

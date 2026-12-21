@@ -9,7 +9,7 @@
    [citena.anchor :as anchor]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
-   [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
@@ -62,6 +62,17 @@
    :markdown/file-too-large :invalid-anchor
    :markdown/invalid-utf8 :missing-file
    :markdown/invalid-input :invalid-anchor
+   :json/invalid-json :invalid-anchor
+   :json/invalid-utf8 :missing-file
+   :json/invalid-input :invalid-anchor
+   :json/file-too-large :invalid-anchor
+   :json/ast-too-large :invalid-anchor
+   :parser/unsupported-format :invalid-anchor
+   :parser/invalid-parser :invalid-anchor
+   :parser/worker-timeout :invalid-anchor
+   :parser/worker-failed :invalid-anchor
+   :parser/frame-too-large :invalid-anchor
+   :parser/untrusted-command :invalid-anchor
    :scope/missing-border :missing-span
    :scope/ambiguous-border :ambiguous-span
    :scope/border-mismatch :border-mismatch
@@ -141,7 +152,7 @@
       :profiles catalog-profiles
       :base-profiles base-profiles
       :all-profiles all-profiles
-      :parser (or (:parser opts) (commonmark/parser))})))
+      :parsers (parser/resolve-parsers opts)})))
 
 (defn merge-source-overlay
   "Resolves a citation map against an optional `sources` catalog map
@@ -612,7 +623,7 @@
                                (err-result->drift-item common whole-file? hashes rendered-doc-res
                                                        :span redact? opts
                                                        :observed-hashes file-observed)]
-                              (let [span-opts (cond-> {:parser (:parser opts)}
+                              (let [span-opts (cond-> {:parsers (:parsers opts)}
                                                 (and (nil? container-node) (not has-output-scope?) (= :raw_markdown match-mode))
                                                 (assoc :decoded-text (:value decoded-res))
                                                 (some? rendered-doc-res)
@@ -714,7 +725,7 @@
    (evaluate-citation citation sources-map source-store {}))
   ([citation sources-map source-store opts]
    (let [resolved-opts (resolve-drift-opts opts :full)
-         cache (source-cache/new-cache (select-keys resolved-opts [:parser :max-ignore-span-chars]))
+         cache (source-cache/new-cache (select-keys resolved-opts [:parsers :max-ignore-span-chars]))
          [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
      item)))
 
@@ -917,7 +928,7 @@
    (let [resolved-opts (resolve-drift-opts opts)
          sources-map (:sources opts)
          source-store (:source-store opts)
-         init-cache (source-cache/new-cache (select-keys resolved-opts [:parser :max-ignore-span-chars]))
+         init-cache (source-cache/new-cache (select-keys resolved-opts [:parsers :max-ignore-span-chars]))
          [final-cache items]
          (reduce (fn [[cache acc] citation]
                    (let [[cache' item] (evaluate-citation-with-cache

@@ -1,10 +1,14 @@
 ---
-state: proposed
+state: implemented
 touches:
   - flake.nix
+  - dev/flake-module.nix
   - resources/META-INF/native-image/
-  - tools/gen-graal-config.clj
   - tools/build-all.clj
+  - tools/build-leyden
+  - tools/check-conformance-cli
+  - tools/gen-graal-config.clj
+  - tools/stage-leyden-jar
 ---
 
 # Multi-runtime Nix packages
@@ -22,7 +26,8 @@ No `TieredStopAtLevel=1`, `customJdk`, JDK 25 Leyden AOT cache, or GraalVM `nati
   - **`citena-custom-jdk`:** `clj-nix.lib.mkCljApp` with `customJdk.enable = true` and `customJdk.jdkBase = pinnedJdk` (`jlink`-trimmed minimal JRE closure).
   - **`citena-leyden`:** JDK 25 Project Leyden AOT cache derivation (JEP 483 / 514):
     - Installs the timestamp-normalized uberjar to `$out/share/java/citena.jar` first, then trains `-XX:AOTCacheOutput=$out/share/java/citena.aot` against that exact `$out` jar path with pinned GC/heap/tiered flags over a representative `spec/fixtures/` `verify` run so runtime paths match byte-for-byte.
-    - Launches with `-XX:AOTCache=$out/share/java/citena.aot` using identical JVM flags, verified under `-XX:AOTMode=on` in `checks.<system>` (failing loudly on cache invalidation) and tested for reproducibility with `nix build --check`.
+    - Launches with `-XX:AOTCache=$out/share/java/citena.aot` using identical JVM flags and is verified under `-XX:AOTMode=on` in `checks.<system>` (failing loudly on cache invalidation).
+    - Upstream caveat: OpenJDK 25.0.5.1 HotSpot's `early_serialized_data` table still exhibits macOS ASLR pointer-order variance during `AOTMode=create`, so bit-for-bit `nix build --rebuild` cannot be guaranteed on `aarch64-darwin` even though `citena.aotconf` is deterministic and `$out` self-references are eliminated.
   - **`citena-graal` (platform-gated):** `clj-nix.lib.mkCljApp` with `nativeImage.enable = true`, exposed only when `!(stdenv.hostPlatform.isDarwin && stdenv.hostPlatform.isx86_64)` because GraalVM 25 dropped Intel macOS; consumes `resources/META-INF/native-image/` generated mechanically via the official GraalVM tracing agent (`tools/gen-graal-config.clj` exercising `spec/fixtures/` plus error, `recover`, `pairs`, and `synth` paths).
 - Each supported variant is wired into an explicit `checks.<system>.conformance-<variant>` derivation invoking `test/citena/conformance_test.clj --bin ${pkg}/bin/citena` (no ambient environment variables).
 - `devshells.default` exposes a sorted `build` command category (`build-jvm`, `build-tiered1`, `build-custom-jdk`, `build-leyden`, `build-graal`, `build-all`, `gen-graal-config`) invoking `nix build` / `tools/` scripts without adding compiled packages to the devshell closure.

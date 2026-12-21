@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+jar_path="${citenaLeydenJar}/share/java/citena.jar"
+mkdir -p "${out}/bin" "${out}/share/java"
+ln -s "${jar_path}" "${out}/share/java/citena.jar"
+
+# Pin GC, heap bounds, uncompressed oops, compact object headers, single-core
+# ergonomics, and `-XX:-AOTClassLinking` so training and runtime flags match
+# byte-for-byte under `-XX:AOTMode=on`.
+# Recording with `-Xint` against the separate `@1`-normalized store jar
+# (`${citenaLeydenJar}/share/java/citena.jar`) yields a deterministic
+# `citena.aotconf` and eliminates `$out` self-references (avoiding macOS
+# `--rebuild` store-path rewriting that would invalidate HotSpot's `ro` CRC32).
+# Caveat: OpenJDK 25.0.5.1 HotSpot's C++ `early_serialized_data` table still
+# exhibits macOS ASLR pointer-order variance during `AOTMode=create`, so
+# bit-for-bit `nix build --rebuild` cannot be guaranteed on `aarch64-darwin`.
+common_jvm_opts=(
+  -XX:+UseSerialGC
+  -Xms256m
+  -Xmx256m
+  -XX:-UseCompressedOops
+  -XX:+UseCompactObjectHeaders
+  -XX:ActiveProcessorCount=1
+  -XX:-AOTClassLinking
+  -XX:+DisableAttachMechanism
+  -XX:-UsePerfData
+)
+
+export HOME="/homeless-shelter"
+cd "${TMPDIR}"
+
+env -i \
+  HOME="/homeless-shelter" \
+  LANG="C.UTF-8" \
+  LC_ALL="C.UTF-8" \
+  TZ="UTC" \
+  "${pinnedJdk}/bin/java" \
+  "${common_jvm_opts[@]}" \
+  -Xint \
+  -Duser.home="/homeless-shelter" \
+  -Duser.dir="/homeless-shelter" \
+  -Djava.io.tmpdir="/tmp" \
+  -XX:AOTMode=record \
+  -XX:AOTConfiguration="citena.aotconf" \
+  -jar "${jar_path}" \
+  verify \
+  --project "${trainingFixture}" \
+  --source "${trainingSourceSpec}" \
+  --format json >/dev/null
+
+env -i \
+  HOME="/homeless-shelter" \
+  LANG="C.UTF-8" \
+  LC_ALL="C.UTF-8" \
+  TZ="UTC" \
+  "${pinnedJdk}/bin/java" \
+  "${common_jvm_opts[@]}" \
+  -Xint \
+  -Duser.home="/homeless-shelter" \
+  -Duser.dir="/homeless-shelter" \
+  -Djava.io.tmpdir="/tmp" \
+  -XX:AOTMode=create \
+  -XX:AOTConfiguration="citena.aotconf" \
+  -XX:AOTCache="citena.aot" \
+  -jar "${jar_path}" >/dev/null
+
+mv "${TMPDIR}/citena.aot" "${out}/share/java/citena.aot"
+chmod 0644 "${out}/share/java/citena.aot"
+
+cat > "${out}/bin/citena" <<EOF
+#!${runtimeShell}
+exec "${pinnedJdk}/bin/java" \\
+  -XX:+UseSerialGC \\
+  -Xms256m \\
+  -Xmx256m \\
+  -XX:-UseCompressedOops \\
+  -XX:+UseCompactObjectHeaders \\
+  -XX:ActiveProcessorCount=1 \\
+  -XX:-AOTClassLinking \\
+  -XX:+DisableAttachMechanism \\
+  -XX:-UsePerfData \\
+  -XX:AOTCache="${out}/share/java/citena.aot" \\
+  -XX:AOTMode=on \\
+  -jar "${jar_path}" "\$@"
+EOF
+chmod 0755 "${out}/bin/citena"

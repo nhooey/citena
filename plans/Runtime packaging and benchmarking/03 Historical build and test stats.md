@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: approved
 needs:
   - startup-and-build-benchmarking
 touches:

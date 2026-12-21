@@ -403,3 +403,4 @@
 0build.checks.clj-kondo.duration_s1797816167.0258552.1982
 0build.checks.conformance-graal.duration_s1797816168.0393515.7207
 0build.checks.conformance-custom-jdk.duration_s1797816169.48034855.7933
+0build.checks.conformance-jvm.duration_s1797816170.92750950.1162

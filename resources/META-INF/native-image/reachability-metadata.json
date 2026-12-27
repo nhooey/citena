@@ -989,6 +989,8 @@
   }, {
     "glob" : "citena/privacy__init.class"
   }, {
+    "glob" : "citena/providers.yaml"
+  }, {
     "glob" : "citena/rationale.clj"
   }, {
     "glob" : "citena/rationale__init.class"
@@ -1000,6 +1002,8 @@
     "glob" : "citena/result.clj"
   }, {
     "glob" : "citena/result__init.class"
+  }, {
+    "glob" : "citena/routes.yaml"
   }, {
     "glob" : "citena/schema.clj"
   }, {

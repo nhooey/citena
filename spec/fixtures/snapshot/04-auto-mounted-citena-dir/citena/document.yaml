@@ -1,0 +1,11 @@
+schema_version: 1
+id: auto-mounted-demo
+nodes:
+  - id: r1
+    kind: prose
+    verification_status: verified
+    citations:
+      - id: g1
+        source_id: web-guide
+        mode: cite
+    body: "Rule: {{ref:g1}}."

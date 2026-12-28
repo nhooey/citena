@@ -602,8 +602,8 @@
                                                          :notes (:notes spec))]
                        valid-citation (schema/validate :citena/Citation citation)]
          (let [verify-sources (if (and (some? sources-map)
-                                       (some? (get-in sources-map [source-id :witness :snapshot_sha256])))
-                                (assoc-in sources-map [source-id :witness :snapshot_sha256] file-sha)
+                                       (some? (get-in sources-map [source-id :snapshot :sha256])))
+                                (assoc-in sources-map [source-id :snapshot :sha256] file-sha)
                                 sources-map)
                drift-item (drift/evaluate-citation
                            valid-citation

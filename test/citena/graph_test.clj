@@ -683,14 +683,13 @@
                                   :html_exclude_extra [".currency-toggle"]}}
         web-witness {:witness_id "w-web"
                      :kind :web_doc
-                     :url "https://example.org/spec"
-                     :snapshot_sha256 sha-a}
+                     :url "https://example.org/spec"}
         cli-witness {:witness_id "w-cli"
                      :kind :local_cli
-                     :command ["tool" "info"]
-                     :snapshot_sha256 sha-a}
+                     :command ["tool" "info"]}
         sources {"web-volatile" {:path "snapshots/spec.html"
                                  :profile "docs-pricing"
+                                 :snapshot {:sha256 sha-a}
                                  :witness web-witness}
                  "web-with-default" {:path "snapshots/spec.html"
                                      :profile "docs-site"

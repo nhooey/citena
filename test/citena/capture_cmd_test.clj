@@ -117,7 +117,7 @@
               ;; Snapshot written atomically inside out-dir with exact sha256.
               (is (bfs/exists? written-file))
               (is (= expected-sha (:snapshot_sha256 v)))
-              (is (= expected-sha (get-in v [:source_entry :witness :snapshot_sha256])))
+              (is (= expected-sha (get-in v [:source_entry :snapshot :sha256])))
               (is (= "https://github.com/org/repo/blob/main/docs/guide.md"
                      (get-in v [:source_entry :witness :presentation_url])))
               (is (result/ok? (schema/validate :citena/SourceEntry (:source_entry v)))))))
@@ -287,13 +287,14 @@
                        "sources:\n"
                        "  arch-src:\n"
                        "    path: docs/arch.md\n"
+                       "    snapshot:\n"
+                       "      sha256: \"" snap-sha "\"\n"
                        "    witness:\n"
                        "      witness_id: w-arch\n"
                        "      kind: git_file\n"
                        "      repo: https://github.com/org/repo.git\n"
                        "      rev: 0123456789abcdef\n"
-                       "      path: docs/arch.md\n"
-                       "      snapshot_sha256: \"" snap-sha "\"\n"))
+                       "      path: docs/arch.md\n"))
             (spit (str (bfs/path proj-dir "citations.yaml"))
                   (:value (yaml/emit-string {:schema_version 1 :citations [pinned]})))
             (doseq [args [["verify" "--project" proj-dir "--graph-only"]

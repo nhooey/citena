@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - snapshot-store-schema-and-offline-auto-mounting
 touches:

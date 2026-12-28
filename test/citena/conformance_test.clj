@@ -100,24 +100,35 @@
 
 (defn- load-fixture-inputs
   [^File dir case-spec]
-  (let [proj-res (fs/read-project-dir (.getPath dir) {})
-        _ (when (result/err? proj-res)
-            (throw (ex-info (str "Failed reading fixture " (.getPath dir))
-                            {:errors (:errors proj-res)})))
-        sources-dir (when-let [rel (:sources_dir case-spec)]
-                      (.getPath (io/file dir rel)))
-        mount-specs (fixture-source-specs dir case-spec)
-        store-res (if (seq mount-specs)
-                    (sources/open-source-store mount-specs
-                                               {:include-inventory? true})
-                    (result/ok {:source-store nil :inventory {}}))
-        _ (when (result/err? store-res)
-            (throw (ex-info (str "Failed opening fixture sources " (.getPath dir))
-                            {:errors (:errors store-res)})))]
-    {:raw-project (:value proj-res)
-     :sources-dir sources-dir
-     :source-store (:source-store (:value store-res))
-     :source-inventory (:inventory (:value store-res))}))
+  (if (:auto_discover case-spec)
+    (let [loaded-res (fs/load-project-dir nil {:base-dir (.getPath dir) :include-inventory? true})
+          _ (when (result/err? loaded-res)
+              (throw (ex-info (str "Failed auto-discovering fixture " (.getPath dir))
+                              {:errors (:errors loaded-res)})))
+          {:keys [project raw-project source-store source-inventory]} (:value loaded-res)]
+      {:raw-project project
+       :raw-project-map raw-project
+       :sources-dir nil
+       :source-store source-store
+       :source-inventory source-inventory})
+    (let [proj-res (fs/read-project-dir (.getPath dir) {})
+          _ (when (result/err? proj-res)
+              (throw (ex-info (str "Failed reading fixture " (.getPath dir))
+                              {:errors (:errors proj-res)})))
+          sources-dir (when-let [rel (:sources_dir case-spec)]
+                        (.getPath (io/file dir rel)))
+          mount-specs (fixture-source-specs dir case-spec)
+          store-res (if (seq mount-specs)
+                      (sources/open-source-store mount-specs
+                                                 {:include-inventory? true})
+                      (result/ok {:source-store nil :inventory {}}))
+          _ (when (result/err? store-res)
+              (throw (ex-info (str "Failed opening fixture sources " (.getPath dir))
+                              {:errors (:errors store-res)})))]
+      {:raw-project (:value proj-res)
+       :sources-dir sources-dir
+       :source-store (:source-store (:value store-res))
+       :source-inventory (:inventory (:value store-res))})))
 
 (defn- materialize-source-bytes
   [^File source-file case-spec]
@@ -511,19 +522,22 @@
       (run-in-process-fixture! dir))))
 
 (defn- exec-bin
-  [argv]
-  (let [pb (ProcessBuilder. ^List (mapv str argv))
-        proc (.start pb)
-        out-baos (ByteArrayOutputStream.)
-        err-baos (ByteArrayOutputStream.)
-        out-f (future (.transferTo (.getInputStream proc) out-baos))
-        err-f (future (.transferTo (.getErrorStream proc) err-baos))
-        code (.waitFor proc)]
-    @out-f
-    @err-f
-    {:exit code
-     :out (String. (.toByteArray out-baos) StandardCharsets/UTF_8)
-     :err (String. (.toByteArray err-baos) StandardCharsets/UTF_8)}))
+  ([argv]
+   (exec-bin argv nil))
+  ([argv ^File cwd]
+   (let [pb (ProcessBuilder. ^List (mapv str argv))
+         _ (when cwd (.directory pb cwd))
+         proc (.start pb)
+         out-baos (ByteArrayOutputStream.)
+         err-baos (ByteArrayOutputStream.)
+         out-f (future (.transferTo (.getInputStream proc) out-baos))
+         err-f (future (.transferTo (.getErrorStream proc) err-baos))
+         code (.waitFor proc)]
+     @out-f
+     @err-f
+     {:exit code
+      :out (String. (.toByteArray out-baos) StandardCharsets/UTF_8)
+      :err (String. (.toByteArray err-baos) StandardCharsets/UTF_8)})))
 
 (defn- delete-tree!
   [^File root]
@@ -544,13 +558,16 @@
                                  (fixture-source-specs dir case-spec)))]
     (case (:kind case-spec)
       "verify"
-      (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
+      (let [auto? (boolean (:auto_discover case-spec))
+            base-args (concat [bin-path "verify"]
+                              (when-not auto? ["--project" (.getPath dir)])
+                              ["--format" "json"]
                               source-args
                               (when (:graph_only case-spec) ["--graph-only"])
                               (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
                               (when (:strict case-spec) ["--strict"])
                               (when (:full_audit case-spec) ["--full-audit"]))
-            res (exec-bin base-args)
+            res (exec-bin base-args (when auto? dir))
             parsed (json/parse-string (:out res) true)]
         (assert-eq! (str "CLI verify exit mismatch in " label)
                     (:expected_exit case-spec)

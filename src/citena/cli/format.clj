@@ -438,6 +438,39 @@
                ": " (name (:status item))
                " [" (name (:reason item)) "]\n")))))
 
+(defn human-snapshot-fetch
+  "Renders a human-readable `snapshot fetch` result."
+  [res]
+  (str "snapshot fetch: " (:source_id res)
+       " (" (name (:action res)) ", mode=" (name (:mode res)) ")\n"
+       "path: " (:path res) "\n"
+       "snapshots_dir: " (:snapshots_dir res) "\n"
+       "sha256: " (:sha256 res) "\n"
+       (when-let [prev (:previous_sha256 res)]
+         (str "previous_sha256: " prev "\n"))
+       (when-let [up (:upstream_sha256 res)]
+         (str "upstream_sha256: " up "\n"))))
+
+(defn human-snapshot-refresh
+  "Renders a human-readable `snapshot refresh` report."
+  [report]
+  (let [s (:summary report)]
+    (str "snapshot refresh: total=" (:total s 0)
+         " written=" (:written s 0)
+         " unchanged=" (:unchanged s 0)
+         " skipped=" (:skipped s 0) "\n"
+         (string/join
+          ""
+          (for [item (:results report)]
+            (str "  - " (:source_id item)
+                 " (" (:path item) "): "
+                 (name (:verdict item))
+                 " -> " (name (:action item))
+                 " [" (:sha256 item) "]"
+                 (when-let [up (:upstream_sha256 item)]
+                   (str " upstream=" up))
+                 "\n"))))))
+
 (defn human-route
   "Renders a human-readable `route` resolution result."
   [m]

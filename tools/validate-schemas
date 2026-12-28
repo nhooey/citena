@@ -41,13 +41,20 @@ for schema_file in "${schema_files[@]}"; do
   fi
   check-jsonschema --schemafile "${schema_file}" "${valid_file}"
 
-  invalid_file="${fixtures_dir}/${schema_name}.invalid.yaml"
-  if [ ! -f "${invalid_file}" ]; then
-    printf 'Missing invalid YAML fixture: %s\n' "${invalid_file}" >&2
+  invalid_files=("${fixtures_dir}/${schema_name}.invalid"*.yaml)
+  if [ "${#invalid_files[@]}" -eq 0 ]; then
+    printf 'Missing invalid YAML fixture: %s\n' "${fixtures_dir}/${schema_name}.invalid.yaml" >&2
     exit 1
   fi
-  if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
-    printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
-    exit 1
-  fi
+  for invalid_file in "${invalid_files[@]}"; do
+    if check-jsonschema --schemafile "${schema_file}" "${invalid_file}" >/dev/null 2>&1; then
+      printf 'Expected invalid fixture to fail validation: %s\n' "${invalid_file}" >&2
+      exit 1
+    fi
+  done
 done
+
+if jq -e '[recurse | objects | select(has("snapshot_sha256"))] | length > 0' "${schemas_dir}/sources.schema.json" >/dev/null; then
+  printf 'Found forbidden legacy snapshot_sha256 property in sources.schema.json\n' >&2
+  exit 1
+fi

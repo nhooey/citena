@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - 01 Architecture and contract cleanup/goal
   - standard-citena-directory-convention

@@ -19,6 +19,8 @@
    [citena.schema :as schema]
    [citena.shell.fs :as fs]
    [citena.shell.proc :as shell-proc]
+   [citena.shell.sources :as sources]
+   [citena.snapshot :as snapshot]
    [citena.utf8 :as utf8]
    [clojure.java.process :as proc]
    [clojure.string :as string]
@@ -34,10 +36,6 @@
 (def protocol-version
   "Out-of-band capture plugin stdin/stdout JSON wire protocol version."
   1)
-
-(def ^:private snapshot-sha-witness-kinds
-  #{:git_file :github_issue :github_pr :github_pr_comment
-    :ci_run :experiment :web_doc :local_cli})
 
 (def ^:private etag-witness-kinds
   #{:github_issue :github_pr :github_pr_comment :web_doc})
@@ -320,9 +318,6 @@
         (cond-> (medley/assoc-some kw-witness
                                    :provider provider-id
                                    :presentation_url pres-url)
-          (contains? snapshot-sha-witness-kinds wkind)
-          (assoc :snapshot_sha256 snapshot-sha256)
-
           (and (some? (:etag wire))
                (contains? etag-witness-kinds wkind)
                (nil? (:etag kw-witness)))
@@ -337,7 +332,10 @@
                (nil? (:attestation kw-witness)))
           (assoc :attestation (:attestation wire)))
         raw-entry {:path norm-rel
-                   :witness enriched-witness}
+                   :witness enriched-witness
+                   :snapshot {:path norm-rel
+                              :sha256 snapshot-sha256
+                              :mode :verbatim}}
         decoded (schema/decode :citena/SourceEntry raw-entry)]
     (result/map-error-path (schema/validate :citena/SourceEntry decoded) [:source_entry])))
 
@@ -420,3 +418,132 @@
                     :route display-route
                     :source_entry source-entry
                     :bytes payload-bytes})))))
+
+(defn- witness-fetch-url
+  [witness]
+  (when (map? witness)
+    (or (:url witness)
+        (:presentation_url witness)
+        (:api_url witness)
+        (case (:kind witness)
+          :github_issue (when (and (:repo witness) (:number witness))
+                          (str "https://github.com/" (:repo witness) "/issues/" (:number witness)))
+          :github_pr (when (and (:repo witness) (:number witness))
+                       (str "https://github.com/" (:repo witness) "/pull/" (:number witness)))
+          :github_pr_comment (when (and (:repo witness) (:number witness) (:comment_id witness))
+                               (str "https://github.com/" (:repo witness) "/pull/" (:number witness)
+                                    "#issuecomment-" (:comment_id witness)))
+          :ci_run (when (and (:repo witness) (:run_id witness))
+                    (str "https://github.com/" (:repo witness) "/actions/runs/" (:run_id witness)))
+          nil))))
+
+(defn- resolve-source-target-rel
+  [source-id source-entry wire]
+  (let [raw-rel (or (get-in source-entry [:snapshot :path])
+                    (sources/snapshot-rel-path source-id (:path source-entry) source-entry {source-id source-entry})
+                    (when-let [rp (or (:path source-entry)
+                                      (get-in source-entry [:witness :path])
+                                      (:suggested_rel_path wire))]
+                      (str source-id "/" rp)))]
+    (if (string/blank? raw-rel)
+      (result/err :capture/missing-path
+                  (str "Cannot determine snapshot path for source " source-id)
+                  [:snapshot :path])
+      (emit/normalize-relative-path raw-rel))))
+
+(defn acquire-source-bytes
+  "Acquires upstream bytes for a declared `SourceEntry` strictly through an
+  allowlisted capture plugin, slicing any declared `snapshot.excerpt` spec
+  deterministically without writing to disk."
+  [source-id source-entry opts]
+  (result/let-ok [cfg (if (some? (:project-defaults opts))
+                        (defaults/resolve-config (:project-defaults opts))
+                        (defaults/shipped-defaults))
+                  :let [witness (:witness source-entry)
+                        url (witness-fetch-url witness)]
+                  {:keys [provider-id request-payload]}
+                  (if (some? url)
+                    (result/let-ok [route-table (routes/resolve-route-table
+                                                 (medley/assoc-some {}
+                                                                    :routes (:routes opts)
+                                                                    :user-routes (:user-routes opts)
+                                                                    :project-routes (or (:project-routes opts)
+                                                                                        (get-in cfg [:routes]))))
+                                    matched (routes/match-url route-table url {:show-private true})]
+                      (let [eff-provider (or (:provider witness) (:provider matched))]
+                        (result/ok {:provider-id eff-provider
+                                    :request-payload {:protocol_version protocol-version
+                                                      :provider eff-provider
+                                                      :route_id (:route_id matched)
+                                                      :source_id source-id
+                                                      :url url
+                                                      :presentation_url (:presentation_url matched)
+                                                      :params (:params matched)
+                                                      :target (:target matched)}})))
+                    (let [eff-provider (or (:provider witness)
+                                           (some-> (:kind witness) name))]
+                      (if (string/blank? eff-provider)
+                        (result/err :capture/missing-provider
+                                    (str "Cannot determine capture provider for source " source-id)
+                                    [:witness :provider])
+                        (result/ok {:provider-id eff-provider
+                                    :request-payload {:protocol_version protocol-version
+                                                      :provider eff-provider
+                                                      :source_id source-id
+                                                      :witness witness}}))))
+                  {:keys [argv env-allowlist]} (resolve-capture-command provider-id opts)
+                  :let [cap-cfg (:capture cfg)
+                        max-file-bytes (or (:max-file-bytes opts)
+                                           (get-in cfg [:limits :max_file_bytes])
+                                           16777216)
+                        max-ast-nodes (or (:max-ast-nodes opts)
+                                          (get-in cfg [:limits :max_ast_nodes]))]
+                  wire (invoke-capture-plugin
+                        argv
+                        request-payload
+                        (medley/assoc-some {:env-allowlist env-allowlist}
+                                           :env-map (:env-map opts)
+                                           :timeout-seconds (or (:timeout-seconds opts)
+                                                                (:timeout_seconds cap-cfg))
+                                           :timeout-ms (:timeout-ms opts)
+                                           :max-stdout-bytes (or (:max-stdout-bytes opts)
+                                                                 (:max_stdout_bytes cap-cfg))))
+                  upstream-bytes (decode-payload-bytes wire max-file-bytes)
+                  snap-rel (resolve-source-target-rel source-id source-entry wire)
+                  extracted (snapshot/extract-excerpt
+                             upstream-bytes
+                             (or (:snapshot source-entry) {:mode :verbatim})
+                             (medley/assoc-some {:max-file-bytes max-file-bytes
+                                                 :max-ast-nodes max-ast-nodes}
+                                                :parsers (:parsers opts)))]
+    (result/ok {:source_id source-id
+                :provider provider-id
+                :path snap-rel
+                :mode (:mode extracted)
+                :sha256 (:sha256 extracted)
+                :upstream_sha256 (:upstream_sha256 extracted)
+                :bytes (:bytes extracted)
+                :upstream_bytes upstream-bytes
+                :previous_sha256 (get-in source-entry [:snapshot :sha256])
+                :format (keyword (:format wire))})))
+
+(defn fetch-source!
+  "Acquires a remote artifact for declared `source-id` via an allowlisted
+  capture plugin, applies any declared `snapshot.excerpt` spec, and writes the
+  resulting bytes atomically into `snapshots-root-dir`."
+  [source-id source-entry snapshots-root-dir opts]
+  (result/let-ok [acq (acquire-source-bytes source-id source-entry opts)
+                  write-res (fs/write-bytes-atomically! snapshots-root-dir {(:path acq) (:bytes acq)})]
+    (let [action (if (seq (:written write-res)) :written :unchanged)]
+      (result/ok (medley/assoc-some
+                  {:source_id source-id
+                   :provider (:provider acq)
+                   :path (:path acq)
+                   :snapshots_dir (:out-dir write-res)
+                   :mode (:mode acq)
+                   :action action
+                   :sha256 (:sha256 acq)
+                   :changed (not= (:sha256 acq) (:previous_sha256 acq))}
+                  :previous_sha256 (:previous_sha256 acq)
+                  :upstream_sha256 (when (= :excerpt (:mode acq))
+                                     (:upstream_sha256 acq)))))))

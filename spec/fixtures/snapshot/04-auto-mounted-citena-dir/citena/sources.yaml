@@ -1,0 +1,22 @@
+schema_version: 1
+sources:
+  web-guide:
+    path: guide.md
+    snapshot:
+      sha256: sha256:0ea5166312d724ce3f6b01cf93b405ea320fb4356d985954710726e80021a0ee
+      mode: verbatim
+    witness:
+      kind: web_doc
+      url: https://example.org/guide
+    container:
+      kind: heading_section
+      heading_path:
+        - guide
+    span:
+      exact: Offline auto-mounted snapshot text.
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:0ea5166312d724ce3f6b01cf93b405ea320fb4356d985954710726e80021a0ee
+      container_exact_sha256: sha256:f257cea74295a4d2c58131d349f9f376554c46b5a2087fbb9ef55a181d378efe
+      container_norm_sha256: sha256:f257cea74295a4d2c58131d349f9f376554c46b5a2087fbb9ef55a181d378efe
+      quote_sha256: sha256:db9d8a14e36e681c1057480ecca21dac146ca47d4d4793da96c81c75eac49ef4

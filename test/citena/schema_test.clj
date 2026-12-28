@@ -356,26 +356,51 @@
                 (result/ok? (schema/validate :citena/VerificationStatus status))))
 
 (deftest registry-ergonomics-schema-extensions-test
-  (testing "WebDocWitness accepts optional etag and last_modified and rejects empty strings"
+  (testing "WebDocWitness accepts optional etag and last_modified, rejects empty strings and legacy snapshot_sha256"
     (let [ok-w {:witness_id "w-web"
                 :kind :web_doc
                 :url "https://example.org/doc"
-                :snapshot_sha256 sha-a
                 :etag "\"abc-123\""
                 :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}]
       (is (result/ok? (schema/validate :citena/WebDocWitness ok-w)))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :snapshot_sha256 sha-a))))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :etag ""))))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :last_modified ""))))))
 
-  (testing "LocalCliWitness accepts optional snapshot_sha256 and stderr_sha256 and validates digest format"
+  (testing "LocalCliWitness accepts optional stderr_sha256, rejects legacy snapshot_sha256 and bad digests"
     (let [ok-w {:witness_id "w-cli"
                 :kind :local_cli
                 :command ["tool" "--version"]
-                :snapshot_sha256 sha-a
                 :stderr_sha256 sha-b}]
       (is (result/ok? (schema/validate :citena/LocalCliWitness ok-w)))
-      (is (result/err? (schema/validate :citena/LocalCliWitness (assoc ok-w :snapshot_sha256 "not-a-sha"))))
+      (is (result/err? (schema/validate :citena/LocalCliWitness (assoc ok-w :snapshot_sha256 sha-a))))
       (is (result/err? (schema/validate :citena/LocalCliWitness (assoc ok-w :stderr_sha256 "sha256:short"))))))
+
+  (testing "SourceEntry.snapshot validates path containment, digest, mode, excerpt, and rejects traversal"
+    (let [ok-snap {:path "web-doc/spec.md"
+                   :sha256 sha-a
+                   :mode :verbatim}]
+      (is (result/ok? (schema/validate :citena/SnapshotDescriptor ok-snap)))
+      (is (result/ok? (schema/validate :citena/SnapshotDescriptor {:sha256 sha-a})))
+      (is (result/ok? (schema/validate :citena/SnapshotDescriptor
+                                       {:sha256 sha-a
+                                        :mode :excerpt
+                                        :excerpt {:lines [1 10]}
+                                        :upstream_sha256 sha-b})))
+      (is (result/ok? (schema/validate :citena/SnapshotDescriptor
+                                       {:sha256 sha-a
+                                        :mode :excerpt
+                                        :excerpt {:container {:kind :heading_section
+                                                              :heading_path ["overview"]}}
+                                        :upstream_sha256 sha-b})))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor {:sha256 sha-a :mode :excerpt})))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor {:sha256 sha-a :mode :verbatim :excerpt {:lines [1 2]}})))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor {:sha256 sha-a :mode :excerpt :excerpt {:lines [5 2]}})))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor (assoc ok-snap :sha256 "not-a-sha"))))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor (assoc ok-snap :path "../escape.md"))))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor (assoc ok-snap :path "/etc/passwd"))))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor (assoc ok-snap :path "a/../b.md"))))
+      (is (result/err? (schema/validate :citena/SnapshotDescriptor (assoc ok-snap :extra true))))))
 
   (testing "DriftStatus, DriftReason, DriftSummary, and Mode include PR 1 extensions"
     (is (result/ok? (schema/validate :citena/DriftStatus :unanchored)))

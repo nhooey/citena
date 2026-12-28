@@ -15,6 +15,7 @@
    [citena.api :as api]
    [citena.cli.format :as cli-fmt]
    [citena.defaults :as defaults]
+   [citena.frontend :as frontend]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.shell.capture-cmd :as capture-cmd]
@@ -40,6 +41,11 @@
   "Returns the shipped `citena` version string from `resources/citena/VERSION`."
   []
   @cached-version)
+
+(def ^:dynamic *working-dir*
+  "Working directory used for default `./citena/` project discovery when
+  `--project` is omitted."
+  ".")
 
 (def ^:private exit-ok 0)
 (def ^:private exit-check-failed 1)
@@ -164,7 +170,7 @@
   (format-option-spec #{"human" "json" "yaml"} "yaml" "<yaml|json|human>"))
 
 (def ^:private project-config-spec
-  {:project {:ref "<dir>" :coerce :string :desc "Project directory (default .)"}
+  {:project {:ref "<dir>" :coerce :string :desc "Project directory (default ./citena/ or .)"}
    :config {:ref "<file>" :coerce :string :desc "Override citena.yaml configuration path"}})
 
 (def ^:private user-config-spec
@@ -335,20 +341,45 @@
                    :document (:document opts)
                    :ledgers (:ledger opts)
                    :lock (:lock opts)
-                   :watch (:watch opts)}]
-    (result/let-ok [raw-project (fs/read-project-dir (or (:project opts) ".") file-opts)
+                   :watch (:watch opts)}
+        has-explicit-files? (boolean (or (:config opts) (:sources opts) (:citations opts)
+                                         (:document opts) (seq (:ledger opts))
+                                         (:lock opts) (:watch opts)))]
+    (result/let-ok [_ (if-let [fe (:frontend opts)]
+                        (frontend/lookup-frontend (frontend/resolve-frontends {}) (keyword fe))
+                        (result/ok nil))
+                    project-dir (fs/discover-project-dir (:project opts)
+                                                         {:base-dir *working-dir*
+                                                          :required? true
+                                                          :has-explicit-files? has-explicit-files?})
+                    raw-project (fs/read-project-dir project-dir file-opts)
                     :let [include-inventory? (and need-inventory?
                                                   (or (contains? (:raw-files raw-project) "watch.yaml")
-                                                      (boolean (seq (:watch raw-project)))))]
-                    {:keys [source-store inventory]}
+                                                      (boolean (seq (:watch raw-project)))))
+                          snaps-dir (or (get-in raw-project [:defaults :project :snapshots_dir])
+                                        (get-in raw-project [:defaults "project" "snapshots_dir"])
+                                        (:snapshots_dir (defaults/section :project))
+                                        "snapshots")
+                          max-bytes (or (get-in raw-project [:defaults :limits :max_file_bytes])
+                                        (get-in raw-project [:defaults "limits" "max_file_bytes"]))]
+                    explicit-res
                     (if (seq (:source opts))
                       (sources/open-source-store (:source opts)
                                                  {:allowed-store-roots (:allow-store-root opts)
+                                                  :max-file-bytes max-bytes
                                                   :include-inventory? include-inventory?})
-                      (result/ok {:source-store nil :inventory {}}))]
+                      (result/ok {:source-store nil :inventory {}}))
+                    snap-res
+                    (sources/open-snapshot-store project-dir
+                                                 {:snapshots-dir snaps-dir
+                                                  :allowed-store-roots (:allow-store-root opts)
+                                                  :max-file-bytes max-bytes
+                                                  :include-inventory? false})]
       (result/ok {:raw-project raw-project
-                  :source-store source-store
-                  :source-inventory inventory}))))
+                  :project-dir project-dir
+                  :source-store (sources/compose-source-stores (:source-store explicit-res)
+                                                               (:source-store snap-res))
+                  :source-inventory (merge (:inventory snap-res) (:inventory explicit-res))}))))
 
 (defn- handle-verify
   [opts fmt]
@@ -868,12 +899,15 @@
 
 (defn- read-project-defaults-for-cli
   [opts]
-  (let [cfg-path (or (:config opts)
-                     (let [candidate (str (bfs/path (or (:project opts) ".") "citena.yaml"))]
-                       (when (bfs/exists? candidate) candidate)))]
-    (if (nil? cfg-path)
-      (result/ok nil)
-      (fs/read-yaml-file cfg-path {:key-fn keyword}))))
+  (if-let [cfg-path (:config opts)]
+    (fs/read-yaml-file cfg-path {:key-fn keyword})
+    (result/bind
+     (fs/discover-project-dir (:project opts) {:base-dir *working-dir* :required? false})
+     (fn [dir]
+       (let [candidate (str (bfs/path dir "citena.yaml"))]
+         (if (bfs/exists? candidate)
+           (fs/read-yaml-file candidate {:key-fn keyword})
+           (result/ok nil)))))))
 
 (defn- read-user-routes-and-providers-for-cli
   [opts]
@@ -1012,16 +1046,161 @@
       :err ""})
    snapshot-error-response))
 
+(defn- resolve-snapshots-root-dir
+  [project-dir raw-project]
+  (let [snaps-sub (or (get-in raw-project [:defaults :project :snapshots_dir])
+                      (get-in raw-project [:defaults "project" "snapshots_dir"])
+                      (:snapshots_dir (defaults/section :project))
+                      "snapshots")]
+    (result/map-ok
+     (sources/validate-relative-path snaps-sub)
+     #(str (bfs/path project-dir %)))))
+
+(defn- handle-snapshot-fetch
+  [opts fmt]
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project project-dir]} (load-project-and-sources opts false)
+                   loaded (api/load-project raw-project (assoc-cli-show-private {} opts))
+                   :let [sid (:source-id opts)
+                         source-entry (get (:sources loaded) sid)]
+                   _ (if (some? source-entry)
+                       (result/ok nil)
+                       (result/err :snapshot/unknown-source
+                                   (str "Unknown source_id: " sid)
+                                   [:source_id]))
+                   snaps-root (resolve-snapshots-root-dir project-dir raw-project)
+                   {:keys [user-routes user-providers user-config-path]}
+                   (read-user-routes-and-providers-for-cli opts)
+                   cli-cap-pairs (result/collect
+                                  (map capture-cmd/parse-cli-capture-cmd-spec
+                                       (or (:capture-cmd opts) [])))]
+     (with-cli-parsers opts (:defaults raw-project)
+       (fn [workers]
+         (capture-cmd/fetch-source!
+          sid
+          source-entry
+          snaps-root
+          (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
+                              :env-allowlist (vec (or (:env-allow opts) []))
+                              :show-private (boolean (:show-private opts))}
+                             :project-defaults (:defaults raw-project)
+                             :user-routes user-routes
+                             :user-providers user-providers
+                             :user-config-path user-config-path
+                             :parsers workers)))))
+   (fn [res]
+     {:exit exit-ok
+      :out (if (= "json" fmt)
+             (cli-fmt/format-json res)
+             (cli-fmt/human-snapshot-fetch res))
+      :err ""})
+   snapshot-error-response))
+
+(defn- handle-snapshot-refresh
+  [opts fmt]
+  (result->cli-response
+   fmt
+   (result/let-ok [{:keys [raw-project project-dir source-store]} (load-project-and-sources opts false)
+                   loaded (api/load-project raw-project (assoc-cli-show-private {} opts))
+                   snaps-root (resolve-snapshots-root-dir project-dir raw-project)
+                   {:keys [user-routes user-providers user-config-path]}
+                   (read-user-routes-and-providers-for-cli opts)
+                   cli-cap-pairs (result/collect
+                                  (map capture-cmd/parse-cli-capture-cmd-spec
+                                       (or (:capture-cmd opts) [])))
+                   :let [sources-map (:sources loaded)
+                         requested-sid (:source-id opts)
+                         target-ids (if (some? requested-sid)
+                                      [requested-sid]
+                                      (->> sources-map
+                                           (keep (fn [[sid entry]] (when (:snapshot entry) sid)))
+                                           sort
+                                           vec))]
+                   _ (if (and (some? requested-sid) (not (contains? sources-map requested-sid)))
+                       (result/err :snapshot/unknown-source
+                                   (str "Unknown source_id: " requested-sid)
+                                   [:source_id])
+                       (result/ok nil))]
+     (with-cli-parsers opts (:defaults raw-project)
+       (fn [workers]
+         (let [cap-opts (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
+                                            :env-allowlist (vec (or (:env-allow opts) []))
+                                            :show-private (boolean (:show-private opts))}
+                                           :project-defaults (:defaults raw-project)
+                                           :user-routes user-routes
+                                           :user-providers user-providers
+                                           :user-config-path user-config-path
+                                           :parsers workers)
+               force? (boolean (:force opts))
+               kernel-only? (boolean (:kernel-only opts))]
+           (result/map-ok
+            (result/collect
+             (map (fn [sid]
+                    (let [entry (get sources-map sid)]
+                      (result/let-ok [acq (capture-cmd/acquire-source-bytes sid entry cap-opts)
+                                      chk (api/check-snapshot
+                                           loaded
+                                           (:upstream_bytes acq)
+                                           (-> {:source-id sid
+                                                :kernel-only? kernel-only?
+                                                :source-store source-store}
+                                               (assoc-cli-show-private opts)
+                                               (medley/assoc-some :parsers workers)))
+                                      :let [verdict (:verdict chk)
+                                            should-write? (or force? (= :kernel_changed verdict))]
+                                      action (if should-write?
+                                               (result/map-ok
+                                                (fs/write-bytes-atomically! snaps-root {(:path acq) (:bytes acq)})
+                                                #(if (seq (:written %)) :written :unchanged))
+                                               (result/ok :skipped))]
+                        (result/ok (medley/assoc-some
+                                    {:source_id sid
+                                     :provider (:provider acq)
+                                     :path (:path acq)
+                                     :mode (:mode acq)
+                                     :verdict verdict
+                                     :should_update (:should_update chk)
+                                     :action action
+                                     :sha256 (:sha256 acq)
+                                     :changed (not= (:sha256 acq) (:previous_sha256 acq))}
+                                    :previous_sha256 (:previous_sha256 acq)
+                                    :upstream_sha256 (when (= :excerpt (:mode acq))
+                                                       (:upstream_sha256 acq)))))))
+                  target-ids))
+            (fn [items]
+              (let [counts (frequencies (map :action items))]
+                {:schema_version 1
+                 :snapshots_dir snaps-root
+                 :summary {:total (count items)
+                           :written (get counts :written 0)
+                           :unchanged (get counts :unchanged 0)
+                           :skipped (get counts :skipped 0)}
+                 :results (vec items)})))))))
+   (fn [report]
+     {:exit exit-ok
+      :out (if (= "json" fmt)
+             (cli-fmt/format-json report)
+             (cli-fmt/human-snapshot-refresh report))
+      :err ""})
+   snapshot-error-response))
+
 (defn- read-project-routes-for-cli
   [opts]
-  (let [cfg-path (or (:config opts)
-                     (let [candidate (str (bfs/path (or (:project opts) ".") "citena.yaml"))]
-                       (when (bfs/exists? candidate) candidate)))]
-    (if (nil? cfg-path)
-      (result/ok nil)
-      (result/bind (fs/read-yaml-file cfg-path {:key-fn keyword})
-                   (fn [raw-cfg]
-                     (result/map-ok (defaults/validate-override raw-cfg) :routes))))))
+  (result/bind
+   (if-let [cfg-path (:config opts)]
+     (result/ok cfg-path)
+     (result/map-ok
+      (fs/discover-project-dir (:project opts) {:base-dir *working-dir* :required? false})
+      (fn [dir]
+        (let [candidate (str (bfs/path dir "citena.yaml"))]
+          (when (bfs/exists? candidate) candidate)))))
+   (fn [cfg-path]
+     (if (nil? cfg-path)
+       (result/ok nil)
+       (result/bind (fs/read-yaml-file cfg-path {:key-fn keyword})
+                    (fn [raw-cfg]
+                      (result/map-ok (defaults/validate-override raw-cfg) :routes)))))))
 
 (defn- read-user-routes-for-cli
   [opts]
@@ -1124,7 +1303,7 @@
     handle-route
     :args->opts [:url])
    {:cmds ["snapshot"]
-    :doc "Evaluate offline candidate snapshots or run explicit out-of-band capture"}
+    :doc "Evaluate offline candidate snapshots or run explicit out-of-band capture, fetch, and refresh"}
    (command-entry
     ["snapshot" "check"]
     "Evaluate an offline candidate snapshot against scoped source kernels"
@@ -1154,6 +1333,28 @@
             :format yaml-format-opt})
     handle-snapshot-capture
     :args->opts [:url])
+   (command-entry
+    ["snapshot" "fetch"]
+    "Acquire a declared source snapshot via an allowlisted capture plugin into citena/snapshots/"
+    (merge project-base-spec
+           user-config-spec
+           capture-plugin-spec
+           {:source-id (non-blank-required-spec "<ID>"
+                                                "Target source_id declared in sources.yaml"
+                                                "snapshot fetch requires --source-id <ID>")})
+    handle-snapshot-fetch
+    :err-resp-fn snapshot-error-response)
+   (command-entry
+    ["snapshot" "refresh"]
+    "Re-fetch and volatility-gate one or all snapshot-backed sources into citena/snapshots/"
+    (merge project-base-spec
+           user-config-spec
+           capture-plugin-spec
+           {:source-id {:ref "<ID>" :coerce :string :desc "Optional single source_id to refresh (default: all snapshot-backed sources)"}
+            :force {:coerce :boolean :desc "Write snapshots even when verdict is identical or outer_churn_only"}
+            :kernel-only {:coerce :boolean :desc "Gate updates strictly on Level 2/3 kernel changes"}})
+    handle-snapshot-refresh
+    :err-resp-fn snapshot-error-response)
    (command-entry
     ["synth"]
     "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
@@ -1210,6 +1411,8 @@
 (def ^:private required-option-errors
   {[["snapshot" "capture"] :out]
    [:cli/missing-out "snapshot capture requires --out <dir>"]
+   [["snapshot" "fetch"] :source-id]
+   [:cli/missing-source-id "snapshot fetch requires --source-id <ID>"]
    [["schema" "bundle"] :input]
    [:cli/missing-input "schema bundle requires --input <consumer-schema.json>"]
    [["snapshot" "check"] :source-id]
@@ -1236,7 +1439,7 @@
     (let [err-msg (case dispatch
                     ["schema"] (str "Expected 'citena schema export' or 'citena schema bundle', got: "
                                     (pr-str wrong-input))
-                    ["snapshot"] (str "Expected 'citena snapshot check' or 'citena snapshot capture', got: "
+                    ["snapshot"] (str "Expected 'citena snapshot check', 'citena snapshot capture', 'citena snapshot fetch', or 'citena snapshot refresh', got: "
                                       (pr-str wrong-input))
                     (str "Unknown subcommand: " wrong-input))]
       (error-response "human" [(result/error :cli/unknown-subcommand err-msg)]))

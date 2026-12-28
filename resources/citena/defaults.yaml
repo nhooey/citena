@@ -45,6 +45,9 @@ privacy:
   redacted_excerpt_placeholder: "[redacted-excerpt]"
   redacted_path_placeholder: "[redacted-local-file]"
   show_private: false
+project:
+  default_dir: citena
+  snapshots_dir: snapshots
 schema:
   definitions_path: "#/$defs/"
   draft: https://json-schema.org/draft/2020-12/schema

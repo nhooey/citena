@@ -39,11 +39,19 @@ sources:
       private: true
   src-web:
     path: snapshots/spec-page.md
+    snapshot:
+      path: src-web/spec-page.md
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      mode: excerpt
+      excerpt:
+        lines:
+          - 1
+          - 20
+      upstream_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
     witness:
       witness_id: w-web
       kind: web_doc
       url: https://example.org/spec/guide
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       retrieved_at: '2026-04-01T12:00:00Z'
       archive_url: https://archive.example.org/spec/guide
       etag: '"v1-abc123"'
@@ -60,6 +68,8 @@ sources:
       key_column: feature
       row_key: shell_tool
       join: space
+    snapshot:
+      sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     witness:
       witness_id: w-cli
       kind: local_cli
@@ -67,7 +77,6 @@ sources:
         - git
         - --version
       observed_at: '2026-04-01T12:00:00Z'
-      snapshot_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       stderr_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
   src-cli-json:
     path: snapshots/tool-info.json
@@ -116,11 +125,12 @@ sources:
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-web-html
       kind: web_doc
       url: https://example.org/spec/html-guide
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   src-json-api:
     path: snapshots/payload.txt
     container:
@@ -132,6 +142,8 @@ sources:
       path: snapshots/payload.txt
   src-git-blob:
     path: blobs/probe.clj
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-git-blob
       kind: git_file
@@ -141,10 +153,11 @@ sources:
       rev: 0123456789abcdef
       path: blobs/probe.clj
       blob_sha: fedcba9876543210
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       accessed_at: '2026-04-01T12:00:00Z'
   src-gh-issue:
     path: snapshots/issue-42.json
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-issue
       kind: github_issue
@@ -153,10 +166,11 @@ sources:
       repo: example/repo
       number: 42
       api_url: https://api.github.com/repos/example/repo/issues/42
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       retrieved_at: '2026-04-01T12:00:00Z'
   src-gh-pr:
     path: snapshots/pr-99.json
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-pr
       kind: github_pr
@@ -166,9 +180,10 @@ sources:
       number: 99
       head_rev: 0123456789abcdef
       base_rev: fedcba9876543210
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   src-gh-pr-comment:
     path: snapshots/pr-99-comment-1001.json
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-pr-comment
       kind: github_pr_comment
@@ -177,7 +192,6 @@ sources:
       repo: example/repo
       number: 99
       comment_id: 1001
-      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   src-ci-signed:
     path: snapshots/ci-run-500.json
     witness:

@@ -5,10 +5,18 @@ Each plan organizes work by domain rather than by task kind, keeping observed re
 
 ## Active plans
 
-No active plans are currently open.
+| Plan | Kind | Essence |
+| --- | --- | --- |
+| [01 Architecture and contract cleanup](01%20Architecture%20and%20contract%20cleanup/_0-overview.md) | Refactor / contract cleanup | Zero-backwards-compatibility simplification of schemas, witness kinds, `snake_case` naming, unified `ContentParser` seam, YAML-only single-pipeline loading, reflection-free `:source-store`, consolidated `citena snapshot` CLI, and deep-module splits of oversized namespaces. |
+| [02 Snapshot store and directory convention](02%20Snapshot%20store%20and%20directory%20convention/_0-overview.md) | API / schema / CLI ergonomics | Standardize a visible `citena/` repository layout and first-class local `citena/snapshots/` store with verbatim and bounded-excerpt offline verification plus impure `citena snapshot fetch` and `refresh` commands. |
 
 All Phase 1 plans (`Clojure core engine`, `Registry ergonomics and schema composition`, `Adaptive drift checks and volatility policies`, `Extensible providers, parsers, and policy seams`, and `Runtime packaging and benchmarking`) are closed and preserved in `git log`, and `Native Rust port` was closed and deferred in [ADR 0006](../docs/adr/0006-defer-native-rust-port.md).
 The normative specification lives in [`spec/SPEC.md`](../spec/SPEC.md), and settled architectural rationale lives in [`docs/adr/`](../docs/adr/README.md).
+
+## Boundaries & cross-plan order
+
+- **01 Architecture and contract cleanup → 02 Snapshot store and directory convention:** `01` executes first to remove legacy witness kinds, mixed casing, dual parser/loader paths, Java reflection in `:source-store`, and top-level `citena capture` before `02` builds the `citena/` layout, `SourceEntry.snapshot` descriptor, bounded excerpts, and `citena snapshot fetch`/`refresh` on top of the clean contract.
+- **Downstream consumers (`agent-skills-citena`, `agent-harness-specs`):** wait until both `01` and `02` land so consumers migrate once onto the cleaned contract and `citena/` snapshot store.
 
 ## Cross-repository boundaries
 

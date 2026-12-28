@@ -326,7 +326,7 @@
                            :span (:span spec)
                            :hashes h1}
                           nil
-                          (fn [_ _ _] mutated-html)
+                          (fn [_] mutated-html)
                           {:strict? true})]
                   (and (result/ok? r1)
                        (result/ok? r2)
@@ -334,5 +334,5 @@
                        (= (:container_exact_sha256 h1) (:container_exact_sha256 h2))
                        (= (:container_norm_sha256 h1) (:container_norm_sha256 h2))
                        (= (:quote_sha256 h1) (:quote_sha256 h2))
-                       (= :ambient-update (:status ev))
+                       (= :ambient_update (:status ev))
                        (false? (:failed ev))))))

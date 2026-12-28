@@ -1,10 +1,10 @@
 sources_dir: sources
 expected_rewrap_only: true
 mode: both
-expected_drift_status: context-drift
+expected_drift_status: context_drift
 expected_exit: 0
 strict_expected_exit: 1
 kind: verify
 strict: false
 source_id: policy
-expected_reason: rewrap-only
+expected_reason: rewrap_only

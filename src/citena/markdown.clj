@@ -1,70 +1,21 @@
 (ns citena.markdown
-  "Pure Markdown AST adapter seam, canonical UTF-8 byte helpers, heading
-  slugification, and container-slicing utilities.
+  "Pure Markdown heading slugification, container-slicing, and byte-range
+  utilities.
 
-  Downstream namespaces depend only on the canonical UTF-8 container values
-  returned through this interface rather than concrete parser classes."
+  Downstream namespaces depend on `citena.parser/ContentParser` and the
+  canonical UTF-8 container values returned through it rather than concrete
+  parser classes."
   (:require
-   [citena.defaults :as defaults]
-   [citena.result :as result]
-   [citena.utf8 :as utf8])
+   [citena.result :as result])
   (:import
    (java.io ByteArrayOutputStream)
    (java.nio.charset StandardCharsets)
    (java.text Normalizer Normalizer$Form)
    (java.util Arrays Locale)))
 
-(defprotocol MarkdownParser
-  "Protocol implemented by concrete Markdown AST adapters."
-  (parse-containers [adapter input]
-    "Parses `input` (UTF-8 byte array or string) into canonical container maps
-    wrapped in a `citena.result` envelope.")
-  (extract-headings [adapter input]
-    "Extracts top-level ATX and Setext heading metadata wrapped in a
-    `citena.result` envelope.")
-  (render-plain-text [adapter input]
-    "Renders `input` using the normative cross-language AST plain-text walker
-    wrapped in a `citena.result` envelope."))
-
 (def container-kinds
   "Logical Markdown AST container kinds supported in Phase 1."
   #{:heading_section :paragraph :list_item :blockquote :fenced_code :table})
-
-(defn ->utf8-bytes
-  "Converts a UTF-8 `String` or `byte[]` into a `byte[]` wrapped in a
-  `citena.result` envelope."
-  [input]
-  (cond
-    (bytes? input) (result/ok input)
-    (string? input) (result/ok (.getBytes ^String input StandardCharsets/UTF_8))
-    :else (result/err :markdown/invalid-input
-                      "Markdown input must be a UTF-8 string or byte array")))
-
-(defn decode-utf8
-  "Strictly decodes `raw-bytes` as UTF-8 (rejecting malformed sequences) and
-  enforces `limits.max_file_bytes` from shipped defaults unless overridden."
-  ([raw-bytes]
-   (decode-utf8 raw-bytes {}))
-  ([^bytes raw-bytes {:keys [max-file-bytes]
-                      :or {max-file-bytes (:max_file_bytes (defaults/section :limits))}}]
-   (if (and (some? max-file-bytes) (> (alength raw-bytes) (long max-file-bytes)))
-     (result/err :markdown/file-too-large
-                 (str "Input exceeds max_file_bytes limit of " max-file-bytes))
-     (utf8/decode-strict raw-bytes {:error-code :markdown/invalid-utf8
-                                    :error-prefix "Input is not valid UTF-8"}))))
-
-(defn decode-input
-  "Converts `input` (UTF-8 string or `byte[]`) into raw UTF-8 bytes and strictly
-  decodes it under `opts`, returning `{:ok true :value {:raw-bytes :text}}`
-  while preserving `:markdown/*` error codes and explicit-`nil`
-  `:max-file-bytes` semantics."
-  ([input]
-   (decode-input input {}))
-  ([input opts]
-   (result/let-ok [^bytes raw-bytes (->utf8-bytes input)
-                   ^String text (decode-utf8 raw-bytes opts)]
-     (result/ok {:raw-bytes raw-bytes
-                 :text text}))))
 
 (defn space-or-tab-byte?
   "Returns true when byte `b` is an ASCII space (`0x20`) or horizontal tab (`0x09`)."

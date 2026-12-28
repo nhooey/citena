@@ -86,11 +86,11 @@
   - `:provenance-path` — override default `provenance.json` path.
   - `:projectors` — vector/seq of `(fn [resolved-ctx] {rel-path utf8-str})`.
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
-  - `:parser` — optional `MarkdownParser` instance forwarded to `emit.markdown/render`."
+  - `:parsers` — optional format-indexed `citena.parser/ContentParser` map forwarded to `emit.markdown/render`."
   ([resolved-ctx]
    (emit resolved-ctx {}))
   ([resolved-ctx {:keys [primary-output emit-primary? emit-rationale? emit-provenance?
-                         rationale-path provenance-path projectors show-private parser]
+                         rationale-path provenance-path projectors show-private parsers]
                   :or {emit-primary? true
                        emit-rationale? true
                        emit-provenance? true
@@ -108,7 +108,7 @@
      (if (some? transform-err)
        (result/errors [transform-err])
        (let [primary-entry (when emit-primary?
-                             (let [md (emit-md/render resolved-ctx {:parser parser})
+                             (let [md (emit-md/render resolved-ctx {:parsers parsers})
                                    final-md (if primary-transform
                                               (primary-transform md resolved-ctx)
                                               md)]

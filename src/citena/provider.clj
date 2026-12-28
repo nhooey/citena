@@ -8,10 +8,10 @@
   (:require
    [cheshire.core :as json]
    [citena.defaults :as defaults]
-   [citena.markdown :as markdown]
    [citena.parser :as parser]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.utf8 :as utf8]
    [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)))
@@ -164,8 +164,8 @@
                         (str "Custom source provider " (pr-str provider-id)
                              " must return :bytes or :text")
                         [:source-providers provider-id])
-            (result/let-ok [bs (markdown/->utf8-bytes raw-out)
-                            decoded (markdown/decode-utf8 bs)]
+            (result/let-ok [bs (utf8/->utf8-bytes raw-out)
+                            decoded (utf8/decode-utf8 bs)]
               (result/ok
                (medley/assoc-some
                 {:provider provider-id
@@ -194,7 +194,7 @@
     (case proj-kind
       :raw
       (result/map-ok
-       (markdown/decode-utf8 raw-bytes (select-keys opts [:max-file-bytes]))
+       (utf8/decode-utf8 raw-bytes (select-keys opts [:max-file-bytes]))
        (fn [text]
          (medley/assoc-some
           {:provider provider-id
@@ -265,7 +265,7 @@
        (result/err :provider/missing-witness
                    "Source entry must contain a witness with :kind or :provider"
                    [:witness])
-       (result/let-ok [bs (markdown/->utf8-bytes raw-input)
+       (result/let-ok [bs (utf8/->utf8-bytes raw-input)
                        providers (resolve-providers opts)]
          (let [descriptor (get providers pid)
                pres-url (render-presentation-url witness descriptor)

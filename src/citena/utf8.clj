@@ -3,11 +3,25 @@
   surrogate-safe boundary snapping and truncation, line-ending normalization,
   and pure literal substring helpers."
   (:require
+   [citena.defaults :as defaults]
    [citena.result :as result]
    [clojure.string :as string])
   (:import
    (java.nio ByteBuffer)
    (java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets)))
+
+(defn ->utf8-bytes
+  "Converts a UTF-8 `String` or `byte[]` into a `byte[]` wrapped in a
+  `citena.result` envelope."
+  ([input]
+   (->utf8-bytes input {}))
+  ([input {:keys [error-code error-message]
+           :or {error-code :markdown/invalid-input
+                error-message "Input must be a UTF-8 string or byte array"}}]
+   (cond
+     (bytes? input) (result/ok input)
+     (string? input) (result/ok (.getBytes ^String input StandardCharsets/UTF_8))
+     :else (result/err error-code error-message))))
 
 (defn decode-strict
   "Strictly decodes `raw-bytes` as UTF-8, rejecting malformed or unmappable
@@ -26,6 +40,33 @@
      (catch CharacterCodingException ex
        (result/err error-code
                    (str error-prefix ": " (.getMessage ex)))))))
+
+(defn decode-utf8
+  "Strictly decodes `raw-bytes` as UTF-8 (rejecting malformed sequences) and
+  enforces `limits.max_file_bytes` from shipped defaults unless overridden."
+  ([raw-bytes]
+   (decode-utf8 raw-bytes {}))
+  ([^bytes raw-bytes {:keys [max-file-bytes size-error-code utf8-error-code]
+                      :or {max-file-bytes (:max_file_bytes (defaults/section :limits))
+                           size-error-code :markdown/file-too-large
+                           utf8-error-code :markdown/invalid-utf8}}]
+   (if (and (some? max-file-bytes) (> (alength raw-bytes) (long max-file-bytes)))
+     (result/err size-error-code
+                 (str "Input exceeds max_file_bytes limit of " max-file-bytes))
+     (decode-strict raw-bytes {:error-code utf8-error-code
+                               :error-prefix "Input is not valid UTF-8"}))))
+
+(defn decode-input
+  "Converts `input` (UTF-8 string or `byte[]`) into raw UTF-8 bytes and strictly
+  decodes it under `opts`, returning `{:ok true :value {:raw-bytes :text}}`
+  while preserving explicit-`nil` `:max-file-bytes` semantics."
+  ([input]
+   (decode-input input {}))
+  ([input opts]
+   (result/let-ok [^bytes raw-bytes (->utf8-bytes input opts)
+                   ^String text (decode-utf8 raw-bytes opts)]
+     (result/ok {:raw-bytes raw-bytes
+                 :text text}))))
 
 (defn utf16->utf8-table
   "Builds an int array mapping each UTF-16 char offset in `text` `[0..len]`

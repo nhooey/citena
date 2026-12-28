@@ -4,9 +4,9 @@ summary:
   total: 7
   fresh: 3
   suppressed_outer_churn: 1
-  ambient-update: 1
-  context-drift: 0
-  quote-drift: 2
+  ambient_update: 1
+  context_drift: 0
+  quote_drift: 2
   unanchored: 1
   failed: 3
   rejected_alerts: 0
@@ -44,7 +44,7 @@ results:
       file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     rewrap_only: false
-    status: ambient-update
+    status: ambient_update
     evaluated_to: container
     short_circuited: true
     pinned_hashes:
@@ -52,7 +52,7 @@ results:
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-    reason: ambient-edit
+    reason: ambient_edit
     citation_id: cit-html
     source_id: src-web-html
   - whole_file: false
@@ -71,7 +71,7 @@ results:
       container_exact_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-    reason: outer-churn-suppressed
+    reason: outer_churn_suppressed
     citation_id: cit-volatile
     source_id: src-volatile-web
   - witness:
@@ -89,11 +89,11 @@ results:
       lines:
         - '[redacted-excerpt]'
       redacted: true
-    status: quote-drift
+    status: quote_drift
     evaluated_to: span
     short_circuited: false
     redacted: true
-    reason: quote-changed
+    reason: quote_changed
     source_id: src-local
   - witness:
       witness_id: w-web
@@ -102,7 +102,7 @@ results:
     status: unanchored
     evaluated_to: none
     short_circuited: false
-    reason: no-local-snapshot
+    reason: no_local_snapshot
     message: No local snapshot mounted for web_doc witness src-web
     source_id: src-web
   - witness:
@@ -114,16 +114,16 @@ results:
     observed_hashes:
       file_sha256: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
     rewrap_only: false
-    status: quote-drift
+    status: quote_drift
     evaluated_to: file
     short_circuited: false
-    reason: snapshot-mismatch
+    reason: snapshot_mismatch
     message: Snapshot digest mismatch for src-cli:snapshots/cli.txt
     source_id: src-cli
   - witness:
       witness_id: w-code-exp
-      kind: code_experiment
-      provider: code_experiment
+      kind: experiment
+      provider: experiment
       presentation_url: https://github.com/example/repo/actions/runs/500
       attestation_tier: ci_signed
     whole_file: true
@@ -139,7 +139,7 @@ results:
     code_ref_status:
       source_id: src-git-blob
       status: stale
-      reason: hash-mismatch
+      reason: hash_mismatch
       pinned_rev: 0123456789abcdef
       observed_rev: 0123456789abcdef
       pinned_file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111

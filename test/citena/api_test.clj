@@ -45,7 +45,7 @@
                                    :title "Verification Guide"
                                    :authors ["A. Author"]}}
                :sources {"pub-guide" {:witness {:witness_id "w-pub"
-                                                :kind :git_span
+                                                :kind :git_file
                                                 :work_id "wk-guide"
                                                 :repo "https://example.org/org/guide.git"
                                                 :rev "abcdef0123456789"
@@ -59,15 +59,15 @@
                                       :container (:container priv-anchor)
                                       :span (:span priv-anchor)
                                       :hashes (:hashes priv-anchor)}}}
-     :ledger {:schema_version 1
-              :ledger_id "skill-checks"
-              :entries [{:id "obs-1"
-                         :subject "check-rule"
-                         :observed_at "2026-01-01"
-                         :outcome :confirmed
-                         :max_age_days 30
-                         :artifact_hashes {"guide.md" (hash/sha256-string doc-bytes)}
-                         :details {:runs 5 :passed true}}]}
+     :ledgers [{:schema_version 1
+                :ledger_id "skill-checks"
+                :entries [{:id "obs-1"
+                           :subject "check-rule"
+                           :observed_at "2026-01-01"
+                           :outcome :confirmed
+                           :max_age_days 30
+                           :artifact_hashes {"guide.md" (hash/sha256-string doc-bytes)}
+                           :details {:runs 5 :passed true}}]}]
      :document {:schema_version 1
                 :id "mock-skill"
                 :title "Mock Skill"
@@ -149,8 +149,8 @@
 
 (deftest api-in-memory-mock-client-lifecycle-test
   (let [proj (mock-client-project)
-        store-fn (fn [sid rel]
-                   (case [sid rel]
+        store-fn (fn [{:keys [source-id path]}]
+                   (case [source-id path]
                      ["pub-guide" "guide.md"] doc-bytes
                      ["priv-note" "/tmp/secret-notes.md"] private-doc-bytes
                      nil))
@@ -166,7 +166,7 @@
         (is (some? (get-in loaded [:value :ir])))))
 
     (testing "rejects invalid ledger detail payload against :ledger-detail-schemas"
-      (let [bad (assoc-in proj [:ledger :entries 0 :details :runs] 0)
+      (let [bad (assoc-in proj [:ledgers 0 :entries 0 :details :runs] 0)
             res (api/load-project bad base-opts)]
         (is (result/err? res))))
 
@@ -231,7 +231,7 @@
             pairs-raw-res (api/pairs proj (assoc base-opts :show-private true))
             schemas-res (api/export-schemas)]
         (is (result/ok? drift-res))
-        (is (= 1 (get-in drift-res [:value :summary :quote-drift])))
+        (is (= 1 (get-in drift-res [:value :summary :quote_drift])))
         (is (result/ok? recover-res))
         (is (false? (get-in recover-res [:value :mutated])))
         (is (= 1 (count (get-in recover-res [:value :proposals]))))
@@ -266,10 +266,10 @@
         proj {:sources {:schema_version 1
                         :sources {"cli-features"
                                   {:path "snapshots/features.txt"
+                                   :output_scope scope
                                    :witness {:witness_id "w-cli"
                                              :kind :local_cli
-                                             :command ["tool" "features" "list"]
-                                             :output_scope scope}}}}
+                                             :command ["tool" "features" "list"]}}}}
               :document {:id "cli-doc"
                          :nodes [{:id "sec-1"
                                   :title "Features"
@@ -282,13 +282,13 @@
                                                            :span {:exact "shell_tool beta"
                                                                   :match_mode :raw_markdown}
                                                            :hashes pinned}]}]}]}}]
-    (testing "compose transcludes scoped projection and verify reports ambient-update when unselected column flips"
+    (testing "compose transcludes scoped projection and verify reports ambient_update when unselected column flips"
       (let [verify-res (api/verify proj {:strict? true
                                          :source-store {"cli-features" {"snapshots/features.txt" changed-unselected}}})
             build-res (api/build proj {:source-store {"cli-features" {"snapshots/features.txt" changed-unselected}}})]
         (is (result/ok? verify-res) (pr-str verify-res))
         (is (= 0 (get-in verify-res [:value :exit_code])))
-        (is (= :ambient-update (get-in verify-res [:value :drift :results 0 :status])))
+        (is (= :ambient_update (get-in verify-res [:value :drift :results 0 :status])))
         (is (result/ok? build-res) (pr-str build-res))
         (is (string/includes? (get-in build-res [:value :files "output.md"])
                               "Feature row: shell_tool beta."))))
@@ -351,7 +351,7 @@
         h2 (:hashes (:value (anchor/resolve-anchor shared-md {:container c :span s2})))
         proj {:sources {:schema_version 1
                         :sources {"shared-src" {:witness {:witness_id "w-sh"
-                                                          :kind :git_span
+                                                          :kind :git_file
                                                           :repo "https://example.org/org/repo.git"
                                                           :rev "0123456789abcdef"
                                                           :path "shared.md"}
@@ -380,7 +380,7 @@
                               "First=Alpha excerpt one; Second=Beta excerpt two."))))
 
     (testing "containment ex-info returns citena.result error in synth-plan, synth-lock, and provenance"
-      (let [throwing-store (fn [_sid _rel]
+      (let [throwing-store (fn [_]
                              (throw (ex-info "Escaped root"
                                              {:citena/containment-error
                                               (result/error :sources/path-escape "Escaped root")})))
@@ -509,14 +509,14 @@
                    :citations {:schema_version 1
                                :citations [{:source_id "web-used" :mode :cite}]}}]
     (testing "fails closed on invalid watch.yaml sibling keys, misspelled keys, and malformed globs"
-      (is (result/err? (api/load-project (assoc base-proj :watch-yaml "watch:\n  - patterns:\n      - '*.md'\nextra: true\n"))))
-      (is (result/err? (api/load-project (assoc base-proj :watch-yaml "- source: web-used\n  pattern:\n    - '*.md'\n"))))
-      (is (result/err? (api/load-project (assoc base-proj :watch-yaml ""))))
-      (let [bad-glob (api/load-project (assoc base-proj :watch-yaml "- source_id: web-used\n  patterns:\n    - 'docs/[unclosed.md'\n"))]
+      (is (result/err? (api/load-project {:raw-files {"watch.yaml" "watch:\n  - patterns:\n      - '*.md'\nextra: true\n"}})))
+      (is (result/err? (api/load-project {:raw-files {"watch.yaml" "- source: web-used\n  pattern:\n    - '*.md'\n"}})))
+      (is (result/err? (api/load-project {:raw-files {"watch.yaml" ""}})))
+      (let [bad-glob (api/load-project {:raw-files {"watch.yaml" "schema_version: 1\nwatch:\n  - source_id: web-used\n    patterns:\n      - 'docs/[unclosed.md'\n"}})]
         (is (result/err? bad-glob))
         (is (= :watch/invalid-glob (-> bad-glob :errors first :code)))
         (is (= [:watch 0 :patterns 0] (-> bad-glob :errors first :path))))
-      (is (result/ok? (api/load-project (assoc base-proj :watch-yaml "schema_version: 1\nwatch:\n  - source_id: web-used\n    patterns:\n      - 'docs/**/*.md'\n")))))
+      (is (result/ok? (api/load-project {:raw-files {"watch.yaml" "schema_version: 1\nwatch:\n  - source_id: web-used\n    patterns:\n      - 'docs/**/*.md'\n"}}))))
 
     (testing "witnesses referenced via ledger witness_ids, doc-level citations, excerpt :source_id, and bibliographic :witness_id are not flagged unused"
       (let [rich-proj {:sources {:schema_version 1
@@ -532,11 +532,11 @@
                                            "src-bib" {:witness {:witness_id "w-bib"
                                                                 :kind :bibliographic
                                                                 :title "Book"}}}}
-                       :ledger {:schema_version 1
-                                :entries [{:observed_at "2026-01-01"
-                                           :outcome :confirmed
-                                           :artifact_hashes {"a" (hash/sha256-string "ok")}
-                                           :witness_ids ["w-ledger"]}]}
+                       :ledgers [{:schema_version 1
+                                  :entries [{:observed_at "2026-01-01"
+                                             :outcome :confirmed
+                                             :artifact_hashes {"a" (hash/sha256-string "ok")}
+                                             :witness_ids ["w-ledger"]}]}]
                        :ir {:schema_version 1
                             :id "rich-doc"
                             :citations [{:source_id "src-doc" :mode :cite}]
@@ -588,7 +588,7 @@
         proj {:defaults {:drift {:check_mode "full"}}
               :sources {:schema_version 1
                         :sources {"g" {:witness {:witness_id "w-g"
-                                                 :kind :git_span
+                                                 :kind :git_file
                                                  :repo "https://example.org/r.git"
                                                  :rev "0123456789abcdef"
                                                  :path "guide.md"}}}}

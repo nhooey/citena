@@ -1,10 +1,8 @@
 (ns citena.cli-scope
   "Pure, deterministic, regex-free stdout projection selectors (`columns`,
-  `json_pointer`, `border_section`) for mounted `local_cli` snapshots."
+  `border_section`) for mounted `local_cli` snapshots."
   (:require
    [citena.defaults :as defaults]
-   [citena.json-parser :as json-parser]
-   [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.utf8 :as utf8]
@@ -173,31 +171,6 @@
                        (conj! emitted (string/join out-sep selected))))))
           (result/ok (string/join "\n" (persistent! emitted))))))))
 
-(def ^:private scope-json-error-opts
-  {:invalid-pointer-code :scope/invalid-json-pointer
-   :not-found-code :scope/json-pointer-not-found
-   :invalid-json-code :scope/invalid-json
-   :error-path [:output_scope]})
-
-(defn parse-json-pointer
-  "Parses an RFC 6901 JSON Pointer string into a vector of unescaped reference
-  tokens, returning a `citena.result`."
-  [pointer]
-  (json-parser/parse-json-pointer pointer scope-json-error-opts))
-
-(defn resolve-json-pointer
-  "Resolves parsed RFC 6901 `tokens` against decoded JSON `data` (with exact
-  string map keys), returning a `citena.result`."
-  [data tokens]
-  (json-parser/resolve-json-pointer data tokens scope-json-error-opts))
-
-(defn project-json-pointer
-  "Decodes UTF-8 JSON stdout strictly as a single JSON value, resolves RFC 6901
-  `:pointer`, and serializes the selected value via RFC 8785 JCS
-  (`citena.hash/canonical-json`)."
-  [^String text spec]
-  (json-parser/project-json-pointer text spec scope-json-error-opts))
-
 (defn project-border-section
   "Extracts the UTF-8 substring bounded by literal `:start` and `:end` markers
   (with optional `:prefix`, `:suffix`, and 1-based `:occurrence`) after CRLF/CR
@@ -253,8 +226,8 @@
         (result/ok (first filtered))))))
 
 (defn validate-output-scope
-  "Validates the structural shape of an `output_scope` specification (`:columns`,
-  `:json_pointer`, or `:border_section`) without parsing or projecting bytes."
+  "Validates the structural shape of an `output_scope` specification (`:columns`
+  or `:border_section`) without parsing or projecting bytes."
   [output-scope]
   (if (nil? output-scope)
     (result/ok nil)
@@ -268,12 +241,11 @@
   [doc-input output-scope]
   (if-not (map? output-scope)
     (result/err :scope/invalid-scope "output_scope must be a map" [:output_scope])
-    (result/let-ok [{:keys [^String text]} (markdown/decode-input doc-input)
+    (result/let-ok [{:keys [^String text]} (utf8/decode-input doc-input)
                     :let [k (:kind output-scope)
                           kind (if (string? k) (keyword k) k)]
                     projected (case kind
                                 :columns (project-columns text output-scope)
-                                :json_pointer (project-json-pointer text output-scope)
                                 :border_section (project-border-section text output-scope)
                                 (result/err :scope/invalid-scope
                                             (str "Unsupported output_scope kind: " (pr-str k))

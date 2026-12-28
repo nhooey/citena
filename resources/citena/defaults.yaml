@@ -11,7 +11,7 @@ capture:
 drift:
   check_mode: layered
   fail_on:
-    - quote-drift
+    - quote_drift
   profiles:
     static-file:
       outer_churn: report

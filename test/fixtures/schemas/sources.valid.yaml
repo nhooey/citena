@@ -26,7 +26,7 @@ sources:
   src-git:
     witness:
       witness_id: w-git
-      kind: git_span
+      kind: git_file
       work_id: wk-spec
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
@@ -50,6 +50,16 @@ sources:
       last_modified: Tue, 01 Apr 2026 12:00:00 GMT
   src-cli:
     path: snapshots/git-version.txt
+    output_scope:
+      kind: columns
+      delimiter: whitespace
+      header_row: true
+      columns:
+        - feature
+        - stage
+      key_column: feature
+      row_key: shell_tool
+      join: space
     witness:
       witness_id: w-cli
       kind: local_cli
@@ -59,19 +69,9 @@ sources:
       observed_at: '2026-04-01T12:00:00Z'
       snapshot_sha256: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       stderr_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-      output_scope:
-        kind: columns
-        delimiter: whitespace
-        header_row: true
-        columns:
-          - feature
-          - stage
-        key_column: feature
-        row_key: shell_tool
-        join: space
   src-cli-json:
     path: snapshots/tool-info.json
-    output_scope:
+    container:
       kind: json_pointer
       pointer: /capabilities/hooks~1pre
     witness:
@@ -134,8 +134,8 @@ sources:
     path: blobs/probe.clj
     witness:
       witness_id: w-git-blob
-      kind: git_blob
-      provider: git_blob
+      kind: git_file
+      provider: git_file
       presentation_url: https://github.com/example/repo/blob/0123456789abcdef/blobs/probe.clj
       repo: https://github.com/example/repo.git
       rev: 0123456789abcdef
@@ -217,7 +217,7 @@ sources:
     path: snapshots/exp-repro.json
     witness:
       witness_id: w-code-exp-repro
-      kind: code_experiment
+      kind: experiment
       experiment_id: exp-repro-1
       observed_at: '2026-04-01T12:00:00Z'
       command:
@@ -239,7 +239,7 @@ sources:
     path: snapshots/exp-claimed.json
     witness:
       witness_id: w-code-exp-claimed
-      kind: code_experiment
+      kind: experiment
       experiment_id: exp-claimed-1
       observed_at: '2026-04-01T12:00:00Z'
       attestation:

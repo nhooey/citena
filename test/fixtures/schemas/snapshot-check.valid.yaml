@@ -1,7 +1,7 @@
 schema_version: 1
 source_id: src-web-html
 path: snapshots/spec.html
-verdict: outer-churn-only
+verdict: outer_churn_only
 raw_changed: true
 kernel_changed: false
 should_update: false
@@ -24,7 +24,7 @@ results:
     source_id: src-web-html
     path: snapshots/spec.html
     status: fresh
-    reason: outer-churn-suppressed
+    reason: outer_churn_suppressed
     evaluated_to: container
     short_circuited: true
     outer_churn_suppressed: true

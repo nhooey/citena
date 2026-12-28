@@ -24,8 +24,8 @@
       (is (result/ok? blob-res))
       (is (= "github-blob" (get-in blob-res [:value :route_id])))
       (is (= :shipped (get-in blob-res [:value :layer])))
-      (is (= "git_blob" (get-in blob-res [:value :provider])))
-      (is (= :git_blob (get-in blob-res [:value :witness_kind])))
+      (is (= "git_file" (get-in blob-res [:value :provider])))
+      (is (= :git_file (get-in blob-res [:value :witness_kind])))
       (is (= {"repo" "https://github.com/org/repo.git"
               "ref" "main"
               "path" "docs/guide.md"}
@@ -35,7 +35,7 @@
 
       (is (result/ok? raw-res))
       (is (= "github-raw" (get-in raw-res [:value :route_id])))
-      (is (= "git_blob" (get-in raw-res [:value :provider])))
+      (is (= "git_file" (get-in raw-res [:value :provider])))
       (is (= {"repo" "https://github.com/org/repo.git"
               "ref" "v1.0"
               "path" "src/core.clj"}
@@ -77,8 +77,8 @@
   (let [user-routes {:ghe-blob {:schemes [:https]
                                 :host "*.ghe.example.com"
                                 :path "/{owner}/{repo}/blob/{ref}/{*path}"
-                                :provider "git_blob"
-                                :witness_kind :git_blob
+                                :provider "git_file"
+                                :witness_kind :git_file
                                 :target {:repo "https://{host}/{owner}/{repo}.git"
                                          :ref "{ref}"
                                          :path "{path}"}}
@@ -91,8 +91,8 @@
         project-routes {:vendor-docs {:schemes [:https]
                                       :host "docs.vendor.com"
                                       :path "/{*slug}"
-                                      :provider "git_blob"
-                                      :witness_kind :git_blob
+                                      :provider "git_file"
+                                      :witness_kind :git_file
                                       :target {:repo "https://github.com/vendor/docs.git"
                                                :path "content/{slug}.md"}}}]
     (testing "project docs-site route shadows user and shipped routes and preserves presentation_url"
@@ -102,7 +102,7 @@
         (is (result/ok? res))
         (is (= "vendor-docs" (get-in res [:value :route_id])))
         (is (= :project (get-in res [:value :layer])))
-        (is (= "git_blob" (get-in res [:value :provider])))
+        (is (= "git_file" (get-in res [:value :provider])))
         (is (= "https://docs.vendor.com/guides/getting-started"
                (get-in res [:value :presentation_url])))
         (is (= {"repo" "https://github.com/vendor/docs.git"
@@ -163,23 +163,23 @@
   (testing "rejects non-trailing {*var}, duplicate variables, malformed braces, unknown target vars, and unknown schema keys"
     (let [non-trailing (routes/compile-route-rule "r1" {:host "example.com"
                                                         :path "/{*a}/tail"
-                                                        :provider "git_blob"})
+                                                        :provider "git_file"})
           dup-var (routes/compile-route-rule "r2" {:host "example.com"
                                                    :path "/{id}/items/{id}"
-                                                   :provider "git_blob"})
+                                                   :provider "git_file"})
           bad-brace (routes/compile-route-rule "r3" {:host "example.com"
                                                      :path "/prefix{var}"
-                                                     :provider "git_blob"})
+                                                     :provider "git_file"})
           bad-host (routes/compile-route-rule "r4" {:host "a.*.example.com"
                                                     :path "/{id}"
-                                                    :provider "git_blob"})
+                                                    :provider "git_file"})
           unknown-target-var (routes/compile-route-rule "r5" {:host "example.com"
                                                               :path "/{id}"
-                                                              :provider "git_blob"
+                                                              :provider "git_file"
                                                               :target {:repo "{missing}"}})
           extra-key (routes/compile-route-rule "r6" {:host "example.com"
                                                      :path "/{id}"
-                                                     :provider "git_blob"
+                                                     :provider "git_file"
                                                      :unknown_key true})]
       (is (= :routes/non-trailing-wildcard (-> non-trailing :errors first :code)))
       (is (= :routes/duplicate-variable (-> dup-var :errors first :code)))
@@ -190,14 +190,14 @@
       (is (result/err? (defaults/validate-override
                         {:routes {:r7 {:host "example.com"
                                        :path "/{id}"
-                                       :provider "git_blob"
+                                       :provider "git_file"
                                        :unknown_key true}}}))))))
 
 (deftest private-route-redaction-and-cli-route-test
   (let [priv-routes {:internal-docs {:schemes [:https]
                                      :host "docs.internal.corp"
                                      :path "/{*slug}"
-                                     :provider "git_blob"
+                                     :provider "git_file"
                                      :private true
                                      :target {:repo "https://git.internal.corp/docs.git"
                                               :path "docs/{slug}.md"}}}]
@@ -231,9 +231,9 @@
   (prop/for-all [slug (gen/not-empty gen/string-alphanumeric)
                  perm-seed (gen/choose 0 1000)]
                 (let [rules [["r-shipped-wild" {:host "*" :path "/{*rest}" :provider "web_doc" :layer :shipped}]
-                             ["r-shipped-exact" {:host "docs.example.com" :path "/guide/{slug}" :provider "git_blob" :layer :shipped}]
-                             ["r-user-suffix" {:host "*.example.com" :path "/guide/{slug}" :provider "git_blob" :layer :user}]
-                             ["r-project-lit" {:host "docs.example.com" :path "/guide/{slug}" :provider "git_blob" :layer :project}]
+                             ["r-shipped-exact" {:host "docs.example.com" :path "/guide/{slug}" :provider "git_file" :layer :shipped}]
+                             ["r-user-suffix" {:host "*.example.com" :path "/guide/{slug}" :provider "git_file" :layer :user}]
+                             ["r-project-lit" {:host "docs.example.com" :path "/guide/{slug}" :provider "git_file" :layer :project}]
                              ["r-project-wild" {:host "docs.example.com" :path "/{*rest}" :provider "web_doc" :layer :project}]]
                       rng (java.util.Random. (long perm-seed))
                       shuffled (let [al (java.util.ArrayList. ^java.util.Collection rules)]
@@ -254,6 +254,6 @@
                                     :routes {"github-blob" {:schemes [:https]
                                                             :host "github.com"
                                                             :path "/{owner}/{repo}/blob/{ref}/{*path}"
-                                                            :provider "git_blob"
-                                                            :witness_kind :git_blob
+                                                            :provider "git_file"
+                                                            :witness_kind :git_file
                                                             :layer :shipped}}}))))

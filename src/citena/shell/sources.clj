@@ -217,13 +217,13 @@
 
 (defn open-source-store
   "Resolves `--source ID=PATH` specs (and optional `:allowed-store-roots`) into
-  a read-only `:source-store` adapter (supporting both 2-arg and 3-arg calls)
+  a read-only 1-arg `:source-store` function `(fn [{:keys [source-id path overlay]}])`
   and optional streaming SHA-256 `:inventory` map for `:watch` gap checks.
 
   Containment violations thrown through the `:source-store` callback carry
   `:citena/containment-error` in `ex-data` so `citena.api` and `citena.cli`
   always report exit code `2` rather than misclassifying attacks as
-  `:missing-file`."
+  `:missing_file`."
   ([source-specs]
    (open-source-store source-specs {}))
   ([source-specs {:keys [allowed-store-roots max-file-bytes include-inventory?]
@@ -259,16 +259,13 @@
                 (result/map-ok
                  inv-res
                  (fn [inv-pairs]
-                   (let [store-fn (fn store-fn
-                                    ([sid rel-path]
-                                     (let [res (read-source-bytes roots store-roots sid rel-path
-                                                                  {:max-file-bytes max-bytes})]
-                                       (if (result/ok? res)
-                                         (:value res)
-                                         (throw (ex-info (-> res :errors first :message)
-                                                         {:citena/containment-error (first (:errors res))})))))
-                                    ([sid rel-path _overlay]
-                                     (store-fn sid rel-path)))]
+                   (let [store-fn (fn [{:keys [source-id path]}]
+                                    (let [res (read-source-bytes roots store-roots source-id path
+                                                                 {:max-file-bytes max-bytes})]
+                                      (if (result/ok? res)
+                                        (:value res)
+                                        (throw (ex-info (-> res :errors first :message)
+                                                        {:citena/containment-error (first (:errors res))})))))]
                      {:source-store store-fn
                       :inventory (into (sorted-map) inv-pairs)
                       :roots (into (sorted-map) (update-vals roots str))

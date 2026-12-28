@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - single-pipeline-project-loading-and-source-store
 touches:

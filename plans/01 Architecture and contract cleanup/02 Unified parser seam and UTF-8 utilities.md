@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 touches:
   - src/citena/parser.clj
   - src/citena/markdown.clj

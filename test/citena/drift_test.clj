@@ -4,8 +4,8 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
-   [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
+   [citena.parser :as parser]
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.string :as string]
@@ -37,12 +37,12 @@
           q [true false]]
     (let [{:keys [status rewrap_only]} (drift/classify-hashes f ce cn q)]
       (cond
-        (not q) (is (= :quote-drift status))
+        (not q) (is (= :quote_drift status))
         (and f ce cn q) (is (= :fresh status))
-        (and (not f) ce cn q) (is (= :ambient-update status))
-        (and (not ce) cn q) (do (is (= :context-drift status))
+        (and (not f) ce cn q) (is (= :ambient_update status))
+        (and (not ce) cn q) (do (is (= :context_drift status))
                                 (is (true? rewrap_only)))
-        :else (do (is (= :context-drift status))
+        :else (do (is (= :context_drift status))
                   (is (false? rewrap_only)))))))
 
 (deftest four-state-drift-matrix-and-rewrap-test
@@ -62,7 +62,7 @@
         semantic-doc (string/replace base-doc
                                      "First line of prose"
                                      "Revised opening line")
-        quote-changed-doc (string/replace base-doc
+        quote_changed-doc (string/replace base-doc
                                           "pinned quote"
                                           "changed quote")]
     (testing "fresh"
@@ -73,15 +73,15 @@
         (is (false? (:failed item)))
         (is (result/ok? (schema/validate :citena/DriftReport report)))))
 
-    (testing "ambient-update"
+    (testing "ambient_update"
       (let [report (drift/evaluate-drift [citation]
                                          {:source-store (constantly ambient-doc)})
             item (first (:results report))]
-        (is (= :ambient-update (:status item)))
+        (is (= :ambient_update (:status item)))
         (is (false? (:failed item)))
         (is (result/ok? (schema/validate :citena/DriftReport report)))))
 
-    (testing "context-drift rewrap-only vs strict"
+    (testing "context_drift rewrap_only vs strict"
       (let [strict-report (drift/evaluate-drift [citation]
                                                 {:strict? true
                                                  :source-store (constantly rewrap-doc)})
@@ -90,29 +90,29 @@
                                                   :source-store (constantly rewrap-doc)})
             strict-item (first (:results strict-report))
             relaxed-item (first (:results relaxed-report))]
-        (is (= :context-drift (:status strict-item)))
-        (is (= :rewrap-only (:reason strict-item)))
+        (is (= :context_drift (:status strict-item)))
+        (is (= :rewrap_only (:reason strict-item)))
         (is (true? (:rewrap_only strict-item)))
         (is (true? (:failed strict-item)))
         (is (false? (:failed relaxed-item)))
         (is (result/ok? (schema/validate :citena/DriftReport strict-report)))))
 
-    (testing "context-drift semantic edit"
+    (testing "context_drift semantic edit"
       (let [report (drift/evaluate-drift [citation]
                                          {:strict? true
                                           :source-store (constantly semantic-doc)})
             item (first (:results report))]
-        (is (= :context-drift (:status item)))
-        (is (= :semantic-edit (:reason item)))
+        (is (= :context_drift (:status item)))
+        (is (= :semantic_edit (:reason item)))
         (is (false? (:rewrap_only item)))
         (is (true? (:failed item)))))
 
-    (testing "quote-drift carries unified diff and fails even when not strict"
+    (testing "quote_drift carries unified diff and fails even when not strict"
       (let [report (drift/evaluate-drift [(assoc citation :pinned_container_text "First line of prose\nwith the pinned quote here.")]
                                          {:strict? false
-                                          :source-store (constantly quote-changed-doc)})
+                                          :source-store (constantly quote_changed-doc)})
             item (first (:results report))]
-        (is (= :quote-drift (:status item)))
+        (is (= :quote_drift (:status item)))
         (is (true? (:failed item)))
         (is (string/includes? (get-in item [:diff :diff]) "--- pinned/docs/guide.md"))
         (is (string/includes? (get-in item [:diff :diff]) "+++ current/docs/guide.md"))
@@ -130,8 +130,8 @@
         indented-doc (string/replace base-doc "    return 1" "  return 1")
         report (drift/evaluate-drift [citation] {:source-store (constantly indented-doc)})
         item (first (:results report))]
-    (is (= :context-drift (:status item)))
-    (is (= :semantic-edit (:reason item)))
+    (is (= :context_drift (:status item)))
+    (is (= :semantic_edit (:reason item)))
     (is (false? (:rewrap_only item)))))
 
 (deftest whole-file-and-sources-overlay-test
@@ -139,7 +139,7 @@
         span {:exact "val = 1" :match_mode :raw_markdown}
         hashes (pin-anchor toml nil span)
         sources {"src-toml" {:witness {:witness_id "w-git"
-                                       :kind :git_span
+                                       :kind :git_file
                                        :repo "https://example.org/r.git"
                                        :rev "abcdef1234567"
                                        :path "cfg.toml"}
@@ -149,11 +149,11 @@
         ambient-toml "[sec]\nval = 1\nother = 2\n"
         report (drift/evaluate-drift [citation]
                                      {:sources sources
-                                      :source-store (fn [sid p _]
-                                                      (when (and (= sid "src-toml") (= p "cfg.toml"))
+                                      :source-store (fn [{:keys [source-id path]}]
+                                                      (when (and (= source-id "src-toml") (= path "cfg.toml"))
                                                         ambient-toml))})
         item (first (:results report))]
-    (is (= :ambient-update (:status item)))
+    (is (= :ambient_update (:status item)))
     (is (true? (:whole_file item)))
     (is (false? (:failed item)))
     (is (result/ok? (schema/validate :citena/DriftReport report)))))
@@ -281,68 +281,68 @@
                       "src-copy" {:witness {:witness_id "w-copy"
                                             :kind :bibliographic
                                             :copyrighted true}}}
-        missing-file-report (drift/evaluate-drift [{:source_id "src-priv"
+        missing_file-report (drift/evaluate-drift [{:source_id "src-priv"
                                                     :container container
                                                     :span span
                                                     :hashes pinned}]
                                                   {:sources priv-sources
                                                    :source-store (constantly nil)})
-        missing-container-report (drift/evaluate-drift [{:source_id "src-priv"
+        missing_container-report (drift/evaluate-drift [{:source_id "src-priv"
                                                          :container container
                                                          :span span
                                                          :hashes pinned}]
                                                        {:sources priv-sources
                                                         :check-mode :full
                                                         :source-store (constantly base-doc)})
-        source-missing-report (drift/evaluate-drift [{:source_id "unknown-src"
+        source_missing-report (drift/evaluate-drift [{:source_id "unknown-src"
                                                       :span span
                                                       :hashes pinned}]
                                                     {:sources priv-sources
                                                      :source-store (constantly base-doc)})
-        invalid-anchor-report (drift/evaluate-drift [{:source_id "src-copy"
+        invalid_anchor-report (drift/evaluate-drift [{:source_id "src-copy"
                                                       :container {:kind :line_range :start 1 :end 2}
                                                       :span span
                                                       :hashes pinned}]
                                                     {:sources priv-sources
                                                      :source-store (constantly base-doc)})
-        missing-span-report (drift/evaluate-drift [{:source_id "src-copy"
+        missing_span-report (drift/evaluate-drift [{:source_id "src-copy"
                                                     :container {:kind :paragraph :heading_path ["guide"] :index 0}
                                                     :span {:exact "absent text" :match_mode :raw_markdown}
                                                     :hashes pinned}]
                                                   {:sources priv-sources
                                                    :check-mode :full
                                                    :source-store (constantly base-doc)})
-        ambiguous-span-report (drift/evaluate-drift [{:source_id "src-copy"
+        ambiguous_span-report (drift/evaluate-drift [{:source_id "src-copy"
                                                       :container {:kind :paragraph :heading_path ["guide"] :index 0}
                                                       :span {:exact "dup" :match_mode :raw_markdown}
                                                       :hashes pinned}]
                                                     {:sources priv-sources
                                                      :source-store (constantly "# Guide\n\ndup dup\n")})
-        border-mismatch-report (drift/evaluate-drift [{:source_id "src-copy"
+        border_mismatch-report (drift/evaluate-drift [{:source_id "src-copy"
                                                        :container {:kind :paragraph :heading_path ["guide"] :index 0}
                                                        :span {:exact "pinned quote" :prefix "wrong " :match_mode :raw_markdown}
                                                        :hashes pinned}]
                                                      {:sources priv-sources
                                                       :check-mode :full
                                                       :source-store (constantly base-doc)})
-        mf-item (first (:results missing-file-report))
-        mc-item (first (:results missing-container-report))
-        copy-item (first (:results missing-span-report))]
-    (is (= :missing-file (:reason mf-item)))
+        mf-item (first (:results missing_file-report))
+        mc-item (first (:results missing_container-report))
+        copy-item (first (:results missing_span-report))]
+    (is (= :missing_file (:reason mf-item)))
     (is (= path-placeholder (:path mf-item)))
     (is (not (string/includes? (pr-str mf-item) "/secret/notes.md")))
-    (is (result/ok? (schema/validate :citena/DriftReport missing-file-report)))
-    (is (= :missing-container (:reason mc-item)))
+    (is (result/ok? (schema/validate :citena/DriftReport missing_file-report)))
+    (is (= :missing_container (:reason mc-item)))
     (is (not (string/includes? (pr-str mc-item) "secret-heading")))
     (is (not (string/includes? (pr-str mc-item) "/secret/notes.md")))
-    (is (result/ok? (schema/validate :citena/DriftReport missing-container-report)))
-    (is (= :source-missing (:reason (first (:results source-missing-report)))))
-    (is (= :invalid-anchor (:reason (first (:results invalid-anchor-report)))))
-    (is (= :missing-span (:reason copy-item)))
+    (is (result/ok? (schema/validate :citena/DriftReport missing_container-report)))
+    (is (= :source_missing (:reason (first (:results source_missing-report)))))
+    (is (= :invalid_anchor (:reason (first (:results invalid_anchor-report)))))
+    (is (= :missing_span (:reason copy-item)))
     (is (= excerpt-placeholder (get-in copy-item [:diff :diff])))
     (is (true? (:redacted copy-item)))
-    (is (= :ambiguous-span (:reason (first (:results ambiguous-span-report)))))
-    (is (= :border-mismatch (:reason (first (:results border-mismatch-report)))))))
+    (is (= :ambiguous_span (:reason (first (:results ambiguous_span-report)))))
+    (is (= :border_mismatch (:reason (first (:results border_mismatch-report)))))))
 
 (deftest private-witness-diff-redaction-test
   (let [path-placeholder (:redacted_path_placeholder (defaults/section :privacy))
@@ -406,7 +406,7 @@
                                       :kind :bibliographic
                                       :title "Design Handbook"}}
                  "src-git" {:witness {:witness_id "w-git"
-                                      :kind :git_span
+                                      :kind :git_file
                                       :repo "https://example.org/repo.git"
                                       :rev "0123456789abcdef"
                                       :path "docs/guide.md"}}
@@ -428,27 +428,27 @@
         (is (= 4 (get-in report [:summary :unanchored])))
         (is (= 0 (get-in report [:summary :failed])))
         (is (= :unanchored (:status (get by-id "c-web"))))
-        (is (= :no-local-snapshot (:reason (get by-id "c-web"))))
+        (is (= :no_local_snapshot (:reason (get by-id "c-web"))))
         (is (false? (:failed (get by-id "c-web"))))
         (is (= :unanchored (:status (get by-id "c-cli"))))
-        (is (= :no-local-snapshot (:reason (get by-id "c-cli"))))
+        (is (= :no_local_snapshot (:reason (get by-id "c-cli"))))
         (is (= :unanchored (:status (get by-id "c-exp"))))
-        (is (= :unanchored-witness (:reason (get by-id "c-exp"))))
+        (is (= :no_local_snapshot (:reason (get by-id "c-exp"))))
         (is (= :unanchored (:status (get by-id "c-bib"))))
-        (is (= :unanchored-witness (:reason (get by-id "c-bib"))))))
+        (is (= :unanchored_witness (:reason (get by-id "c-bib"))))))
 
     (testing "opting :unanchored into :fail-on marks unanchored items as failed"
       (let [report (drift/evaluate-drift unanchored-cits
                                          {:sources sources
                                           :strict? false
-                                          :fail-on [:quote-drift :unanchored]
+                                          :fail-on [:quote_drift :unanchored]
                                           :source-store nil})]
         (is (= 4 (get-in report [:summary :unanchored])))
         (is (= 4 (get-in report [:summary :failed])))
         (is (every? :failed (:results report)))
         (is (result/ok? (schema/validate :citena/DriftReport report)))))
 
-    (testing "missing git_span, local_file, and anchored web_doc citations still fail as quote-drift / missing-file"
+    (testing "missing git_file, local_file, and anchored web_doc citations still fail as quote_drift / missing_file"
       (let [span {:exact "pinned quote" :match_mode :raw_markdown}
             hashes (pin-anchor base-doc nil span)
             anchored-cits [{:citation_id "c-git" :source_id "src-git" :span span :hashes hashes}
@@ -458,11 +458,11 @@
                                          {:sources sources
                                           :strict? false
                                           :source-store nil})]
-        (is (= 3 (get-in report [:summary :quote-drift])))
+        (is (= 3 (get-in report [:summary :quote_drift])))
         (is (= 0 (get-in report [:summary :unanchored])))
         (is (= 3 (get-in report [:summary :failed])))
-        (is (every? #(and (= :quote-drift (:status %))
-                          (= :missing-file (:reason %))
+        (is (every? #(and (= :quote_drift (:status %))
+                          (= :missing_file (:reason %))
                           (true? (:failed %)))
                     (:results report)))))))
 
@@ -514,7 +514,7 @@
         anchored-web-cit {:source_id "web-anchored" :container container :span span :hashes pinned}
         anchored-cli-cit {:source_id "cli-anchored" :span cli-span :hashes cli-hashes}]
 
-    (testing "anchored mounted web_doc snapshot evaluates 4-state drift with ambient-update on outer chrome churn"
+    (testing "anchored mounted web_doc snapshot evaluates 4-state drift with ambient_update on outer chrome churn"
       (let [border-span {:start "with the " :end " here." :match_mode :raw_markdown}
             border-pinned (pin-anchor base-doc container border-span)
             border-cit {:source_id "web-anchored" :container container :span border-span :hashes border-pinned}
@@ -524,7 +524,7 @@
                                           {:sources sources :strict? true :source-store (constantly churned-doc)})
             ambient-fail (drift/evaluate-drift [anchored-web-cit]
                                                {:sources sources
-                                                :fail-on [:quote-drift :ambient-update]
+                                                :fail-on [:quote_drift :ambient_update]
                                                 :source-store (constantly churned-doc)})
             ctx (drift/evaluate-drift [anchored-web-cit]
                                       {:sources sources :strict? true :source-store (constantly context-doc)})
@@ -535,19 +535,19 @@
         (is (= :fresh (get-in fresh [:results 0 :status])))
         (is (= :unchanged (get-in fresh [:results 0 :reason])))
         (is (false? (get-in fresh [:results 0 :failed])))
-        (is (= :ambient-update (get-in ambient [:results 0 :status])))
-        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (= :ambient_update (get-in ambient [:results 0 :status])))
+        (is (= :ambient_edit (get-in ambient [:results 0 :reason])))
         (is (false? (get-in ambient [:results 0 :failed])))
-        (is (= :ambient-update (get-in ambient-fail [:results 0 :status])))
+        (is (= :ambient_update (get-in ambient-fail [:results 0 :status])))
         (is (true? (get-in ambient-fail [:results 0 :failed])))
-        (is (= :context-drift (get-in ctx [:results 0 :status])))
-        (is (= :semantic-edit (get-in ctx [:results 0 :reason])))
+        (is (= :context_drift (get-in ctx [:results 0 :status])))
+        (is (= :semantic_edit (get-in ctx [:results 0 :reason])))
         (is (true? (get-in ctx [:results 0 :failed])))
-        (is (= :quote-drift (get-in quote-d [:results 0 :status])))
-        (is (= :missing-span (get-in quote-d [:results 0 :reason])))
+        (is (= :quote_drift (get-in quote-d [:results 0 :status])))
+        (is (= :missing_span (get-in quote-d [:results 0 :reason])))
         (is (true? (get-in quote-d [:results 0 :failed])))
-        (is (= :quote-drift (get-in border-quote-d [:results 0 :status])))
-        (is (= :quote-changed (get-in border-quote-d [:results 0 :reason])))
+        (is (= :quote_drift (get-in border-quote-d [:results 0 :status])))
+        (is (= :quote_changed (get-in border-quote-d [:results 0 :reason])))
         (is (true? (get-in border-quote-d [:results 0 :failed])))))
 
     (testing "anchored mounted snapshot folds witness.snapshot_sha256 into Level 1 file-match?"
@@ -555,19 +555,19 @@
             cit {:source_id "web-anchored" :container container :span span :hashes pinned-to-churned}
             report (drift/evaluate-drift [cit]
                                          {:sources sources :strict? true :source-store (constantly churned-doc)})]
-        ;; hashes.file_sha256 matches churned-doc, but witness.snapshot_sha256 holds base-sha -> ambient-update
-        (is (= :ambient-update (get-in report [:results 0 :status])))
-        (is (= :ambient-edit (get-in report [:results 0 :reason])))
+        ;; hashes.file_sha256 matches churned-doc, but witness.snapshot_sha256 holds base-sha -> ambient_update
+        (is (= :ambient_update (get-in report [:results 0 :status])))
+        (is (= :ambient_edit (get-in report [:results 0 :reason])))
         (is (false? (get-in report [:results 0 :failed])))))
 
-    (testing "anchored mounted local_cli whole-file snapshot preserves ambient-update on unrelated output lines"
+    (testing "anchored mounted local_cli whole-file snapshot preserves ambient_update on unrelated output lines"
       (let [fresh (drift/evaluate-drift [anchored-cli-cit]
                                         {:sources sources :strict? true :source-store (constantly cli-stdout)})
             ambient (drift/evaluate-drift [anchored-cli-cit]
                                           {:sources sources :strict? true :source-store (constantly cli-churned)})]
         (is (= :fresh (get-in fresh [:results 0 :status])))
-        (is (= :ambient-update (get-in ambient [:results 0 :status])))
-        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (= :ambient_update (get-in ambient [:results 0 :status])))
+        (is (= :ambient_edit (get-in ambient [:results 0 :reason])))
         (is (false? (get-in ambient [:results 0 :failed])))))
 
     (testing "unanchored snapshot-only witnesses verify raw bytes against snapshot_sha256"
@@ -582,12 +582,12 @@
         (is (= :fresh (get-in web-ok [:results 0 :status])))
         (is (= :unchanged (get-in web-ok [:results 0 :reason])))
         (is (false? (get-in web-ok [:results 0 :failed])))
-        (is (= :quote-drift (get-in web-bad [:results 0 :status])))
-        (is (= :snapshot-mismatch (get-in web-bad [:results 0 :reason])))
+        (is (= :quote_drift (get-in web-bad [:results 0 :status])))
+        (is (= :snapshot_mismatch (get-in web-bad [:results 0 :reason])))
         (is (true? (get-in web-bad [:results 0 :failed])))
         (is (= :fresh (get-in cli-ok [:results 0 :status])))
-        (is (= :quote-drift (get-in cli-bad [:results 0 :status])))
-        (is (= :snapshot-mismatch (get-in cli-bad [:results 0 :reason])))
+        (is (= :quote_drift (get-in cli-bad [:results 0 :status])))
+        (is (= :snapshot_mismatch (get-in cli-bad [:results 0 :reason])))
         (is (true? (get-in cli-bad [:results 0 :failed])))
         (is (result/ok? (schema/validate :citena/DriftReport web-bad)))))
 
@@ -595,10 +595,10 @@
       (let [report (drift/evaluate-drift [{:source_id "web-no-digest" :mode :cite}]
                                          {:sources sources :strict? true :source-store (constantly base-doc)})]
         (is (= :unanchored (get-in report [:results 0 :status])))
-        (is (= :unanchored-witness (get-in report [:results 0 :reason])))
+        (is (= :unanchored_witness (get-in report [:results 0 :reason])))
         (is (false? (get-in report [:results 0 :failed])))))
 
-    (testing "malformed partial anchors fail deterministically as quote-drift / invalid-anchor"
+    (testing "malformed partial anchors fail deterministically as quote_drift / invalid_anchor"
       (doseq [partial-cit [{:source_id "web-snap-only" :container container}
                            {:source_id "web-snap-only" :span span}
                            {:source_id "web-snap-only" :hashes pinned}
@@ -607,10 +607,10 @@
                                             {:sources sources :source-store (constantly base-doc)})
               unmounted (drift/evaluate-drift [partial-cit]
                                               {:sources sources :source-store nil})]
-          (is (= :quote-drift (get-in mounted [:results 0 :status])) (pr-str partial-cit))
-          (is (= :invalid-anchor (get-in mounted [:results 0 :reason])) (pr-str partial-cit))
-          (is (= :quote-drift (get-in unmounted [:results 0 :status])) (pr-str partial-cit))
-          (is (= :invalid-anchor (get-in unmounted [:results 0 :reason])) (pr-str partial-cit)))))
+          (is (= :quote_drift (get-in mounted [:results 0 :status])) (pr-str partial-cit))
+          (is (= :invalid_anchor (get-in mounted [:results 0 :reason])) (pr-str partial-cit))
+          (is (= :quote_drift (get-in unmounted [:results 0 :status])) (pr-str partial-cit))
+          (is (= :invalid_anchor (get-in unmounted [:results 0 :reason])) (pr-str partial-cit)))))
 
     (testing "private web_doc snapshot redacts :path in drift items on mismatch and when unanchored"
       (let [path-placeholder (:redacted_path_placeholder (defaults/section :privacy))
@@ -639,14 +639,14 @@
                           :local_cli {:witness_id "w" :kind :local_cli :command ["true"]}
                           :experiment {:witness_id "w" :kind :experiment :experiment_id "e1" :observed_at "2026-04-01"}
                           :bibliographic {:witness_id "w" :kind :bibliographic :title "Book"})
-                      fail-on (if fail-on-unanchored? [:quote-drift :unanchored] [:quote-drift])
+                      fail-on (if fail-on-unanchored? [:quote_drift :unanchored] [:quote_drift])
                       rep (drift/evaluate-drift [{:source_id "s" :mode :cite}]
                                                 {:sources {"s" {:witness w}}
                                                  :strict? strict?
                                                  :fail-on fail-on
                                                  :source-store nil})
                       item (first (:results rep))]
-                  (and (contains? #{:fresh :ambient-update :context-drift :quote-drift} status)
+                  (and (contains? #{:fresh :ambient_update :context_drift :quote_drift} status)
                        (= :unanchored (:status item))
                        (= fail-on-unanchored? (:failed item))
                        (result/ok? (schema/validate :citena/DriftReport rep))))))
@@ -677,37 +677,39 @@
         json-orig "{\"meta\":{\"ts\":1},\"capabilities\":{\"hooks\":{\"v2\":true,\"v1\":false}}}"
         json-reordered "{\"capabilities\":{\"hooks\":{\"v1\":false,\"v2\":true}},\"meta\":{\"ts\":999}}"
         json-drifted "{\"capabilities\":{\"hooks\":{\"v1\":false,\"v2\":false}},\"meta\":{\"ts\":999}}"
-        ptr-scope {:kind :json_pointer :pointer "/capabilities/hooks"}
-        pinned-json (:hashes (:value (anchor/resolve-anchor json-orig {:output_scope ptr-scope})))
+        ptr-container {:kind :json_pointer :pointer "/capabilities/hooks"}
+        json-span {:exact "{\"v1\":false,\"v2\":true}" :match_mode :raw_markdown}
+        pinned-json (:hashes (:value (anchor/resolve-anchor json-orig {:container ptr-container :span json-span})))
         sources {"cli-features" {:path "snapshots/features.txt"
+                                 :output_scope cols-scope
                                  :witness {:witness_id "w-cli-feat"
                                            :kind :local_cli
                                            :command ["codex" "features" "list"]
-                                           :snapshot_sha256 (hash/sha256-string features-orig)
-                                           :output_scope cols-scope}}
+                                           :snapshot_sha256 (hash/sha256-string features-orig)}}
                  "cli-json" {:path "snapshots/info.json"
+                             :container ptr-container
+                             :span json-span
                              :witness {:witness_id "w-cli-json"
                                        :kind :local_cli
-                                       :command ["tool" "info" "--json"]
-                                       :output_scope ptr-scope}}
+                                       :command ["tool" "info" "--json"]}}
                  "cli-private" {:path "private/secret-cli.txt"
+                                :output_scope row-scope
                                 :witness {:witness_id "w-cli-priv"
                                           :kind :local_cli
                                           :command ["secret-tool" "dump"]
-                                          :private true
-                                          :output_scope row-scope}}}]
+                                          :private true}}}]
 
-    (testing "flipping unselected column classifies as ambient-update (exit 0) while changing selected column triggers quote-drift with scoped diff"
+    (testing "flipping unselected column classifies as ambient_update (exit 0) while changing selected column triggers quote_drift with scoped diff"
       (let [cit {:source_id "cli-features" :mode :cite :span span :hashes pinned-cols}
             fresh (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-orig)})
             ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-unselected-changed)})
             drifted (drift/evaluate-drift [cit] {:sources sources :strict? false :source-store (constantly features-selected-changed)})]
         (is (= :fresh (get-in fresh [:results 0 :status])))
-        (is (= :ambient-update (get-in ambient [:results 0 :status])))
-        (is (= :ambient-edit (get-in ambient [:results 0 :reason])))
+        (is (= :ambient_update (get-in ambient [:results 0 :status])))
+        (is (= :ambient_edit (get-in ambient [:results 0 :reason])))
         (is (false? (get-in ambient [:results 0 :failed])))
-        (is (= :quote-drift (get-in drifted [:results 0 :status])))
-        (is (= :missing-span (get-in drifted [:results 0 :reason])))
+        (is (= :quote_drift (get-in drifted [:results 0 :status])))
+        (is (= :missing_span (get-in drifted [:results 0 :reason])))
         (is (true? (get-in drifted [:results 0 :failed])))
         ;; Diff compares scoped projection (no host-local `enabled` column values).
         (is (= "shell_tool stable\nhooks_v2 stable" (get-in drifted [:results 0 :diff :actual])))
@@ -722,25 +724,25 @@
                  :hashes pinned-row}
             ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-unselected-changed)})
             drifted (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly features-selected-changed)})]
-        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (= :ambient_update (get-in ambient [:results 0 :status])))
         (is (false? (get-in ambient [:results 0 :failed])))
-        (is (= :quote-drift (get-in drifted [:results 0 :status])))
-        (is (= :quote-changed (get-in drifted [:results 0 :reason])))
+        (is (= :quote_drift (get-in drifted [:results 0 :status])))
+        (is (= :quote_changed (get-in drifted [:results 0 :reason])))
         (is (= "shell_tool stable" (get-in drifted [:results 0 :diff :actual])))))
 
-    (testing "json_pointer + RFC 8785 JCS isolates key reordering and unrelated JSON fields as ambient-update"
+    (testing "json_pointer container + RFC 8785 JCS isolates key reordering and unrelated JSON fields as ambient_update"
       (let [cit {:source_id "cli-json" :mode :cite :hashes pinned-json}
             ambient (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-reordered)})
             drifted (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly json-drifted)})
-            bad-ptr (drift/evaluate-drift [(assoc cit :output_scope {:kind :json_pointer :pointer "/missing"})]
+            bad-ptr (drift/evaluate-drift [(assoc cit :container {:kind :json_pointer :pointer "/missing"})]
                                           {:sources sources :strict? true :check-mode :full :source-store (constantly json-orig)})]
-        (is (= :ambient-update (get-in ambient [:results 0 :status])))
+        (is (= :ambient_update (get-in ambient [:results 0 :status])))
         (is (false? (get-in ambient [:results 0 :failed])))
-        (is (= :quote-drift (get-in drifted [:results 0 :status])))
-        (is (= :quote-changed (get-in drifted [:results 0 :reason])))
+        (is (= :quote_drift (get-in drifted [:results 0 :status])))
+        (is (= :missing_span (get-in drifted [:results 0 :reason])))
         (is (= "{\"v1\":false,\"v2\":false}" (get-in drifted [:results 0 :diff :actual])))
-        (is (= :quote-drift (get-in bad-ptr [:results 0 :status])))
-        (is (= :invalid-anchor (get-in bad-ptr [:results 0 :reason])))))
+        (is (= :quote_drift (get-in bad-ptr [:results 0 :status])))
+        (is (= :missing_container (get-in bad-ptr [:results 0 :reason])))))
 
     (testing "private local_cli witness redacts scoped diffs and paths"
       (let [excerpt-placeholder (:redacted_excerpt_placeholder (defaults/section :privacy))
@@ -748,7 +750,7 @@
             cit {:source_id "cli-private" :mode :cite :pinned_text "shell_tool beta" :hashes pinned-row}
             drifted (drift/evaluate-drift [cit] {:sources sources :source-store (constantly features-selected-changed)})
             item (get-in drifted [:results 0])]
-        (is (= :quote-drift (:status item)))
+        (is (= :quote_drift (:status item)))
         (is (= path-placeholder (:path item)))
         (is (= excerpt-placeholder (get-in item [:diff :actual])))
         (is (true? (:redacted item)))
@@ -779,7 +781,7 @@
                           "</article><footer>Footer 99</footer></body></html>")
         html-rewrap (string/replace html-orig "Lead visible prose stays here." "Lead visible\nprose   stays here.")
         html-semantic (string/replace html-orig "Lead visible prose stays here." "Lead visible prose was edited.")
-        html-quote-drift (string/replace html-orig "Pinned quote line two." "Pinned quote line CHANGED.")
+        html-quote-mutated (string/replace html-orig "Pinned quote line two." "Pinned quote line CHANGED.")
         container {:kind :html_element
                    :selector "article#spec"
                    :exclude [".copy-button" ".last-updated" "time"]}
@@ -795,34 +797,34 @@
                                        :url "https://example.org/spec"
                                        :snapshot_sha256 (:file_sha256 pinned-hashes)}}}
         cit {:source_id "web-spec" :mode :cite}]
-    (testing "outer chrome, class rotation, wrapper refactors, scripts/comments, and excluded widget mutations classify as ambient-update (exit 0 even under --strict)"
+    (testing "outer chrome, class rotation, wrapper refactors, scripts/comments, and excluded widget mutations classify as ambient_update (exit 0 even under --strict)"
       (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-ambient)})
             item (get-in rep [:results 0])]
-        (is (= :ambient-update (:status item)))
-        (is (= :ambient-edit (:reason item)))
+        (is (= :ambient_update (:status item)))
+        (is (= :ambient_edit (:reason item)))
         (is (false? (:failed item)))
         (is (result/ok? (schema/validate :citena/DriftReport rep)))))
 
-    (testing "rewrapping visible prose inside selector classifies as context-drift (:rewrap-only)"
+    (testing "rewrapping visible prose inside selector classifies as context_drift (:rewrap_only)"
       (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-rewrap)})
             item (get-in rep [:results 0])]
-        (is (= :context-drift (:status item)))
-        (is (= :rewrap-only (:reason item)))
+        (is (= :context_drift (:status item)))
+        (is (= :rewrap_only (:reason item)))
         (is (true? (:rewrap_only item)))
         (is (true? (:failed item)))))
 
-    (testing "editing non-cited visible prose inside selector classifies as context-drift (:semantic-edit)"
+    (testing "editing non-cited visible prose inside selector classifies as context_drift (:semantic_edit)"
       (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-semantic)})
             item (get-in rep [:results 0])]
-        (is (= :context-drift (:status item)))
-        (is (= :semantic-edit (:reason item)))
+        (is (= :context_drift (:status item)))
+        (is (= :semantic_edit (:reason item)))
         (is (false? (:rewrap_only item)))))
 
-    (testing "editing cited span triggers quote-drift with stripped plain-text unified diff (zero raw HTML tags)"
-      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? false :source-store (constantly html-quote-drift)})
+    (testing "editing cited span triggers quote_drift with stripped plain-text unified diff (zero raw HTML tags)"
+      (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? false :source-store (constantly html-quote-mutated)})
             item (get-in rep [:results 0])]
-        (is (= :quote-drift (:status item)))
-        (is (= :missing-span (:reason item)))
+        (is (= :quote_drift (:status item)))
+        (is (= :missing_span (:reason item)))
         (is (true? (:failed item)))
         (is (string/includes? (get-in item [:diff :actual]) "Pinned quote line CHANGED."))
         (is (not (string/includes? (get-in item [:diff :actual]) "<article")))
@@ -831,15 +833,25 @@
 (defn- counting-markdown-parser
   [parse-count-atom]
   (let [delegate (commonmark/parser)]
-    (reify markdown/MarkdownParser
-      (parse-containers [_ input]
+    (reify
+      parser/ContentParser
+      (list-containers [_ raw-bytes opts]
         (swap! parse-count-atom inc)
-        (markdown/parse-containers delegate input))
-      (extract-headings [_ input]
-        (markdown/extract-headings delegate input))
-      (render-plain-text [_ input]
+        (parser/list-containers delegate raw-bytes opts))
+      (extract-container [_ raw-bytes selector opts]
         (swap! parse-count-atom inc)
-        (markdown/render-plain-text delegate input)))))
+        (parser/extract-container delegate raw-bytes selector opts))
+      (render-plain-text [_ raw-bytes selector opts]
+        (swap! parse-count-atom inc)
+        (parser/render-plain-text delegate raw-bytes selector opts))
+      parser/CachedContentParser
+      (parse-document [_ raw-bytes opts]
+        (swap! parse-count-atom inc)
+        (parser/parse-document delegate raw-bytes opts))
+      (extract-container-from-doc [_ parsed-doc selector opts]
+        (parser/extract-container-from-doc delegate parsed-doc selector opts))
+      (render-plain-text-from-doc [_ parsed-doc selector opts]
+        (parser/render-plain-text-from-doc delegate parsed-doc selector opts)))))
 
 (deftest fifty-citation-parse-once-cache-and-layered-short-circuit-test
   (let [md-doc (str "# Spec\n\n"
@@ -880,8 +892,8 @@
       (let [reads (atom 0)
             parses (atom 0)
             report (drift/evaluate-drift md-cits
-                                         {:parser (counting-markdown-parser parses)
-                                          :source-store (fn [_ _ _]
+                                         {:parsers {:markdown (counting-markdown-parser parses)}
+                                          :source-store (fn [_]
                                                           (swap! reads inc)
                                                           md-doc)})]
         (is (= 1 @reads))
@@ -904,8 +916,8 @@
       (let [reads (atom 0)
             parses (atom 0)
             report (drift/evaluate-drift md-cits
-                                         {:parser (counting-markdown-parser parses)
-                                          :source-store (fn [_ _ _]
+                                         {:parsers {:markdown (counting-markdown-parser parses)}
+                                          :source-store (fn [_]
                                                           (swap! reads inc)
                                                           md-outer-churn)})]
         (is (= 1 @reads))
@@ -917,7 +929,7 @@
                 :short_circuited_container 50
                 :full_span_evaluations 0}
                (:stats report)))
-        (is (every? #(and (= :ambient-update (:status %))
+        (is (every? #(and (= :ambient_update (:status %))
                           (= :container (:evaluated_to %))
                           (true? (:short_circuited %))
                           (= #{:file_sha256 :container_exact_sha256}
@@ -928,12 +940,12 @@
     (testing "50 HTML citations at Level 1 and Level 2"
       (let [reads-l1 (atom 0)
             rep-l1 (drift/evaluate-drift html-cits
-                                         {:source-store (fn [_ _ _]
+                                         {:source-store (fn [_]
                                                           (swap! reads-l1 inc)
                                                           html-doc)})
             reads-l2 (atom 0)
             rep-l2 (drift/evaluate-drift html-cits
-                                         {:source-store (fn [_ _ _]
+                                         {:source-store (fn [_]
                                                           (swap! reads-l2 inc)
                                                           html-outer-churn)})]
         (is (= 1 @reads-l1))
@@ -952,7 +964,7 @@
                 :short_circuited_container 50
                 :full_span_evaluations 0}
                (:stats rep-l2)))
-        (is (every? #(= :ambient-update (:status %)) (:results rep-l2)))))
+        (is (every? #(= :ambient_update (:status %)) (:results rep-l2)))))
 
     (testing "--full-audit (:full) retains parse-once cache while catching hand-corrupted hashes"
       (let [reads (atom 0)
@@ -963,13 +975,13 @@
                                (assoc-in [1 :hashes :container_norm_sha256]
                                          (str "sha256:" (apply str (repeat 64 "f")))))
             layered-rep (drift/evaluate-drift corrupted-cits
-                                              {:parser (counting-markdown-parser (atom 0))
+                                              {:parsers {:markdown (counting-markdown-parser (atom 0))}
                                                :source-store (constantly md-doc)})
             full-rep (drift/evaluate-drift corrupted-cits
                                            {:full-audit true
                                             :strict? true
-                                            :parser (counting-markdown-parser parses)
-                                            :source-store (fn [_ _ _]
+                                            :parsers {:markdown (counting-markdown-parser parses)}
+                                            :source-store (fn [_]
                                                             (swap! reads inc)
                                                             md-doc)})]
         (is (= 50 (get-in layered-rep [:stats :short_circuited_file])))
@@ -982,10 +994,10 @@
                 :short_circuited_container 0
                 :full_span_evaluations 50}
                (:stats full-rep)))
-        (is (= :quote-drift (get-in full-rep [:results 0 :status])))
-        (is (= :quote-changed (get-in full-rep [:results 0 :reason])))
-        (is (= :context-drift (get-in full-rep [:results 1 :status])))
-        (is (= :semantic-edit (get-in full-rep [:results 1 :reason])))
+        (is (= :quote_drift (get-in full-rep [:results 0 :status])))
+        (is (= :quote_changed (get-in full-rep [:results 0 :reason])))
+        (is (= :context_drift (get-in full-rep [:results 1 :status])))
+        (is (= :semantic_edit (get-in full-rep [:results 1 :reason])))
         (is (= 48 (get-in full-rep [:summary :fresh])))
         (is (every? #(and (= :span (:evaluated_to %))
                           (false? (:short_circuited %)))
@@ -1006,8 +1018,8 @@
                                     "First line of prose with the pinned quote here.")
           rep (drift/evaluate-drift [cit] {:source-store (constantly rewrapped)})
           item (first (:results rep))]
-      (is (= :quote-drift (:status item)))
-      (is (= :missing-span (:reason item)))
+      (is (= :quote_drift (:status item)))
+      (is (= :missing_span (:reason item)))
       (is (= :span (:evaluated_to item)))
       (is (false? (:short_circuited item)))
       (is (= 0 (get-in rep [:stats :short_circuited_container])))
@@ -1027,8 +1039,8 @@
           rep (drift/evaluate-drift [cit] {:source-store (constantly doc-v2)})
           item (first (:results rep))]
       ;; Container raw bytes are identical across doc-v1 and doc-v2, yet rendered_text changed!
-      (is (= :quote-drift (:status item)))
-      (is (= :missing-span (:reason item)))
+      (is (= :quote_drift (:status item)))
+      (is (= :missing_span (:reason item)))
       (is (= :span (:evaluated_to item)))
       (is (false? (:short_circuited item)))
       (is (= 0 (get-in rep [:stats :short_circuited_container])))
@@ -1046,7 +1058,7 @@
           cit {:source_id "web-1" :container container :span span :hashes pinned}
           rep (drift/evaluate-drift [cit] {:sources sources :source-store (constantly base-doc)})
           item (first (:results rep))]
-      (is (= :ambient-update (:status item)))
+      (is (= :ambient_update (:status item)))
       (is (= :container (:evaluated_to item)))
       (is (true? (:short_circuited item)))
       (is (= 0 (get-in rep [:stats :short_circuited_file])))
@@ -1072,15 +1084,15 @@
           rep-utf8 (drift/evaluate-drift [bad-utf8-cit] {:source-store (constantly bad-utf8)})
           rep-html-raw (drift/evaluate-drift [html-raw-cit] {:source-store (constantly base-doc)})
           rep-incomplete (drift/evaluate-drift [incomplete-hash-cit] {:source-store (constantly base-doc)})]
-      (is (= :quote-drift (get-in rep-utf8 [:results 0 :status])))
-      (is (= :missing-file (get-in rep-utf8 [:results 0 :reason])))
+      (is (= :quote_drift (get-in rep-utf8 [:results 0 :status])))
+      (is (= :missing_file (get-in rep-utf8 [:results 0 :reason])))
       (is (= :none (get-in rep-utf8 [:results 0 :evaluated_to])))
       (is (false? (get-in rep-utf8 [:results 0 :short_circuited])))
-      (is (= :quote-drift (get-in rep-html-raw [:results 0 :status])))
-      (is (= :invalid-anchor (get-in rep-html-raw [:results 0 :reason])))
+      (is (= :quote_drift (get-in rep-html-raw [:results 0 :status])))
+      (is (= :invalid_anchor (get-in rep-html-raw [:results 0 :reason])))
       (is (= :none (get-in rep-html-raw [:results 0 :evaluated_to])))
-      (is (= :quote-drift (get-in rep-incomplete [:results 0 :status])))
-      (is (= :invalid-anchor (get-in rep-incomplete [:results 0 :reason])))
+      (is (= :quote_drift (get-in rep-incomplete [:results 0 :status])))
+      (is (= :invalid_anchor (get-in rep-incomplete [:results 0 :reason])))
       (is (= :none (get-in rep-incomplete [:results 0 :evaluated_to])))))
 
   (testing "pre-short-circuit guards reject malformed output_scope and malformed span optional fields even when file_sha256 matches"
@@ -1104,8 +1116,8 @@
       (doseq [cit [bad-scope-kind bad-scope-str bad-ptr-scope bad-span-occ bad-span-prefix]]
         (let [rep (drift/evaluate-drift [cit] {:source-store (constantly base-doc)})
               item (first (:results rep))]
-          (is (= :quote-drift (:status item)) (pr-str cit))
-          (is (= :invalid-anchor (:reason item)) (pr-str cit))
+          (is (= :quote_drift (:status item)) (pr-str cit))
+          (is (= :invalid_anchor (:reason item)) (pr-str cit))
           (is (= :none (:evaluated_to item)) (pr-str cit))
           (is (false? (:short_circuited item)) (pr-str cit))))))
 
@@ -1120,7 +1132,7 @@
                      :hashes (assoc pinned :quote_sha256 (str "sha256:" (apply str (repeat 64 "0"))))}
           default-item (drift/evaluate-citation corrupted nil (constantly base-doc))
           layered-item (drift/evaluate-citation corrupted nil (constantly base-doc) {:check-mode :layered})]
-      (is (= :quote-drift (:status default-item)))
+      (is (= :quote_drift (:status default-item)))
       (is (= :span (:evaluated_to default-item)))
       (is (false? (:short_circuited default-item)))
       (is (= :fresh (:status layered-item)))
@@ -1180,12 +1192,12 @@
     (is (= 1 (get-in rep [:stats :files_parsed])))
     (is (= 2 (get-in rep [:stats :containers_evaluated])))
     (is (= :fresh (:status r-inh)))
-    (is (= :outer-churn-suppressed (:reason r-inh)))
+    (is (= :outer_churn_suppressed (:reason r-inh)))
     (is (true? (:outer_churn_suppressed r-inh)))
     (is (= 1 (get-in rep [:summary :suppressed_outer_churn])))
     (is (= :container (:evaluated_to r-inh)))
     (is (true? (:short_circuited r-inh)))
-    (is (= :context-drift (:status r-opt)))
+    (is (= :context_drift (:status r-opt)))
     (is (= :span (:evaluated_to r-opt)))
     (is (false? (:short_circuited r-opt))))
 
@@ -1269,7 +1281,7 @@
                  "static-doc" {:path "guide.md"
                                :profile "static-file"
                                :witness {:witness_id "w-stat"
-                                         :kind :git_span
+                                         :kind :git_file
                                          :repo "https://example.org/r.git"
                                          :rev "0123456789abcdef"
                                          :path "guide.md"}}}
@@ -1288,50 +1300,50 @@
                   :span md-span
                   :hashes (pin-anchor md-v1 md-cont md-span)}
         store-for (fn [web-body md-body]
-                    (fn [sid _ _]
-                      (case sid
+                    (fn [{:keys [source-id]}]
+                      (case source-id
                         "web-vol" web-body
                         "static-doc" md-body
                         nil)))]
 
-    (testing "mixed project with fail_on [:quote-drift :ambient-update] suppresses volatile outer churn while failing static outer churn"
+    (testing "mixed project with fail_on [:quote_drift :ambient_update] suppresses volatile outer churn while failing static outer churn"
       (let [rep (drift/evaluate-drift [cit-vol cit-stat]
                                       {:sources sources
                                        :strict? true
-                                       :fail-on [:quote-drift :ambient-update]
+                                       :fail-on [:quote_drift :ambient_update]
                                        :source-store (store-for html-outer md-outer)})
             [r-vol r-stat] (:results rep)]
         (is (result/ok? (schema/validate :citena/DriftReport rep)))
         (is (= :fresh (:status r-vol)))
-        (is (= :outer-churn-suppressed (:reason r-vol)))
+        (is (= :outer_churn_suppressed (:reason r-vol)))
         (is (true? (:outer_churn_suppressed r-vol)))
         (is (false? (:failed r-vol)))
-        (is (= :ambient-update (:status r-stat)))
-        (is (= :ambient-edit (:reason r-stat)))
+        (is (= :ambient_update (:status r-stat)))
+        (is (= :ambient_edit (:reason r-stat)))
         (is (nil? (:outer_churn_suppressed r-stat)))
         (is (true? (:failed r-stat)))
         (is (= 1 (get-in rep [:summary :suppressed_outer_churn])))
         (is (= 1 (get-in rep [:summary :fresh])))
-        (is (= 1 (get-in rep [:summary :ambient-update])))
+        (is (= 1 (get-in rep [:summary :ambient_update])))
         (is (= 1 (get-in rep [:summary :failed])))))
 
-    (testing ":no-suppress? true disables outer_churn: suppress globally and restores raw :ambient-update"
+    (testing ":no-suppress? true disables outer_churn: suppress globally and restores raw :ambient_update"
       (let [rep (drift/evaluate-drift [cit-vol]
                                       {:sources sources
                                        :strict? true
-                                       :fail-on [:quote-drift :ambient-update]
+                                       :fail-on [:quote_drift :ambient_update]
                                        :no-suppress? true
                                        :source-store (store-for html-outer md-v1)})
             r-vol (first (:results rep))]
         (is (result/ok? (schema/validate :citena/DriftReport rep)))
-        (is (= :ambient-update (:status r-vol)))
-        (is (= :ambient-edit (:reason r-vol)))
+        (is (= :ambient_update (:status r-vol)))
+        (is (= :ambient_edit (:reason r-vol)))
         (is (nil? (:outer_churn_suppressed r-vol)))
         (is (true? (:failed r-vol)))
         (is (= 0 (get-in rep [:summary :suppressed_outer_churn])))
-        (is (= 1 (get-in rep [:summary :ambient-update])))))
+        (is (= 1 (get-in rep [:summary :ambient_update])))))
 
-    (testing "context-drift and quote-drift on outer_churn: suppress are never suppressed"
+    (testing "context_drift and quote_drift on outer_churn: suppress are never suppressed"
       (let [rep-ctx (drift/evaluate-drift [cit-vol]
                                           {:sources sources
                                            :strict? true
@@ -1342,13 +1354,13 @@
                                           :source-store (store-for html-quote md-v1)})
             r-ctx (first (:results rep-ctx))
             r-qt (first (:results rep-qt))]
-        (is (= :context-drift (:status r-ctx)))
-        (is (= :semantic-edit (:reason r-ctx)))
+        (is (= :context_drift (:status r-ctx)))
+        (is (= :semantic_edit (:reason r-ctx)))
         (is (nil? (:outer_churn_suppressed r-ctx)))
         (is (true? (:failed r-ctx)))
         (is (= 0 (get-in rep-ctx [:summary :suppressed_outer_churn])))
-        (is (= :quote-drift (:status r-qt)))
-        (is (= :missing-span (:reason r-qt)))
+        (is (= :quote_drift (:status r-qt)))
+        (is (= :missing_span (:reason r-qt)))
         (is (nil? (:outer_churn_suppressed r-qt)))
         (is (true? (:failed r-qt)))
         (is (= 0 (get-in rep-qt [:summary :suppressed_outer_churn]))))))
@@ -1370,29 +1382,29 @@
           cit-spanless {:citation_id "c-full" :source_id "cli-vol" :output_scope scope :hashes h-spanless}
           rep-sub (drift/evaluate-drift [cit-with-span]
                                         {:sources sources
-                                         :fail-on [:quote-drift :ambient-update]
+                                         :fail-on [:quote_drift :ambient_update]
                                          :source-store (constantly cli-inner-adj)})
           rep-full-outer (drift/evaluate-drift [cit-spanless]
                                                {:sources sources
-                                                :fail-on [:quote-drift :ambient-update]
+                                                :fail-on [:quote_drift :ambient_update]
                                                 :source-store (constantly cli-outer)})
           rep-full-inner (drift/evaluate-drift [cit-spanless]
                                                {:sources sources
-                                                :fail-on [:quote-drift :ambient-update]
+                                                :fail-on [:quote_drift :ambient_update]
                                                 :source-store (constantly cli-inner-adj)})]
       ;; output_scope + span: NOT a hash-verified Level 2 boundary -> must NOT suppress.
-      (is (= :ambient-update (get-in rep-sub [:results 0 :status])))
-      (is (= :ambient-edit (get-in rep-sub [:results 0 :reason])))
+      (is (= :ambient_update (get-in rep-sub [:results 0 :status])))
+      (is (= :ambient_edit (get-in rep-sub [:results 0 :reason])))
       (is (nil? (get-in rep-sub [:results 0 :outer_churn_suppressed])))
       (is (true? (get-in rep-sub [:results 0 :failed])))
       (is (= 0 (get-in rep-sub [:summary :suppressed_outer_churn])))
       ;; Spanless output_scope: hash-verified Level 2 boundary -> suppresses outer churn, fails inner edit.
       (is (= :fresh (get-in rep-full-outer [:results 0 :status])))
-      (is (= :outer-churn-suppressed (get-in rep-full-outer [:results 0 :reason])))
+      (is (= :outer_churn_suppressed (get-in rep-full-outer [:results 0 :reason])))
       (is (true? (get-in rep-full-outer [:results 0 :outer_churn_suppressed])))
       (is (false? (get-in rep-full-outer [:results 0 :failed])))
       (is (= 1 (get-in rep-full-outer [:summary :suppressed_outer_churn])))
-      (is (= :quote-drift (get-in rep-full-inner [:results 0 :status]))))))
+      (is (= :quote_drift (get-in rep-full-inner [:results 0 :status]))))))
 
 (defspec quiet-suppression-only-applies-to-container-verified-outer-churn 50
   (prop/for-all [edit-kind (gen/elements [:unchanged :outer :semantic :quote])
@@ -1413,7 +1425,7 @@
                       rep (drift/evaluate-drift [cit]
                                                 {:sources sources
                                                  :strict? true
-                                                 :fail-on [:quote-drift :ambient-update]
+                                                 :fail-on [:quote_drift :ambient_update]
                                                  :no-suppress? no-suppress?
                                                  :source-store (constantly edited)})
                       item (first (:results rep))]
@@ -1423,19 +1435,19 @@
                                          (= :unchanged (:reason item))
                                          (= 0 (get-in rep [:summary :suppressed_outer_churn])))
                          :outer (if no-suppress?
-                                  (and (= :ambient-update (:status item))
-                                       (= :ambient-edit (:reason item))
+                                  (and (= :ambient_update (:status item))
+                                       (= :ambient_edit (:reason item))
                                        (true? (:failed item))
                                        (= 0 (get-in rep [:summary :suppressed_outer_churn])))
                                   (and (= :fresh (:status item))
-                                       (= :outer-churn-suppressed (:reason item))
+                                       (= :outer_churn_suppressed (:reason item))
                                        (true? (:outer_churn_suppressed item))
                                        (false? (:failed item))
                                        (= 1 (get-in rep [:summary :suppressed_outer_churn]))))
-                         :semantic (and (= :context-drift (:status item))
+                         :semantic (and (= :context_drift (:status item))
                                         (true? (:failed item))
                                         (= 0 (get-in rep [:summary :suppressed_outer_churn])))
-                         :quote (and (= :quote-drift (:status item))
+                         :quote (and (= :quote_drift (:status item))
                                      (true? (:failed item))
                                      (= 0 (get-in rep [:summary :suppressed_outer_churn]))))))))
 
@@ -1447,14 +1459,14 @@
         exp-sha (hash/sha256-string exp-output)
         base-sources {"src-probe" {:path "scripts/probe.clj"
                                    :witness {:witness_id "w-probe"
-                                             :kind :git_blob
+                                             :kind :git_file
                                              :repo "https://example.org/repo.git"
                                              :rev "0123456789abcdef"
                                              :path "scripts/probe.clj"
                                              :snapshot_sha256 probe-v1-sha}}
                       "src-exp" {:path "artifacts/exp.json"
                                  :witness {:witness_id "w-exp"
-                                           :kind :code_experiment
+                                           :kind :experiment
                                            :experiment_id "exp-probe-1"
                                            :observed_at "2026-04-01T12:00:00Z"
                                            :snapshot_sha256 exp-sha
@@ -1470,8 +1482,8 @@
     (testing "fresh when both experiment artifact and code_ref Git file match"
       (let [rep (drift/evaluate-drift [cit]
                                       {:sources base-sources
-                                       :source-store (fn [sid _ _]
-                                                       (case sid
+                                       :source-store (fn [{:keys [source-id]}]
+                                                       (case source-id
                                                          "src-probe" probe-v1
                                                          "src-exp" exp-output
                                                          nil))})
@@ -1486,8 +1498,8 @@
     (testing "editing the referenced Git file flags code_ref staleness orthogonally without mutating 4-state artifact status"
       (let [rep (drift/evaluate-drift [cit]
                                       {:sources base-sources
-                                       :source-store (fn [sid _ _]
-                                                       (case sid
+                                       :source-store (fn [{:keys [source-id]}]
+                                                       (case source-id
                                                          "src-probe" probe-v2
                                                          "src-exp" exp-output
                                                          nil))})
@@ -1497,16 +1509,16 @@
         (is (= :unchanged (:reason item)))
         (is (true? (:failed item)))
         (is (= :stale (get-in item [:code_ref_status :status])))
-        (is (= :hash-mismatch (get-in item [:code_ref_status :reason])))
+        (is (= :hash_mismatch (get-in item [:code_ref_status :reason])))
         (is (= 1 (get-in rep [:summary :stale_code_refs])))
         (is (= 1 (get-in rep [:summary :failed])))))
 
-    (testing "changing the Git witness rev flags code_ref :rev-mismatch staleness"
+    (testing "changing the Git witness rev flags code_ref :rev_mismatch staleness"
       (let [bumped-sources (assoc-in base-sources ["src-probe" :witness :rev] "fedcba9876543210")
             rep (drift/evaluate-drift [cit]
                                       {:sources bumped-sources
-                                       :source-store (fn [sid _ _]
-                                                       (case sid
+                                       :source-store (fn [{:keys [source-id]}]
+                                                       (case source-id
                                                          "src-probe" probe-v1
                                                          "src-exp" exp-output
                                                          nil))})
@@ -1514,4 +1526,4 @@
         (is (result/ok? (schema/validate :citena/DriftReport rep)))
         (is (true? (:failed item)))
         (is (= :stale (get-in item [:code_ref_status :status])))
-        (is (= :rev-mismatch (get-in item [:code_ref_status :reason])))))))
+        (is (= :rev_mismatch (get-in item [:code_ref_status :reason])))))))

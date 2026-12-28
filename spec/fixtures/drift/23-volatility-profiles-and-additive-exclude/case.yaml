@@ -14,13 +14,13 @@ expected_stats:
   full_span_evaluations: 0
 expected_results:
   - status: fresh
-    reason: outer-churn-suppressed
+    reason: outer_churn_suppressed
     outer_churn_suppressed: true
     evaluated_to: container
     short_circuited: true
     failed: false
   - status: fresh
-    reason: outer-churn-suppressed
+    reason: outer_churn_suppressed
     outer_churn_suppressed: true
     evaluated_to: container
     short_circuited: true

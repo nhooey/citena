@@ -15,7 +15,6 @@
   (:require
    [cheshire.core :as json]
    [citena.defaults :as defaults]
-   [citena.markdown :as markdown]
    [citena.parser :as parser]
    [citena.result :as result]
    [citena.shell.proc :as shell-proc]
@@ -308,7 +307,7 @@
   [lock state-atom {:keys [format] :as cfg} op raw-bytes selector opts]
   (locking lock
     (result/let-ok [_ (ensure-started! state-atom cfg)
-                    ^bytes bs (markdown/->utf8-bytes raw-bytes)
+                    ^bytes bs (utf8/->utf8-bytes raw-bytes)
                     :let [lims (defaults/section :limits)
                           max-bytes (if (contains? opts :max-file-bytes)
                                       (:max-file-bytes opts)

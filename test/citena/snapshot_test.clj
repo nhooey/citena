@@ -84,11 +84,11 @@
         (is (= 1 (get-in rep [:stats :short_circuited_file])))
         (is (= [] (:affected_citation_ids rep)))))
 
-    (testing ":outer-churn-only suppresses update on outer_churn: suppress with files_parsed == 1"
+    (testing ":outer_churn_only suppresses update on outer_churn: suppress with files_parsed == 1"
       (let [res (api/check-snapshot base-project html-outer {:source-id "web-limits"})
             rep (:value res)]
         (is (result/ok? res) (pr-str res))
-        (is (= :outer-churn-only (:verdict rep)))
+        (is (= :outer_churn_only (:verdict rep)))
         (is (true? (:raw_changed rep)))
         (is (false? (:kernel_changed rep)))
         (is (false? (:should_update rep)))
@@ -96,44 +96,44 @@
         (is (= 1 (get-in rep [:stats :short_circuited_container])))
         (is (= [] (:affected_citation_ids rep)))))
 
-    (testing ":outer-churn-only on outer_churn: report returns should_update true unless :kernel-only? true"
+    (testing ":outer_churn_only on outer_churn: report returns should_update true unless :kernel-only? true"
       (let [static-proj (assoc-in base-project [:sources :profiles "docs-site" :outer_churn] :report)
             res-default (api/check-snapshot static-proj html-outer {:source-id "web-limits"})
             res-kernel (api/check-snapshot static-proj html-outer {:source-id "web-limits"
                                                                    :kernel-only? true})]
         (is (result/ok? res-default) (pr-str res-default))
-        (is (= :outer-churn-only (get-in res-default [:value :verdict])))
+        (is (= :outer_churn_only (get-in res-default [:value :verdict])))
         (is (true? (get-in res-default [:value :should_update])))
         (is (result/ok? res-kernel) (pr-str res-kernel))
-        (is (= :outer-churn-only (get-in res-kernel [:value :verdict])))
+        (is (= :outer_churn_only (get-in res-kernel [:value :verdict])))
         (is (false? (get-in res-kernel [:value :should_update])))))
 
-    (testing ":kernel-changed on visible container prose edit attaches unified diff and affected citation ID"
+    (testing ":kernel_changed on visible container prose edit attaches unified diff and affected citation ID"
       (let [res (api/check-snapshot base-project html-prose
                                     {:source-id "web-limits"
                                      :source-store {"web-limits" {"snapshots/limits.html" html-v1}}})
             rep (:value res)]
         (is (result/ok? res) (pr-str res))
-        (is (= :kernel-changed (:verdict rep)))
+        (is (= :kernel_changed (:verdict rep)))
         (is (true? (:raw_changed rep)))
         (is (true? (:kernel_changed rep)))
         (is (true? (:should_update rep)))
         (is (= ["manifest#0"] (:affected_citation_ids rep)))
-        (is (= :context-drift (get-in rep [:results 0 :status])))
+        (is (= :context_drift (get-in rep [:results 0 :status])))
         (is (string/includes? (get-in rep [:results 0 :diff :diff] "") "enterprise tier"))))
 
-    (testing ":kernel-changed on quote edit and missing selector"
+    (testing ":kernel_changed on quote edit and missing selector"
       (let [r-quote (api/check-snapshot base-project html-quote {:source-id "web-limits"})
             r-miss (api/check-snapshot base-project html-missing-sel {:source-id "web-limits"})]
-        (is (= :kernel-changed (get-in r-quote [:value :verdict])))
+        (is (= :kernel_changed (get-in r-quote [:value :verdict])))
         (is (true? (get-in r-quote [:value :should_update])))
-        (is (= :quote-drift (get-in r-quote [:value :results 0 :status])))
-        (is (= :kernel-changed (get-in r-miss [:value :verdict])))
+        (is (= :quote_drift (get-in r-quote [:value :results 0 :status])))
+        (is (= :kernel_changed (get-in r-miss [:value :verdict])))
         (is (true? (get-in r-miss [:value :should_update])))
-        (is (= :missing-container (get-in r-miss [:value :results 0 :reason])))))))
+        (is (= :missing_container (get-in r-miss [:value :results 0 :reason])))))))
 
 (deftest snapshot-check-fail-safe-whole-file-unanchored-and-zero-citation-test
-  (testing "whole-file anchored citation lacking Level 2 boundary fails safe to :kernel-changed even under --kernel-only"
+  (testing "whole-file anchored citation lacking Level 2 boundary fails safe to :kernel_changed even under --kernel-only"
     (let [md-v1 "# Title\n\nStable quote.\n\nFooter v1.\n"
           md-outer "# Title\n\nStable quote.\n\nFooter v2.\n"
           span {:exact "Stable quote." :match_mode :raw_markdown}
@@ -151,12 +151,12 @@
                                          :hashes hashes}]}}
           res (api/check-snapshot proj md-outer {:source-id "doc" :kernel-only? true})]
       (is (result/ok? res) (pr-str res))
-      (is (= :kernel-changed (get-in res [:value :verdict])))
+      (is (= :kernel_changed (get-in res [:value :verdict])))
       (is (true? (get-in res [:value :kernel_changed])))
       (is (true? (get-in res [:value :should_update])))
       (is (= ["manifest#0"] (get-in res [:value :affected_citation_ids])))))
 
-  (testing "unanchored snapshot-only witness returns :identical on match and :kernel-changed on byte change"
+  (testing "unanchored snapshot-only witness returns :identical on match and :kernel_changed on byte change"
     (let [v1 "version=1.0.0\n"
           v2 "version=1.0.1\n"
           v1-sha (hash/sha256-string v1)
@@ -173,7 +173,7 @@
           r-ch (api/check-snapshot proj v2 {:source-id "cli" :kernel-only? true})]
       (is (= :identical (get-in r-id [:value :verdict])))
       (is (false? (get-in r-id [:value :should_update])))
-      (is (= :kernel-changed (get-in r-ch [:value :verdict])))
+      (is (= :kernel_changed (get-in r-ch [:value :verdict])))
       (is (true? (get-in r-ch [:value :should_update])))))
 
   (testing "zero-citation source with default container compares against mounted baseline and fails safe without baseline or boundary"
@@ -204,17 +204,17 @@
       (is (= :identical (get-in r-id [:value :verdict])))
       (is (= 0 (get-in r-id [:value :stats :files_parsed])))
       (is (false? (get-in r-id [:value :should_update])))
-      (is (= :outer-churn-only (get-in r-outer [:value :verdict])))
+      (is (= :outer_churn_only (get-in r-outer [:value :verdict])))
       (is (= 1 (get-in r-outer [:value :stats :files_parsed])))
       (is (false? (get-in r-outer [:value :should_update])))
-      (is (= :kernel-changed (get-in r-inner [:value :verdict])))
+      (is (= :kernel_changed (get-in r-inner [:value :verdict])))
       (is (true? (get-in r-inner [:value :should_update])))
-      (is (= :kernel-changed (get-in r-no-base [:value :verdict])))
+      (is (= :kernel_changed (get-in r-no-base [:value :verdict])))
       (is (true? (get-in r-no-base [:value :should_update])))
-      (is (= :kernel-changed (get-in r-no-bound [:value :verdict])))
+      (is (= :kernel_changed (get-in r-no-bound [:value :verdict])))
       (is (true? (get-in r-no-bound [:value :should_update])))))
 
-  (testing "output_scope + span without container fails safe to :kernel-changed even under --kernel-only, and zero-citation fallback never uses sub-span quote_sha256"
+  (testing "output_scope + span without container fails safe to :kernel_changed even under --kernel-only, and zero-citation fallback never uses sub-span quote_sha256"
     (let [cli-v1 "Header v1\nFlags:\n  --strict: enabled\nEndFlags\nFooter v1\n"
           cli-inner-adj "Header v1\nFlags:\n  --strict: disabled\nEndFlags\nFooter v1\n"
           scope {:kind :border_section :start "Flags:\n" :end "\nEndFlags"}
@@ -246,12 +246,12 @@
           res-cited (api/check-snapshot proj-cited cli-inner-adj {:source-id "cli" :kernel-only? true})
           res-zero (api/check-snapshot proj-zero cli-inner-adj {:source-id "cli" :kernel-only? true})]
       (is (result/ok? res-cited) (pr-str res-cited))
-      (is (= :kernel-changed (get-in res-cited [:value :verdict])))
+      (is (= :kernel_changed (get-in res-cited [:value :verdict])))
       (is (true? (get-in res-cited [:value :kernel_changed])))
       (is (true? (get-in res-cited [:value :should_update])))
       (is (= ["manifest#0"] (get-in res-cited [:value :affected_citation_ids])))
       (is (result/ok? res-zero) (pr-str res-zero))
-      (is (= :kernel-changed (get-in res-zero [:value :verdict])))
+      (is (= :kernel_changed (get-in res-zero [:value :verdict])))
       (is (true? (get-in res-zero [:value :should_update])))))
 
   (testing "mixed citation outer_churn overrides report self-consistent :outer_churn matching :should_update"
@@ -299,13 +299,13 @@
           r-mixed-ko (api/check-snapshot proj-vol-mixed html-outer {:source-id "web" :kernel-only? true})
           r-sup (api/check-snapshot proj-stat-suppressed html-outer {:source-id "web"})]
       (is (result/ok? r-mixed) (pr-str r-mixed))
-      (is (= :outer-churn-only (get-in r-mixed [:value :verdict])))
+      (is (= :outer_churn_only (get-in r-mixed [:value :verdict])))
       (is (= :report (get-in r-mixed [:value :outer_churn])))
       (is (true? (get-in r-mixed [:value :should_update])))
       (is (= :report (get-in r-mixed-ko [:value :outer_churn])))
       (is (false? (get-in r-mixed-ko [:value :should_update])))
       (is (result/ok? r-sup) (pr-str r-sup))
-      (is (= :outer-churn-only (get-in r-sup [:value :verdict])))
+      (is (= :outer_churn_only (get-in r-sup [:value :verdict])))
       (is (= :suppress (get-in r-sup [:value :outer_churn])))
       (is (false? (get-in r-sup [:value :should_update]))))))
 
@@ -379,13 +379,13 @@
                          :identical (and (= :identical (:verdict rep))
                                          (false? (:should_update rep))
                                          (= 0 (get-in rep [:stats :files_parsed])))
-                         :outer (and (= :outer-churn-only (:verdict rep))
+                         :outer (and (= :outer_churn_only (:verdict rep))
                                      (true? (:raw_changed rep))
                                      (false? (:kernel_changed rep))
                                      (= (and (not kernel-only?) (= :report outer-churn))
                                         (:should_update rep))
                                      (= 1 (get-in rep [:stats :files_parsed])))
-                         :inner (and (= :kernel-changed (:verdict rep))
+                         :inner (and (= :kernel_changed (:verdict rep))
                                      (true? (:raw_changed rep))
                                      (true? (:kernel_changed rep))
                                      (true? (:should_update rep))))))))

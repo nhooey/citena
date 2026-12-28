@@ -59,11 +59,11 @@
 
 (defn infer-frontend-id
   "Infers the built-in frontend ID from the keys of `raw-files` (`:yaml-tree`
-  when a Hybrid B or IR document file is present, otherwise `:manifests`)."
+  when `document.yaml` or `ir.yaml` is present, otherwise `:manifests`)."
   [raw-files]
   (if (and (map? raw-files)
            (some #(contains? raw-files %)
-                 ["document.yaml" "document.yml" "ir.yaml" "ir.yml" "ir.json"]))
+                 ["document.yaml" "ir.yaml"]))
     :yaml-tree
     :manifests))
 

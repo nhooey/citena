@@ -3,7 +3,7 @@ sources:
   cfg:
     witness:
       witness_id: w-cfg
-      kind: git_span
+      kind: git_file
       repo: https://example.org/org/policy.git
       rev: 0123456789abcdef
       path: config.toml

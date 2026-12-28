@@ -102,7 +102,7 @@
         (is (result/ok? (schema/validate :citena/Citation citation)))
         (is (= :fresh (:verified_status resolved)))
         (is (= (hash/sha256-string sample-md) snapshot_sha256))
-        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_ _ _] sample-md) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_] sample-md) {:strict? true})))))))
 
   (testing "Raw HTML html_element + exclude multi-<p> quote pin"
     (let [res (api/pin sample-html
@@ -120,7 +120,7 @@
         (is (= [{:selector ".copy-button" :matches 1}
                 {:selector ".updated" :matches 1}]
                (:exclude_counts inspect)))
-        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_ _ _] sample-html) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_] sample-html) {:strict? true})))))))
 
   (testing "local_cli output_scope pin (without span)"
     (let [res (api/pin sample-cli
@@ -136,7 +136,7 @@
       (let [{:keys [citation resolved]} (:value res)]
         (is (result/ok? (schema/validate :citena/Citation citation)))
         (is (= "hooks_v2 beta" (:quote resolved)))
-        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_ _ _] sample-cli) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_] sample-cli) {:strict? true})))))))
 
   (testing "Whole-file anchor pin"
     (let [toml "[core]\nmode = \"strict\"\n"
@@ -148,7 +148,7 @@
       (let [cit (:citation (:value res))]
         (is (not (contains? (:hashes cit) :container_exact_sha256)))
         (is (result/ok? (schema/validate :citena/Citation cit)))
-        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_ _ _] toml) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] toml) {:strict? true})))))))
 
   (testing "mode: absence pin over exhaustive catalog table"
     (let [res (api/pin sample-md
@@ -161,7 +161,7 @@
       (let [cit (:citation (:value res))]
         (is (= :absence (:mode cit)))
         (is (result/ok? (schema/validate :citena/Citation cit)))
-        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_ _ _] sample-md) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] sample-md) {:strict? true})))))))
 
   (testing "mode: absence with --match-mode only synthesizes whole-container exact span in requested match_mode"
     (let [res (api/pin sample-md
@@ -177,7 +177,7 @@
         (is (= :rendered_text (get-in cit [:span :match_mode])))
         (is (= "Flag | Supported\n--strict | yes\n--format | yes" (get-in cit [:span :exact])))
         (is (result/ok? (schema/validate :citena/Citation cit)))
-        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_ _ _] sample-md) {:strict? true})))))))
+        (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] sample-md) {:strict? true})))))))
 
   (testing "string-valued spec inputs decode via citena.schema/decode and preserve exact error codes"
     (let [ok-html (api/pin sample-html
@@ -250,7 +250,7 @@
           (doseq [b (remove nil? [(:prefix span) (:suffix span)])]
             (is (not (Character/isHighSurrogate (.charAt ^String b (dec (.length ^String b))))))
             (is (not (Character/isLowSurrogate (.charAt ^String b 0)))))
-          (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_ _ _] text) {:strict? true})))))))
+          (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] text) {:strict? true})))))))
 
     (testing "fails closed when no unique border can distinguish occurrence within max steps"
       (let [indistinguishable (str (apply str (repeat 20 "a")) "X" (apply str (repeat 20 "a"))
@@ -290,7 +290,7 @@
                       evaled (when (and validated (result/ok? validated))
                                (drift/evaluate-citation (:value validated)
                                                         nil
-                                                        (fn [_ _ _] html-doc)
+                                                        (fn [_] html-doc)
                                                         {:strict? true}))]
                   (and (result/ok? pin-res)
                        (result/ok? emitted)
@@ -445,11 +445,11 @@
                                         {:sources (:sources catalog)
                                          :profiles (:profiles catalog)
                                          :strict? true
-                                         :fail-on [:quote-drift :ambient-update]
+                                         :fail-on [:quote_drift :ambient_update]
                                          :source-store (constantly html-v2)})
               item (first (:results rep))]
           (is (= :fresh (:status item)))
-          (is (= :outer-churn-suppressed (:reason item)))
+          (is (= :outer_churn_suppressed (:reason item)))
           (is (true? (:outer_churn_suppressed item)))
           (is (false? (:failed item))))))
 

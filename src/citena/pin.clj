@@ -224,7 +224,7 @@
                                    [:match_mode])
 
                        :else (result/ok nil))
-                   ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                   ^bytes raw-bytes (utf8/->utf8-bytes doc-input)
                    :let [file-sha (hash/sha256-bytes raw-bytes)]
                    scoped (if (some? output-scope)
                             (result/bind (parser/lookup-parser parsers :cli)
@@ -330,7 +330,7 @@
 
          :else
          (let [eff-mm (or match-mode :raw_markdown)]
-           (result/let-ok [decoded (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))
+           (result/let-ok [decoded (utf8/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))
                            kernel (if (= :rendered_text eff-mm)
                                     (parser/render-plain-text-for parsers :markdown effective-bytes nil opts)
                                     (result/ok decoded))]
@@ -539,7 +539,7 @@
                                        [:span])
 
                            :else (result/ok nil))
-                       ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                       ^bytes raw-bytes (utf8/->utf8-bytes doc-input)
                        :let [file-sha (hash/sha256-bytes raw-bytes)
                              l2-spec {:output_scope output-scope :container eval-container}]
                        {:keys [final-span pre-container-level]}
@@ -608,7 +608,7 @@
                drift-item (drift/evaluate-citation
                            valid-citation
                            verify-sources
-                           (fn [_ _ _] raw-bytes)
+                           (fn [_] raw-bytes)
                            (medley/assoc-some {:parsers parsers
                                                :strict? true
                                                :check-mode :full}

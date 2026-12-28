@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 touches:
   - src/citena/schema.clj
   - src/citena/graph.clj

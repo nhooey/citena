@@ -3,7 +3,7 @@ sources:
   policy:
     witness:
       witness_id: w-policy
-      kind: git_span
+      kind: git_file
       repo: https://example.org/org/policy.git
       rev: 0123456789abcdef
       path: policy.md

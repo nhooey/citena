@@ -8,11 +8,11 @@
    [clojure.string :as string]))
 
 (defn- normalize-body-atx
-  [text parser]
+  [text parsers]
   (if (or (nil? text) (string/blank? text))
     ""
     (let [opts (cond-> {:normalize-atx? true}
-                 (some? parser) (assoc :parser parser))
+                 (some? parsers) (assoc :parsers parsers))
           res (compose/rebase-headings text 0 opts)]
       (if (result/ok? res)
         (:value res)
@@ -24,9 +24,9 @@
   single trailing newline (or `\"\"` when all sections collapsed)."
   ([resolved-ctx]
    (render resolved-ctx {}))
-  ([resolved-ctx {:keys [parser]}]
+  ([resolved-ctx {:keys [parsers]}]
    (let [tree (or (:tree resolved-ctx) [])
-         render-opts {:body-fn #(normalize-body-atx % parser)
+         render-opts {:body-fn #(normalize-body-atx % parsers)
                       :trim-title? true}
          blocks (->> tree
                      (map #(compose/render-assembled-node % render-opts))

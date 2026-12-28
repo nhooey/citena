@@ -2,16 +2,16 @@ schema_version: 1
 sources:
   cli-help:
     path: snapshots/help.txt
+    output_scope:
+      kind: border_section
+      start: "Flags:\n"
+      end: "\nExamples:"
     witness:
       witness_id: w-cli-help
       kind: local_cli
       command:
         - tool
         - --help
-      output_scope:
-        kind: border_section
-        start: "Flags:\n"
-        end: "\nExamples:"
     hashes:
       file_sha256: sha256:1cf9e1732ef346b9ec369ae119f72cc03c4cc4a351859235112f2a5871bce53f
       quote_sha256: sha256:be56797b6dade6431e0b66cba536bd82135823d7b641077b0dca9421fffa4dbf

@@ -155,19 +155,19 @@
     #(lower % opts))))
 
 (defn lower-project-files
-  "Lowers an in-memory `raw-files` map containing Hybrid B `document.yaml` /
-  `document.yml` (or canonical `ir.yaml` / `ir.yml` / `ir.json`) plus optional
-  `sources`, `citations`, `watch`, and `ledger` manifests into canonical
+  "Lowers an in-memory `raw-files` map containing Hybrid B `document.yaml`
+  (or canonical `ir.yaml`) plus optional `sources.yaml`, `citations.yaml`,
+  `watch.yaml`, and `ledger.yaml` / `ledgers/*.yaml` manifests into canonical
   `citena` project inputs `{:sources :citations :ir :ledgers :watch}`."
   ([raw-files]
    (lower-project-files raw-files {}))
   ([raw-files opts]
    (if-not (map? raw-files)
      (result/err :frontend/invalid-raw-files "raw-files must be a map of {relative-path content}")
-     (let [lower-opts (select-keys opts [:leaf-handlers :extension-keys :known-refs :parser])
-           [doc-path doc-raw] (manifests/find-first-file raw-files ["document.yaml" "document.yml"])
+     (let [lower-opts (select-keys opts [:leaf-handlers :extension-keys :known-refs :parsers])
+           [doc-path doc-raw] (manifests/find-first-file raw-files ["document.yaml"])
            [ir-path ir-raw] (when-not doc-path
-                              (manifests/find-first-file raw-files ["ir.yaml" "ir.yml" "ir.json"]))]
+                              (manifests/find-first-file raw-files ["ir.yaml"]))]
        (result/let-ok [[base-manifests ir-doc]
                        (result/collect
                         [(manifests/lower-project-files raw-files opts)
@@ -180,7 +180,7 @@
 
                            ir-path
                            (result/bind
-                            (manifests/parse-structured-file ir-path ir-raw)
+                            (manifests/parse-yaml-file ir-path ir-raw)
                             (fn [raw-ir]
                               (result/map-error-path
                                (result/bind

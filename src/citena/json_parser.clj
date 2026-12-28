@@ -29,29 +29,20 @@
   "Converts a UTF-8 `String` or `byte[]` into a `byte[]` wrapped in a
   `citena.result` envelope."
   [input]
-  (cond
-    (bytes? input) (result/ok input)
-    (string? input) (result/ok (.getBytes ^String input StandardCharsets/UTF_8))
-    :else (result/err :json/invalid-input
-                      "JSON input must be a UTF-8 string or byte array")))
+  (utf8/->utf8-bytes input {:error-code :json/invalid-input
+                            :error-message "JSON input must be a UTF-8 string or byte array"}))
 
 (defn decode-json-input
   "Converts `input` into raw UTF-8 bytes and strictly decodes it enforcing
   `limits.max_file_bytes`."
   ([input]
    (decode-json-input input {}))
-  ([input {:keys [max-file-bytes]
-           :or {max-file-bytes (:max_file_bytes (defaults/section :limits))}}]
-   (result/let-ok [^bytes raw-bytes (->utf8-bytes input)
-                   _ (if (and (some? max-file-bytes)
-                              (> (alength raw-bytes) (long max-file-bytes)))
-                       (result/err :json/file-too-large
-                                   (str "Input exceeds max_file_bytes limit of " max-file-bytes))
-                       (result/ok nil))
-                   ^String text (utf8/decode-strict raw-bytes {:error-code :json/invalid-utf8
-                                                               :error-prefix "Input is not valid UTF-8"})]
-     (result/ok {:raw-bytes raw-bytes
-                 :text text}))))
+  ([input opts]
+   (utf8/decode-input input (merge {:error-code :json/invalid-input
+                                    :error-message "JSON input must be a UTF-8 string or byte array"
+                                    :size-error-code :json/file-too-large
+                                    :utf8-error-code :json/invalid-utf8}
+                                   opts))))
 
 (defn escape-pointer-token
   "Escapes a single RFC 6901 JSON Pointer reference token (`~` -> `~0`, `/` -> `~1`)."

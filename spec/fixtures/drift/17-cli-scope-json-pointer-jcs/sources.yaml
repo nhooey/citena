@@ -2,6 +2,12 @@ schema_version: 1
 sources:
   cli-json:
     path: snapshots/info.stdout.txt
+    container:
+      kind: json_pointer
+      pointer: /caps/hooks~1v2
+    span:
+      exact: '{"a":1,"b~1":2}'
+      match_mode: raw_markdown
     witness:
       witness_id: w-cli-json
       kind: local_cli
@@ -9,9 +15,8 @@ sources:
         - tool
         - info
         - --json
-      output_scope:
-        kind: json_pointer
-        pointer: /caps/hooks~1v2
     hashes:
       file_sha256: sha256:497ee23c2f558123e9dbfa384a854a21a3de59d026566a574f992a376affbe2e
+      container_exact_sha256: sha256:eb39307fde25d31470db0a6a68eb6990ddd710650cb82276aa2a43646ccd2f7a
+      container_norm_sha256: sha256:eb39307fde25d31470db0a6a68eb6990ddd710650cb82276aa2a43646ccd2f7a
       quote_sha256: sha256:eb39307fde25d31470db0a6a68eb6990ddd710650cb82276aa2a43646ccd2f7a

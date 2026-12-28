@@ -1,6 +1,6 @@
 kind: verify
 mode: both
-no_drift: true
+graph_only: true
 expected_exit: 1
 expected_policy_finding_codes:
   - policy/attestation-below-minimum

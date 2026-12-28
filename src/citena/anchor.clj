@@ -18,7 +18,6 @@
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
-   (citena.html HtmlParser)
    (java.nio.charset StandardCharsets)))
 
 (def ^:private valid-match-modes
@@ -212,7 +211,7 @@
     (parser/render-plain-text-for (parser/resolve-parsers opts) :markdown effective-bytes nil opts)
 
     :else
-    (markdown/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))))
+    (utf8/decode-utf8 effective-bytes (select-keys opts [:max-file-bytes]))))
 
 (defn validate-span-spec
   "Validates the structural shape of a `:span` selector (including optional
@@ -306,24 +305,27 @@
    (parse-document doc-kind raw-bytes {}))
   ([doc-kind ^bytes raw-bytes opts]
    (let [parsers (parser/resolve-parsers opts)]
-     (case doc-kind
-       :html
-       (if (instance? HtmlParser (:html parsers))
-         (result/map-ok
-          (html/parse-document raw-bytes (select-keys opts [:max-file-bytes :max-ast-nodes]))
-          (fn [parsed] {:kind :html :parsed parsed}))
-         (result/ok {:kind :html-parser :parser (:html parsers)}))
-
-       :markdown
-       (result/map-ok
-        (parser/list-containers-for parsers :markdown raw-bytes opts)
-        (fn [containers] {:kind :markdown :containers containers}))
-
-       :markdown-plain-text
+     (cond
+       (= :markdown-plain-text doc-kind)
        (result/map-ok
         (parser/render-plain-text-for parsers :markdown raw-bytes nil opts)
         (fn [rendered] {:kind :markdown-plain-text :rendered-text rendered}))
 
+       (parser/supports-document-cache? (get parsers doc-kind))
+       (let [p (get parsers doc-kind)]
+         (result/map-ok
+          (parser/parse-document p raw-bytes opts)
+          (fn [parsed] {:kind doc-kind :parser p :parsed parsed})))
+
+       (= :markdown doc-kind)
+       (result/map-ok
+        (parser/list-containers-for parsers :markdown raw-bytes opts)
+        (fn [containers] {:kind :markdown :containers containers}))
+
+       (= :html doc-kind)
+       (result/ok {:kind :html-parser :parser (:html parsers)})
+
+       :else
        (result/err :anchor/invalid-container
                    (str "Unsupported parse document kind: " (pr-str doc-kind)))))))
 
@@ -379,8 +381,7 @@
     {:keys [parsed-doc scoped ignore-spans max-ignore-span-chars] :as opts}]
    (let [parsers (parser/resolve-parsers opts)
          has-scope? (some? output_scope)
-         is-html? (html-container? container)
-         is-md? (= :markdown (parser/format-for-selector container))
+         fmt (parser/format-for-selector container)
          scrub-opts (when (some? max-ignore-span-chars)
                       {:max-ignore-span-chars max-ignore-span-chars})]
      (result/let-ok [scoped-val (cond
@@ -392,12 +393,17 @@
                      :let [^String raw-scoped-text (:text scoped-val)
                            ^bytes effective-bytes (scoped->effective-bytes raw-bytes raw-scoped-text)]
                      raw-container-node (cond
-                                          (and is-html?
-                                               (= :html (:kind parsed-doc))
-                                               (some? (:parsed parsed-doc)))
-                                          (html/resolve-container-from-doc (:parsed parsed-doc) container)
+                                          (and (some? container)
+                                               (= fmt (:kind parsed-doc))
+                                               (some? (:parsed parsed-doc))
+                                               (parser/supports-document-cache? (:parser parsed-doc)))
+                                          (parser/extract-container-from-doc
+                                           (:parser parsed-doc)
+                                           (:parsed parsed-doc)
+                                           container
+                                           opts)
 
-                                          (and is-md?
+                                          (and (= :markdown fmt)
                                                (= :markdown (:kind parsed-doc))
                                                (some? (:containers parsed-doc)))
                                           (markdown/locate-container (:containers parsed-doc) container)
@@ -505,6 +511,6 @@
    (resolve-anchor doc-input anchor-spec {}))
   ([doc-input anchor-spec opts]
    (result/let-ok [_ (validate-anchor-spec anchor-spec)
-                   ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                   ^bytes raw-bytes (utf8/->utf8-bytes doc-input)
                    container-level (resolve-container-level raw-bytes anchor-spec opts)]
      (resolve-span-level (hash/sha256-bytes raw-bytes) container-level anchor-spec opts))))

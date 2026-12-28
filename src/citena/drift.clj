@@ -8,85 +8,83 @@
   (:require
    [citena.anchor :as anchor]
    [citena.defaults :as defaults]
-   [citena.hash :as hash]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.source-cache :as source-cache]
+   [citena.watch :as watch]
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
-   (com.github.difflib DiffUtils UnifiedDiffUtils)
-   (java.nio.file FileSystems Path PathMatcher)
-   (java.util.regex PatternSyntaxException)))
+   (com.github.difflib DiffUtils UnifiedDiffUtils)))
 
 (def classification-table
   "Maps `[file-match? container-exact-match? container-norm-match? quote-match?]`
   to `{:status :reason :rewrap_only}`."
   {[true  true  true  true]  {:status :fresh          :reason :unchanged     :rewrap_only false}
-   [false true  true  true]  {:status :ambient-update :reason :ambient-edit  :rewrap_only false}
-   [true  false true  true]  {:status :context-drift  :reason :rewrap-only   :rewrap_only true}
-   [false false true  true]  {:status :context-drift  :reason :rewrap-only   :rewrap_only true}
-   [true  false false true]  {:status :context-drift  :reason :semantic-edit :rewrap_only false}
-   [false false false true]  {:status :context-drift  :reason :semantic-edit :rewrap_only false}
-   [true  true  false true]  {:status :context-drift  :reason :semantic-edit :rewrap_only false}
-   [false true  false true]  {:status :context-drift  :reason :semantic-edit :rewrap_only false}
-   [true  true  true  false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [false true  true  false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [true  false true  false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [false false true  false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [true  false false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [false false false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [true  true  false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}
-   [false true  false false] {:status :quote-drift    :reason :quote-changed :rewrap_only false}})
+   [false true  true  true]  {:status :ambient_update :reason :ambient_edit  :rewrap_only false}
+   [true  false true  true]  {:status :context_drift  :reason :rewrap_only   :rewrap_only true}
+   [false false true  true]  {:status :context_drift  :reason :rewrap_only   :rewrap_only true}
+   [true  false false true]  {:status :context_drift  :reason :semantic_edit :rewrap_only false}
+   [false false false true]  {:status :context_drift  :reason :semantic_edit :rewrap_only false}
+   [true  true  false true]  {:status :context_drift  :reason :semantic_edit :rewrap_only false}
+   [false true  false true]  {:status :context_drift  :reason :semantic_edit :rewrap_only false}
+   [true  true  true  false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [false true  true  false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [true  false true  false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [false false true  false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [true  false false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [false false false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [true  true  false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
+   [false true  false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}})
 
 (def ^:private non-local-witness-kinds
   #{:web_doc :local_cli :experiment :bibliographic
-    :github_issue :github_pr :github_pr_comment :ci_run :code_experiment})
+    :github_issue :github_pr :github_pr_comment :ci_run})
 
 (def ^:private anchor-error->reason
-  {:anchor/missing-container :missing-container
-   :anchor/ambiguous-container :ambiguous-container
-   :anchor/missing-span :missing-span
-   :anchor/ambiguous-span :ambiguous-span
-   :anchor/border-mismatch :border-mismatch
-   :anchor/unsupported-container :invalid-anchor
-   :anchor/invalid-container :invalid-anchor
-   :anchor/invalid-span :invalid-anchor
-   :anchor/invalid-match-mode :invalid-anchor
-   :policy/ignore-span-max-chars-exceeded :invalid-anchor
-   :html/ast-too-large :invalid-anchor
-   :html/file-too-large :invalid-anchor
-   :html/invalid-utf8 :missing-file
-   :html/invalid-input :invalid-anchor
-   :markdown/file-too-large :invalid-anchor
-   :markdown/invalid-utf8 :missing-file
-   :markdown/invalid-input :invalid-anchor
-   :json/invalid-json :invalid-anchor
-   :json/invalid-utf8 :missing-file
-   :json/invalid-input :invalid-anchor
-   :json/file-too-large :invalid-anchor
-   :json/ast-too-large :invalid-anchor
-   :parser/unsupported-format :invalid-anchor
-   :parser/invalid-parser :invalid-anchor
-   :parser/worker-timeout :invalid-anchor
-   :parser/worker-failed :invalid-anchor
-   :parser/frame-too-large :invalid-anchor
-   :parser/untrusted-command :invalid-anchor
-   :scope/missing-border :missing-span
-   :scope/ambiguous-border :ambiguous-span
-   :scope/border-mismatch :border-mismatch
-   :scope/invalid-scope :invalid-anchor
-   :scope/invalid-json :invalid-anchor
-   :scope/invalid-json-pointer :invalid-anchor
-   :scope/json-pointer-not-found :invalid-anchor
-   :scope/column-out-of-range :invalid-anchor
-   :scope/missing-header-row :invalid-anchor
-   :scope/missing-header-column :invalid-anchor
-   :scope/duplicate-header-column :invalid-anchor
-   :scope/row-not-found :invalid-anchor
-   :scope/empty-projection :invalid-anchor})
+  {:anchor/missing-container :missing_container
+   :anchor/ambiguous-container :ambiguous_container
+   :anchor/missing-span :missing_span
+   :anchor/ambiguous-span :ambiguous_span
+   :anchor/border-mismatch :border_mismatch
+   :anchor/unsupported-container :invalid_anchor
+   :anchor/invalid-container :invalid_anchor
+   :anchor/invalid-span :invalid_anchor
+   :anchor/invalid-match-mode :invalid_anchor
+   :policy/ignore-span-max-chars-exceeded :invalid_anchor
+   :html/ast-too-large :invalid_anchor
+   :html/file-too-large :invalid_anchor
+   :html/invalid-utf8 :missing_file
+   :html/invalid-input :invalid_anchor
+   :markdown/file-too-large :invalid_anchor
+   :markdown/invalid-utf8 :missing_file
+   :markdown/invalid-input :invalid_anchor
+   :json/invalid-json :invalid_anchor
+   :json/invalid-utf8 :missing_file
+   :json/invalid-input :invalid_anchor
+   :json/file-too-large :invalid_anchor
+   :json/ast-too-large :invalid_anchor
+   :parser/unsupported-format :invalid_anchor
+   :parser/invalid-parser :invalid_anchor
+   :parser/worker-timeout :invalid_anchor
+   :parser/worker-failed :invalid_anchor
+   :parser/frame-too-large :invalid_anchor
+   :parser/untrusted-command :invalid_anchor
+   :scope/missing-border :missing_span
+   :scope/ambiguous-border :ambiguous_span
+   :scope/border-mismatch :border_mismatch
+   :scope/invalid-scope :invalid_anchor
+   :scope/invalid-json :invalid_anchor
+   :scope/invalid-json-pointer :invalid_anchor
+   :scope/json-pointer-not-found :invalid_anchor
+   :scope/column-out-of-range :invalid_anchor
+   :scope/missing-header-row :invalid_anchor
+   :scope/missing-header-column :invalid_anchor
+   :scope/duplicate-header-column :invalid_anchor
+   :scope/row-not-found :invalid_anchor
+   :scope/empty-projection :invalid_anchor})
 
 (defn classify-hashes
   "Pure lookup into `classification-table` for the 4-boolean hash match tuple."
@@ -182,14 +180,16 @@
          (if (result/err? policy-res)
            policy-res
            (let [effective-policy (:value policy-res)
-                 witness (:witness entry)
+                 raw-witness (:witness entry)
+                 witness (if (and (map? raw-witness) (not (contains? raw-witness :witness_id)))
+                           (assoc raw-witness :witness_id source-id)
+                           raw-witness)
                  merged-path (or (:path citation)
                                  (:path entry)
                                  (:path witness))
-                 merged-output-scope (cond
-                                       (contains? citation :output_scope) (:output_scope citation)
-                                       (contains? entry :output_scope) (:output_scope entry)
-                                       :else (:output_scope witness))
+                 merged-output-scope (if (contains? citation :output_scope)
+                                       (:output_scope citation)
+                                       (:output_scope entry))
                  declared-container (if (contains? citation :container)
                                       (:container citation)
                                       (:container entry))
@@ -219,13 +219,13 @@
 
 (defn- apply-outer-churn-policy
   [{:keys [status] :as classification} {:keys [effective_policy] :as overlay} {:keys [no-suppress?]}]
-  (let [suppress? (and (= :ambient-update status)
+  (let [suppress? (and (= :ambient_update status)
                        (policy/hash-verified-level2-boundary? overlay)
                        (not no-suppress?)
                        (= :suppress (:outer_churn effective_policy)))]
     (if suppress?
       {:status :fresh
-       :reason :outer-churn-suppressed
+       :reason :outer_churn_suppressed
        :rewrap_only false
        :outer_churn_suppressed true}
       classification)))
@@ -235,12 +235,12 @@
   (if outer-churn-suppressed?
     false
     (boolean (or (contains? fail-on status)
-                 (and strict? (= status :context-drift))))))
+                 (and strict? (= status :context_drift))))))
 
 (defn- rejected-alert?
   [disposition status]
   (boolean (and (= disposition :rejected)
-                (#{:context-drift :quote-drift} status))))
+                (#{:context_drift :quote_drift} status))))
 
 (defn- maybe-redact-item
   [item show-private]
@@ -273,20 +273,20 @@
     (maybe-redact-item base show-private)))
 
 (def ^:private redacted-anchor-messages
-  {:missing-container "Anchor container not found"
-   :ambiguous-container "Anchor container matched multiple candidates"
-   :missing-span "Anchor span not found"
-   :ambiguous-span "Anchor span matched multiple occurrences"
-   :border-mismatch "Anchor span borders did not match"
-   :invalid-anchor "Anchor specification is invalid"})
+  {:missing_container "Anchor container not found"
+   :ambiguous_container "Anchor container matched multiple candidates"
+   :missing_span "Anchor span not found"
+   :ambiguous_span "Anchor span matched multiple occurrences"
+   :border_mismatch "Anchor span borders did not match"
+   :invalid_anchor "Anchor specification is invalid"})
 
-(defn- quote-drift-item
+(defn- drifted-quote-item
   [common whole-file? hashes reason message opts
    & {:keys [evaluated-to observed-hashes diff] :or {evaluated-to :none}}]
   (build-drift-item
    (merge common
           {:whole-file? whole-file?
-           :status :quote-drift
+           :status :quote_drift
            :reason reason
            :evaluated-to evaluated-to
            :short-circuited? false
@@ -299,16 +299,16 @@
 (defn- err-result->drift-item
   [common whole-file? hashes err-res evaluated-to redact? opts
    & {:keys [fallback-reason fixed-reason redacted-msg observed-hashes diff]
-      :or {fallback-reason :invalid-anchor}}]
+      :or {fallback-reason :invalid_anchor}}]
   (let [err-info (first (:errors err-res))
         reason (or fixed-reason (get anchor-error->reason (:code err-info) fallback-reason))
         msg (if redact?
               (or redacted-msg (get redacted-anchor-messages reason "Anchor resolution failed"))
               (:message err-info))]
-    (quote-drift-item common whole-file? hashes reason msg opts
-                      :evaluated-to evaluated-to
-                      :observed-hashes observed-hashes
-                      :diff diff)))
+    (drifted-quote-item common whole-file? hashes reason msg opts
+                        :evaluated-to evaluated-to
+                        :observed-hashes observed-hashes
+                        :diff diff)))
 
 (defn- expected-text-for-diff
   [overlay]
@@ -364,8 +364,8 @@
     (cond
       (= :missing (:status src-entry))
       (let [reason (if (or snapshot-capable? (some? path) (some? snapshot-sha))
-                     :no-local-snapshot
-                     :unanchored-witness)]
+                     :no_local_snapshot
+                     :unanchored_witness)]
         [cache1
          (build-drift-item
           (merge common
@@ -373,7 +373,7 @@
                   :reason reason
                   :evaluated-to :none
                   :short-circuited? false
-                  :message (if (= reason :no-local-snapshot)
+                  :message (if (= reason :no_local_snapshot)
                              (str "No local snapshot mounted for " (name witness-kind) " witness " source_id)
                              (str "Unanchored " (name witness-kind) " witness " source_id))})
           opts)])
@@ -381,11 +381,11 @@
       (some? snapshot-sha)
       (if (= :invalid-input (:status src-entry))
         [cache1
-         (quote-drift-item common true nil :missing-file
-                           (if redact?
-                             "Source document encoding is invalid"
-                             (get-in src-entry [:error :message]))
-                           opts)]
+         (drifted-quote-item common true nil :missing_file
+                             (if redact?
+                               "Source document encoding is invalid"
+                               (get-in src-entry [:error :message]))
+                             opts)]
         (let [observed-file-sha (:file-sha256 src-entry)]
           (if (= snapshot-sha observed-file-sha)
             [cache1
@@ -403,8 +403,8 @@
              (build-drift-item
               (merge common
                      {:whole-file? true
-                      :status :quote-drift
-                      :reason :snapshot-mismatch
+                      :status :quote_drift
+                      :reason :snapshot_mismatch
                       :evaluated-to :file
                       :short-circuited? false
                       :rewrap-only? false
@@ -419,7 +419,7 @@
        (build-drift-item
         (merge common
                {:status :unanchored
-                :reason :unanchored-witness
+                :reason :unanchored_witness
                 :evaluated-to :none
                 :short-circuited? false
                 :message (str "Mounted " (name witness-kind) " witness " source_id
@@ -471,50 +471,50 @@
 
       (and non-local? partial-anchor?)
       [cache
-       (quote-drift-item common whole-file? hashes :invalid-anchor
-                         (cond
-                           (and (nil? span) (nil? output_scope))
-                           "Citation anchor is missing required :span selector"
-                           (nil? hashes) "Citation anchor is missing required :hashes"
-                           :else "Citation anchor specification is incomplete")
-                         opts)]
+       (drifted-quote-item common whole-file? hashes :invalid_anchor
+                           (cond
+                             (and (nil? span) (nil? output_scope))
+                             "Citation anchor is missing required :span selector"
+                             (nil? hashes) "Citation anchor is missing required :hashes"
+                             :else "Citation anchor specification is incomplete")
+                           opts)]
 
       :else
       (let [[cache1 src-entry] (source-cache/load-source cache source-store source_id path overlay)]
         (cond
           (= :missing (:status src-entry))
           [cache1
-           (quote-drift-item common whole-file? hashes :missing-file
-                             (if redact?
-                               (str "Source document unavailable for " source_id)
-                               (str "Source document unavailable for " source_id (when path (str ":" path))))
-                             opts)]
+           (drifted-quote-item common whole-file? hashes :missing_file
+                               (if redact?
+                                 (str "Source document unavailable for " source_id)
+                                 (str "Source document unavailable for " source_id (when path (str ":" path))))
+                               opts)]
 
           (= :invalid-input (:status src-entry))
           [cache1
-           (quote-drift-item common whole-file? hashes :missing-file
-                             (if redact?
-                               "Source document encoding is invalid"
-                               (get-in src-entry [:error :message]))
-                             opts)]
+           (drifted-quote-item common whole-file? hashes :missing_file
+                               (if redact?
+                                 "Source document encoding is invalid"
+                                 (get-in src-entry [:error :message]))
+                               opts)]
 
           (and (nil? span) (nil? output_scope))
           [cache1
-           (quote-drift-item common whole-file? hashes :invalid-anchor
-                             "Citation anchor is missing required :span selector"
-                             opts)]
+           (drifted-quote-item common whole-file? hashes :invalid_anchor
+                               "Citation anchor is missing required :span selector"
+                               opts)]
 
           (nil? hashes)
           [cache1
-           (quote-drift-item common whole-file? hashes :invalid-anchor
-                             "Citation anchor is missing required :hashes"
-                             opts)]
+           (drifted-quote-item common whole-file? hashes :invalid_anchor
+                               "Citation anchor is missing required :hashes"
+                               opts)]
 
           (result/err? (:decoded-res src-entry))
           [cache1
            (err-result->drift-item common whole-file? hashes (:decoded-res src-entry)
                                    :none redact? opts
-                                   :fallback-reason :missing-file
+                                   :fallback-reason :missing_file
                                    :redacted-msg "Source document encoding is invalid")]
 
           :else
@@ -539,8 +539,8 @@
               [cache1
                (err-result->drift-item common whole-file? hashes hash-res
                                        :none redact? opts
-                                       :fixed-reason :invalid-anchor
-                                       :redacted-msg (get redacted-anchor-messages :invalid-anchor)
+                                       :fixed-reason :invalid_anchor
+                                       :redacted-msg (get redacted-anchor-messages :invalid_anchor)
                                        :observed-hashes file-observed)]
 
               :else
@@ -673,7 +673,7 @@
                                                           quote-match?)
                                          overlay
                                          opts)
-                                        diff (when (= status :quote-drift)
+                                        diff (when (= status :quote_drift)
                                                (let [expected (expected-text-for-diff overlay)
                                                      actual (if (some? (:pinned_container_text overlay))
                                                               (or (:text container) (:target_text resolved))
@@ -701,7 +701,7 @@
     (if (nil? ref-entry)
       [cache {:source_id ref-source-id
               :status :missing
-              :reason :missing-source
+              :reason :missing_source
               :message (str "code_ref references unknown source_id: " ref-source-id)}]
       (let [ref-witness (:witness ref-entry)
             pinned-rev (:rev code-ref)
@@ -715,7 +715,7 @@
           [cache (medley/assoc-some
                   {:source_id ref-source-id
                    :status :stale
-                   :reason :rev-mismatch
+                   :reason :rev_mismatch
                    :pinned_rev pinned-rev
                    :observed_rev observed-rev
                    :message (str "code_ref revision mismatch for " ref-source-id
@@ -733,7 +733,7 @@
               [cache1 (medley/assoc-some
                        {:source_id ref-source-id
                         :status :missing
-                        :reason :missing-file
+                        :reason :missing_file
                         :pinned_file_sha256 pinned-file-sha
                         :message (str "code_ref source file unavailable for " ref-source-id)}
                        :pinned_rev pinned-rev
@@ -743,7 +743,7 @@
               [cache1 (medley/assoc-some
                        {:source_id ref-source-id
                         :status :stale
-                        :reason :hash-mismatch
+                        :reason :hash_mismatch
                         :pinned_file_sha256 pinned-file-sha
                         :message (str "code_ref source document invalid for " ref-source-id)}
                        :pinned_rev pinned-rev
@@ -753,7 +753,7 @@
               [cache1 (medley/assoc-some
                        {:source_id ref-source-id
                         :status :stale
-                        :reason :hash-mismatch
+                        :reason :hash_mismatch
                         :pinned_file_sha256 pinned-file-sha
                         :observed_file_sha256 (:file-sha256 src-entry)
                         :message (str "code_ref source " ref-source-id " changed since experiment was recorded")}
@@ -784,12 +784,12 @@
     (if (result/err? overlay-res)
       (let [err-info (first (:errors overlay-res))
             reason (if (= :drift/source-missing (:code err-info))
-                     :source-missing
-                     :invalid-anchor)]
+                     :source_missing
+                     :invalid_anchor)]
         [cache
          (build-drift-item
           (medley/assoc-some {:source_id (:source_id citation)
-                              :status :quote-drift
+                              :status :quote_drift
                               :reason reason
                               :evaluated-to :none
                               :short-circuited? false
@@ -825,181 +825,18 @@
          [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
      item)))
 
-(defn- normalize-glob-path
-  ^Path [^String p]
-  (.getPath (FileSystems/getDefault) (string/replace p "\\" "/") (into-array String [])))
-
-(def ^:private max-glob-variants 32)
-
-(defn- collapse-repeated-globstars
-  [^String pattern]
-  (-> pattern
-      (string/replace #"^(\*\*/){2,}" "**/")
-      (string/replace #"(/\*\*){2,}/" "/**/")))
-
-(defn- globstar-indices
-  "Scans `pattern` respecting backslash escapes and `[...]` character classes,
-  returning `{:top-level [...] :brace-nested [...]}` start offsets of `**/`
-  segments."
-  [^String pattern]
-  (let [len (.length pattern)]
-    (loop [idx 0
-           brace-depth 0
-           in-class? false
-           top []
-           nested []]
-      (if (< idx len)
-        (let [ch (.charAt pattern idx)]
-          (cond
-            (and (= ch \\) (< (inc idx) len))
-            (recur (+ idx 2) brace-depth in-class? top nested)
-
-            in-class?
-            (recur (inc idx) brace-depth (not= ch \]) top nested)
-
-            (= ch \[)
-            (recur (inc idx) brace-depth true top nested)
-
-            (= ch \{)
-            (recur (inc idx) (inc brace-depth) false top nested)
-
-            (= ch \})
-            (recur (inc idx) (max 0 (dec brace-depth)) false top nested)
-
-            (and (zero? brace-depth)
-                 (.startsWith pattern "**/" idx)
-                 (or (zero? idx) (= \/ (.charAt pattern (dec idx)))))
-            (recur (+ idx 3) brace-depth false (conj top idx) nested)
-
-            (and (pos? brace-depth)
-                 (.startsWith pattern "**/" idx)
-                 (pos? idx)
-                 (#{\/ \{ \,} (.charAt pattern (dec idx))))
-            (recur (+ idx 3) brace-depth false top (conj nested idx))
-
-            :else
-            (recur (inc idx) brace-depth false top nested)))
-        {:top-level top
-         :brace-nested nested}))))
-
-(defn- rewrite-top-level-globstars
-  "Rewrites `**/` segments outside `{...}` brace groups into Java NIO `{**/,}`
-  alternations so zero-or-more directories compile to a single `PathMatcher`."
-  [^String pattern]
-  (let [hits (:top-level (globstar-indices pattern))]
-    (if (empty? hits)
-      pattern
-      (let [sb (StringBuilder. (+ (.length pattern) (* 4 (count hits))))]
-        (loop [cursor (int 0)
-               remaining hits]
-          (if-let [idx (first remaining)]
-            (let [i (int idx)]
-              (.append sb pattern cursor i)
-              (.append sb "{**/,}")
-              (recur (int (+ i 3)) (rest remaining)))
-            (do
-              (.append sb pattern cursor (.length pattern))
-              (.toString sb))))))))
-
-(defn- single-step-brace-nested-globstars
-  "Emits single-step variants dropping each `**/` segment strictly inside a
-  `{...}` brace group (`brace-depth > 0`), ignoring backslash escapes, `[...]`
-  character classes, and top-level (`brace-depth == 0`) `**/` segments."
-  [^String cur]
-  (mapv (fn [idx] (str (subs cur 0 idx) (subs cur (+ idx 3))))
-        (:brace-nested (globstar-indices cur))))
-
-(defn- expand-brace-nested-globstars
-  [^String pattern]
-  (loop [pending [pattern]
-         seen #{pattern}]
-    (if (or (empty? pending) (>= (count seen) max-glob-variants))
-      (vec seen)
-      (let [cur (first pending)
-            budget (- max-glob-variants (count seen))
-            fresh (take budget (remove seen (single-step-brace-nested-globstars cur)))]
-        (recur (into (subvec pending 1) fresh)
-               (into seen fresh))))))
-
-(defn- compile-glob-matchers
-  [^String pattern]
-  (let [fs (FileSystems/getDefault)
-        collapsed (collapse-repeated-globstars pattern)
-        expanded (expand-brace-nested-globstars collapsed)
-        variants (mapv rewrite-top-level-globstars expanded)]
-    (mapv #(.getPathMatcher fs (str "glob:" %)) variants)))
-
 (defn validate-glob-pattern
   "Validates a watch glob `pattern` against Java NIO `PathMatcher` syntax,
   returning `{:ok true :value pattern}` or a structured `:watch/invalid-glob`
   error on malformed glob syntax."
   [pattern]
-  (if-not (and (string? pattern) (pos? (count pattern)))
-    (result/err :watch/invalid-glob "Watch glob pattern must be a non-empty string")
-    (try
-      (compile-glob-matchers pattern)
-      (result/ok pattern)
-      (catch PatternSyntaxException ex
-        (result/err :watch/invalid-glob
-                    (str "Invalid watch glob pattern " (pr-str pattern) ": " (.getMessage ex)))))))
-
-(defn- compile-glob
-  [^String pattern]
-  (try
-    (let [matchers (compile-glob-matchers pattern)]
-      (fn [^Path normalized-path]
-        (boolean (some #(.matches ^PathMatcher % normalized-path) matchers))))
-    (catch PatternSyntaxException _
-      (constantly false))))
-
-(defn- entry-sha256
-  [v]
-  (cond
-    (and (string? v) (re-matches #"^sha256:[0-9a-f]{64}$" v)) v
-    (bytes? v) (hash/sha256-bytes v)
-    (string? v) (hash/sha256-string v)
-    :else nil))
+  (watch/validate-glob-pattern pattern))
 
 (defn detect-watch-gaps
   "Compares upstream file inventories against declared `:watch` rules to surface
-  untriaged `:added` and `:modified` files not yet pinned.
-
-  Each watch entry is `{:source_id ... :patterns [\"docs/**/*.md\"]
-  :pinned_paths [\"docs/a.md\"] :pinned_hashes {\"docs/a.md\" \"sha256:...\"}}`
-  (also accepting Clojure-idiomatic `:pinned-paths` and `:pinned-hashes` keys).
-  `inventories` maps `source_id` -> `{path bytes-or-string-or-sha256}`."
+  untriaged `:added` and `:modified` files not yet pinned."
   [watch-entries inventories]
-  (->> watch-entries
-       (mapcat (fn [entry]
-                 (let [source_id (:source_id entry)
-                       patterns (:patterns entry)
-                       pinned-paths (or (:pinned_paths entry) (:pinned-paths entry))
-                       pinned-hashes (or (:pinned_hashes entry) (:pinned-hashes entry))
-                       inv (get inventories source_id {})
-                       pinned-set (set (if (seq pinned-paths)
-                                         pinned-paths
-                                         (keys pinned-hashes)))
-                       compiled (mapv (fn [pat] [pat (compile-glob pat)]) patterns)]
-                   (for [[path content] inv
-                         :let [norm-path (normalize-glob-path path)]
-                         [pattern matcher] compiled
-                         :when (matcher norm-path)
-                         :let [current-sha (entry-sha256 content)
-                               pinned-sha (get pinned-hashes path)
-                               change (cond
-                                        (not (contains? pinned-set path)) :added
-                                        (and (some? pinned-sha)
-                                             (some? current-sha)
-                                             (not= pinned-sha current-sha)) :modified
-                                        :else nil)]
-                         :when (some? change)]
-                     (medley/assoc-some {:path path
-                                         :pattern pattern
-                                         :change change}
-                                        :source_id source_id)))))
-       (distinct)
-       (sort-by (juxt #(or (:source_id %) "") :path :pattern))
-       (vec)))
+  (watch/detect-watch-gaps watch-entries inventories))
 
 (defn- build-summary
   [items watch-gaps]
@@ -1010,9 +847,9 @@
     (cond-> {:total (count items)
              :fresh (get counts :fresh 0)
              :suppressed_outer_churn (count (filter :outer_churn_suppressed items))
-             :ambient-update (get counts :ambient-update 0)
-             :context-drift (get counts :context-drift 0)
-             :quote-drift (get counts :quote-drift 0)
+             :ambient_update (get counts :ambient_update 0)
+             :context_drift (get counts :context_drift 0)
+             :quote_drift (get counts :quote_drift 0)
              :unanchored (get counts :unanchored 0)
              :failed (count (filter :failed items))
              :rejected_alerts (count (filter :rejected_alert items))
@@ -1038,8 +875,8 @@
                  [init-cache []]
                  citations)
          watch-gaps (if (:watch-gaps? resolved-opts)
-                      (detect-watch-gaps (or (:watch opts) [])
-                                         (or (:source-inventory opts) {}))
+                      (watch/detect-watch-gaps (or (:watch opts) [])
+                                               (or (:source-inventory opts) {}))
                       [])]
      {:schema_version 1
       :strict (:strict? resolved-opts)

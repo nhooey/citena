@@ -4,8 +4,8 @@ routes:
       - https
     host: docs.vendor.com
     path: /{*slug}
-    provider: git_blob
-    witness_kind: git_blob
+    provider: git_file
+    witness_kind: git_file
     target:
       repo: https://github.com/vendor/docs.git
       path: content/{slug}.md

@@ -5,8 +5,8 @@ routes:
       - https
     host: github.com
     path: /{owner}/{repo}/blob/{ref}/{*path}
-    provider: git_blob
-    witness_kind: git_blob
+    provider: git_file
+    witness_kind: git_file
     layer: shipped
     target:
       repo: https://github.com/{owner}/{repo}.git
@@ -17,8 +17,8 @@ routes:
       - https
     host: docs.vendor.com
     path: /{*slug}
-    provider: git_blob
-    witness_kind: git_blob
+    provider: git_file
+    witness_kind: git_file
     layer: project
     target:
       repo: https://github.com/vendor/docs.git

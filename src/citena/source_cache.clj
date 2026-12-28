@@ -9,13 +9,10 @@
   (:require
    [citena.anchor :as anchor]
    [citena.hash :as hash]
-   [citena.html :as html]
-   [citena.markdown :as markdown]
    [citena.parser :as parser]
    [citena.provider :as provider]
-   [citena.result :as result])
-  (:import
-   (citena.html HtmlParser)))
+   [citena.result :as result]
+   [citena.utf8 :as utf8]))
 
 (def initial-stats
   "Zero-initialized deterministic evaluation counters matching `:citena/DriftStats`."
@@ -61,6 +58,17 @@
                     (and stat-key (stat-pred v)) (record-stat stat-key))]
        [cache' v]))))
 
+(defn fetch-source
+  "Fetches raw bytes or string for `{:source-id :path :overlay}` from
+  `source-store`, which may be nil, a nested map `{source-id {rel-path val}}`,
+  or a 1-arg function `(fn [{:keys [source-id path overlay]}] bytes-or-nil)`."
+  [source-store {:keys [source-id path] :as req}]
+  (cond
+    (nil? source-store) nil
+    (map? source-store) (when (some? path)
+                          (get-in source-store [source-id path]))
+    :else (source-store req)))
+
 (defn load-source
   "Fetches, converts to UTF-8 bytes, applies canonical provider projection when
   applicable, validates strict UTF-8 / `max_file_bytes`, and computes
@@ -79,8 +87,10 @@
     (cached-eval
      cache :sources cache-key :sources_loaded #(= :ok (:status %))
      (fn []
-       (if-some [raw-source (when source-store (source-store source-id path overlay))]
-         (let [bytes-res (markdown/->utf8-bytes raw-source)]
+       (if-some [raw-source (fetch-source source-store {:source-id source-id
+                                                        :path path
+                                                        :overlay overlay})]
+         (let [bytes-res (utf8/->utf8-bytes raw-source)]
            (if (result/err? bytes-res)
              {:status :invalid-input
               :error (first (:errors bytes-res))}
@@ -96,8 +106,8 @@
                     :raw-bytes raw-bytes
                     :file-sha256 (hash/sha256-bytes raw-bytes)
                     :decoded-res (if (seq decode-opts)
-                                   (markdown/decode-utf8 raw-bytes decode-opts)
-                                   (markdown/decode-utf8 raw-bytes))})))))
+                                   (utf8/decode-utf8 raw-bytes decode-opts)
+                                   (utf8/decode-utf8 raw-bytes))})))))
          {:status :missing})))))
 
 (defn project-scope
@@ -160,8 +170,9 @@
                 (let [^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes (:text scoped-val))
                       fmt (parser/format-for-selector container)
                       parsers (parser/resolve-parsers (:opts cache1))
+                      target-parser (get parsers fmt)
                       cacheable-doc-kind (cond
-                                           (and (= :html fmt) (instance? HtmlParser (:html parsers))) :html
+                                           (parser/supports-document-cache? target-parser) fmt
                                            (= :markdown fmt) :markdown
                                            :else nil)]
                   (if (some? cacheable-doc-kind)
@@ -189,20 +200,38 @@
 
 (defn render-html-doc-text
   "Renders stripped plain text for an HTML document reusing the cached parsed
-  DOM when available. Returns `[cache' text-or-nil]`."
+  document when the registered `:html` parser supports document caching.
+  Returns `[cache' text-or-nil]`."
   [cache source-id path ^bytes effective-bytes output-scope]
-  (let [parsers (parser/resolve-parsers (:opts cache))]
-    (if (instance? HtmlParser (:html parsers))
+  (let [parsers (parser/resolve-parsers (:opts cache))
+        html-parser (:html parsers)]
+    (if (parser/supports-document-cache? html-parser)
       (let [[cache' parsed-res] (parse-doc cache source-id path :html effective-bytes output-scope)]
         (if (result/ok? parsed-res)
-          [cache' (html/render-document-text-from-doc (:parsed (:value parsed-res)))]
+          (let [text-res (parser/render-plain-text-from-doc
+                          html-parser
+                          (:parsed (:value parsed-res))
+                          nil
+                          (:opts cache'))]
+            [cache' (when (result/ok? text-res) (:value text-res))])
           [cache' nil]))
       (let [res (parser/render-plain-text-for parsers :html effective-bytes nil (:opts cache))]
         [cache (when (result/ok? res) (:value res))]))))
 
 (defn render-markdown-plain-text
-  "Renders whole-file Markdown plain text via the cached `:markdown-plain-text`
-  parse entry. Returns `[cache' result]`."
+  "Renders whole-file Markdown plain text, reusing the cached `:markdown`
+  parsed document when the registered `:markdown` parser supports document
+  caching. Returns `[cache' result]`."
   [cache source-id path ^bytes effective-bytes output-scope]
-  (let [[cache' parsed-res] (parse-doc cache source-id path :markdown-plain-text effective-bytes output-scope)]
-    [cache' (result/map-ok parsed-res :rendered-text)]))
+  (let [parsers (parser/resolve-parsers (:opts cache))
+        md-parser (:markdown parsers)]
+    (if (parser/supports-document-cache? md-parser)
+      (let [[cache' parsed-res] (parse-doc cache source-id path :markdown effective-bytes output-scope)]
+        [cache' (result/bind parsed-res
+                             #(parser/render-plain-text-from-doc
+                               md-parser
+                               (:parsed %)
+                               nil
+                               (:opts cache')))])
+      (let [[cache' parsed-res] (parse-doc cache source-id path :markdown-plain-text effective-bytes output-scope)]
+        [cache' (result/map-ok parsed-res :rendered-text)]))))

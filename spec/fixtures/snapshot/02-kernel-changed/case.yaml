@@ -4,7 +4,7 @@ source_id: web-limits
 sources_dir: sources
 candidate: candidate.html
 expected_exit: 1
-expected_verdict: kernel-changed
+expected_verdict: kernel_changed
 expected_raw_changed: true
 expected_kernel_changed: true
 expected_should_update: true

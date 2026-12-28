@@ -57,31 +57,31 @@
           (is (not (string/includes? lock-json "Keep core logic pure.")))
           (is (true? (get-in fresh-lock [:entries "summary-1" :redacted])))))
 
-      (testing "missing-lock status when entry absent"
+      (testing "missing_lock status when entry absent"
         (let [v (:value (synth/verify-lock [sample-node] (synth/empty-lock)))]
           (is (false? (:fresh? v)))
-          (is (= :missing-lock (get-in v [:results 0 :status])))))
+          (is (= :missing_lock (get-in v [:results 0 :status])))))
 
-      (testing "stale-inputs status when ordered child output changes"
+      (testing "stale_inputs status when ordered child output changes"
         (let [changed (assoc sample-node :inputs [{:id "r-1" :output "Changed rule."}])
               v (:value (synth/verify-lock [changed] fresh-lock))]
-          (is (= :stale-inputs (get-in v [:results 0 :status])))
+          (is (= :stale_inputs (get-in v [:results 0 :status])))
           (is (empty? (:outputs v)))))
 
-      (testing "stale-prompt status when prompt changes"
+      (testing "stale_prompt status when prompt changes"
         (let [changed (assoc sample-node :prompt "Different prompt.")
               v (:value (synth/verify-lock [changed] fresh-lock))]
-          (is (= :stale-prompt (get-in v [:results 0 :status])))))
+          (is (= :stale_prompt (get-in v [:results 0 :status])))))
 
-      (testing "stale-config status when model or params change"
+      (testing "stale_config status when model or params change"
         (let [changed (assoc sample-node :model "example-model-2")
               v (:value (synth/verify-lock [changed] fresh-lock))]
-          (is (= :stale-config (get-in v [:results 0 :status])))))
+          (is (= :stale_config (get-in v [:results 0 :status])))))
 
-      (testing "corrupt-output status when locked output bytes are tampered"
+      (testing "corrupt_output status when locked output bytes are tampered"
         (let [tampered (assoc-in fresh-lock [:entries "summary-1" :output] "Tampered text.")
               v (:value (synth/verify-lock [sample-node] tampered))]
-          (is (= :corrupt-output (get-in v [:results 0 :status])))
+          (is (= :corrupt_output (get-in v [:results 0 :status])))
           (is (empty? (:outputs v))))))))
 
 (deftest plan-synthesis-redacts-private-diffs-test

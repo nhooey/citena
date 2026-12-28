@@ -7,7 +7,6 @@
   `limits.max_file_bytes` and `limits.max_ast_nodes` from shipped defaults."
   (:require
    [citena.defaults :as defaults]
-   [citena.markdown :as markdown]
    [citena.result :as result]
    [citena.utf8 :as utf8]
    [clojure.string :as string]
@@ -220,7 +219,7 @@
         byte-limit (if (some? max-file-bytes) max-file-bytes (:max_file_bytes lims))
         node-limit (if (some? max-ast-nodes) max-ast-nodes (:max_ast_nodes lims))]
     (result/let-ok [{:keys [^bytes raw-bytes ^String text]}
-                    (markdown/decode-input doc-input {:max-file-bytes byte-limit})]
+                    (utf8/decode-input doc-input {:max-file-bytes byte-limit})]
       (let [parser (doto (Parser/htmlParser)
                      (.setTrackPosition true))
             ^Document doc (Jsoup/parse text "" parser)]

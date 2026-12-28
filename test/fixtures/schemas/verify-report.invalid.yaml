@@ -1,0 +1,46 @@
+schema_version: 1
+passed?: false
+strict?: true
+drift_skipped?: false
+exit_code: 1
+failures:
+  - watch-gaps
+  - unused-witnesses
+policy_findings: []
+unused_witnesses: []
+drift:
+  schema_version: 1
+  strict: true
+  summary:
+    total: 0
+    fresh: 0
+    suppressed_outer_churn: 0
+    ambient_update: 0
+    context_drift: 0
+    quote_drift: 0
+    unanchored: 0
+    failed: 0
+    rejected_alerts: 0
+    watch_gaps: 0
+  stats:
+    sources_loaded: 0
+    files_parsed: 0
+    containers_evaluated: 0
+    short_circuited_file: 0
+    short_circuited_container: 0
+    full_span_evaluations: 0
+  results: []
+  watch_gaps: []
+synth:
+  fresh?: true
+  results: []
+  outputs: {}
+  summary:
+    total: 0
+    fresh: 0
+    stale_inputs: 0
+    stale_prompt: 0
+    stale_config: 0
+    missing_lock: 0
+    corrupt_output: 0
+ledgers: []

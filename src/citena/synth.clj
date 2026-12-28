@@ -129,7 +129,7 @@
   `synth.lock.json` entries (zero network calls).
 
   Returns a `citena.result` holding:
-  - `:fresh?` — true when every synthesis node is `:fresh`.
+  - `:fresh` — true when every synthesis node is `:fresh`.
   - `:results` — deterministically ordered per-node verification records.
   - `:outputs` — map `{node-id locked-output}` containing ONLY `:fresh` nodes.
   - `:summary` — per-status count map."
@@ -162,7 +162,7 @@
                                   (when (= :fresh (:status r))
                                     [(:node_id r) (:output r)])))
                           results)]
-        {:fresh? (every? #(= :fresh (:status %)) results)
+        {:fresh (every? #(= :fresh (:status %)) results)
          :results results
          :outputs outputs
          :summary (summarize-statuses results)})))))

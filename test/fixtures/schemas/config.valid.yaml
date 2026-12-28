@@ -1,0 +1,71 @@
+anchor:
+  allow_duplicate_keys: false
+  hash_algorithm: sha256
+  match_mode: raw_markdown
+  max_aliases: 0
+capture:
+  max_stdout_bytes: 16777216
+  timeout_seconds: 60
+drift:
+  check_mode: layered
+  fail_on:
+    - quote_drift
+  profiles:
+    static-file:
+      outer_churn: report
+    volatile-web:
+      outer_churn: suppress
+      html_exclude:
+        - nav.toc
+  show_suppressed: false
+  strict: true
+  watch_gaps: true
+emit:
+  drift_report_filename: drift-report.json
+  primary_filename: output.md
+  provenance_filename: provenance.json
+  rationale_filename: rationale.md
+  schemas_dir: schemas
+limits:
+  max_ast_nodes: 200000
+  max_file_bytes: 16777216
+  max_ignore_span_chars: 128
+  max_recovery_candidates: 5
+  max_yaml_code_points: 3145728
+parser_worker:
+  max_frame_bytes: 33554432
+  timeout_seconds: 30
+policy:
+  forbid_unused_witnesses: false
+  min_attestation: null
+  require_public: false
+privacy:
+  redacted_excerpt_placeholder: "[redacted-excerpt]"
+  redacted_path_placeholder: "[redacted-local-file]"
+  show_private: false
+project:
+  default_dir: citena
+  snapshots_dir: snapshots
+providers:
+  docs-override:
+    description: Override docs presentation template
+    presentation_url_template: "https://docs.example.org/{path}"
+routes:
+  vendor-docs:
+    host: docs.example.org
+    path: "/{*slug}"
+    provider: github-blob
+    target:
+      path: "content/{slug}.md"
+schema:
+  definitions_path: "#/$defs/"
+  draft: https://json-schema.org/draft/2020-12/schema
+  exported_schemas:
+    - citations
+    - config
+    - defs
+    - verify-report
+synthesis:
+  lock_path: synth.lock.json
+  max_stdout_bytes: 16777216
+  timeout_seconds: 60

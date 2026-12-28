@@ -36,9 +36,9 @@
 (deftest human-verify-drift-recover-and-synth-test
   (testing "human-verify renders skipped drift, warnings, policy findings, and failures"
     (let [rendered (cli-fmt/human-verify
-                    {:passed? false
-                     :strict? true
-                     :drift_skipped? true
+                    {:passed false
+                     :strict true
+                     :drift_skipped true
                      :drift {:summary {:watch_gaps 2}}
                      :synth {:summary {:total 1 :fresh 1}}
                      :ledgers [{:id "l1"}]

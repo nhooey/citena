@@ -102,13 +102,13 @@
   [v show-suppressed?]
   (let [d-sum (get-in v [:drift :summary])
         s-sum (get-in v [:synth :summary])
-        suppressed-items (when (and show-suppressed? (not (:drift_skipped? v)))
+        suppressed-items (when (and show-suppressed? (not (:drift_skipped v)))
                            (filterv :outer_churn_suppressed (get-in v [:drift :results])))
         unused (:unused_witnesses v)
         findings (:policy_findings v)]
-    (str (if (:passed? v) "verify: OK" "verify: FAILED")
-         " (strict=" (boolean (:strict? v)) ")\n"
-         (if (:drift_skipped? v)
+    (str (if (:passed v) "verify: OK" "verify: FAILED")
+         " (strict=" (boolean (:strict v)) ")\n"
+         (if (:drift_skipped v)
            (str "drift: skipped watch-gaps=" (:watch_gaps d-sum 0) "\n")
            (str (format-drift-summary-line d-sum false)
                 (string/join "" (map #(format-drift-item-line % false) suppressed-items))))

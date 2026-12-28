@@ -1,0 +1,116 @@
+schema_version: 1
+passed: false
+strict: true
+drift_skipped: false
+exit_code: 1
+failures:
+  - quote_drift
+  - watch_gaps
+  - unused_witnesses
+  - ledger_expired
+  - policy/non-public-witness
+policy_findings:
+  - code: policy/non-public-witness
+    severity: error
+    message: Private witness is forbidden under require_public
+    path:
+      - sources
+      - priv-note
+unused_witnesses:
+  - source_id: unused-web
+    witness_id: w-unused
+    kind: web_doc
+    witness:
+      witness_id: w-unused
+      kind: web_doc
+      url: https://example.org/unused
+drift:
+  schema_version: 1
+  strict: true
+  summary:
+    total: 1
+    fresh: 0
+    suppressed_outer_churn: 0
+    ambient_update: 0
+    context_drift: 0
+    quote_drift: 1
+    unanchored: 0
+    failed: 1
+    rejected_alerts: 0
+    watch_gaps: 1
+  stats:
+    sources_loaded: 1
+    files_parsed: 1
+    containers_evaluated: 1
+    short_circuited_file: 0
+    short_circuited_container: 0
+    full_span_evaluations: 1
+  results:
+    - citation_id: manifest#0
+      source_id: pub-guide
+      path: guide.md
+      status: quote_drift
+      reason: quote_changed
+      evaluated_to: span
+      short_circuited: false
+      failed: true
+  watch_gaps:
+    - source_id: pub-guide
+      path: extra.md
+      pattern: "*.md"
+      change: added
+synth:
+  fresh: true
+  results:
+    - node_id: synth-summary
+      status: fresh
+      stale_fields: []
+      input_hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      prompt_hash: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      config_hash: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      output_hash: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      output: Synthesized summary.
+      model: example-model
+      redacted: false
+  outputs:
+    synth-summary: Synthesized summary.
+  summary:
+    total: 1
+    fresh: 1
+    stale_inputs: 0
+    stale_prompt: 0
+    stale_config: 0
+    missing_lock: 0
+    corrupt_output: 0
+ledgers:
+  - ledger_id: main-ledger
+    as_of: "2026-04-01"
+    target_release: null
+    entries:
+      - index: 0
+        id: obs-1
+        observed_at: "2026-01-01"
+        outcome: confirmed
+        max_age_days: 30
+        age_days: 90
+        age_status: expired
+        expired: true
+        hash_status: not_checked
+        mismatched_hashes: {}
+        missing_artifacts: []
+        release:
+          status: not_checked
+          triggered: []
+          target_release: null
+          release_range: null
+        flags:
+          - expired
+    summary:
+      total: 1
+      confirmed: 1
+      changed: 0
+      inconclusive: 0
+      expired: 1
+      hash_drifted: 0
+      hash_missing: 0
+      release_triggered: 0

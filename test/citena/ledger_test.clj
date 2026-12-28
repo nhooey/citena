@@ -84,19 +84,19 @@
           over-e1 (first (:entries (:value over-res)))
           over-e2 (second (:entries (:value over-res)))]
       (is (= :fresh (:age_status exact-e1)))
-      (is (false? (:expired? exact-e1)))
+      (is (false? (:expired exact-e1)))
       (is (= 30 (:age_days exact-e1)))
       (is (= :expired (:age_status over-e1)))
-      (is (true? (:expired? over-e1)))
+      (is (true? (:expired over-e1)))
       (is (some #{:expired} (:flags over-e1)))
-      (is (true? (:expired? over-e2)))
+      (is (true? (:expired over-e2)))
       (is (= 2 (get-in (:value over-res) [:summary :expired])))))
 
   (testing "marks observations after :as-of as :future without marking expired"
     (let [res (ledger/evaluate-ledger (sample-ledger) {:as-of "2026-03-01T00:00:00Z"})
           e1 (first (:entries (:value res)))]
       (is (= :future (:age_status e1)))
-      (is (false? (:expired? e1)))
+      (is (false? (:expired e1)))
       (is (some #{:future_observation} (:flags e1))))))
 
 (deftest hashes-outcomes-and-release-range-test
@@ -194,5 +194,5 @@
                              :max_age_days max-age}
                       res (ledger/evaluate-entry entry {:as-of (str as-of-day)})]
                   (and (result/ok? res)
-                       (= (> days-elapsed max-age) (:expired? (:value res)))
+                       (= (> days-elapsed max-age) (:expired (:value res)))
                        (= days-elapsed (:age_days (:value res)))))))

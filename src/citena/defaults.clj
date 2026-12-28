@@ -74,76 +74,98 @@
    [:layer {:optional true} [:enum "shipped" "user" "project" :shipped :user :project]]
    [:description {:optional true} :string]])
 
+(def ^:private policy-config-schema
+  [:map {:closed true}
+   [:require_public {:optional true} :boolean]
+   [:min_attestation {:optional true}
+    [:maybe [:enum "ci_signed" "ci_logged" "local_reproducible" "local_claimed"
+             :ci_signed :ci_logged :local_reproducible :local_claimed]]]
+   [:forbid_unused_witnesses {:optional true} :boolean]])
+
+(defn build-config-schema
+  "Builds the closed Malli schema form for `citena.yaml`
+  (`resources/citena/defaults.yaml`).
+
+  Parameterized over sub-schema forms so `citena.defaults` (which accepts both
+  string and keyword enum values with keywordized `:map-of` keys) and
+  `citena.schema` (`:citena/Config`, which uses canonical `[:ref :citena/...]`
+  definitions for Draft 2020-12 JSON Schema export) share a single source of
+  truth."
+  [{:keys [map-key match-mode check-mode drift-status profile policy-config
+           provider-override route-rule]}]
+  [:map {:closed true}
+   [:anchor {:optional true}
+    [:map {:closed true}
+     [:allow_duplicate_keys {:optional true} :boolean]
+     [:hash_algorithm {:optional true} [:= "sha256"]]
+     [:match_mode {:optional true} match-mode]
+     [:max_aliases {:optional true} [:int {:min 0}]]]]
+   [:capture {:optional true}
+    [:map {:closed true}
+     [:max_stdout_bytes {:optional true} pos-int-schema]
+     [:timeout_seconds {:optional true} pos-int-schema]]]
+   [:drift {:optional true}
+    [:map {:closed true}
+     [:check_mode {:optional true} check-mode]
+     [:fail_on {:optional true} [:vector drift-status]]
+     [:profiles {:optional true} [:map-of map-key profile]]
+     [:show_suppressed {:optional true} :boolean]
+     [:strict {:optional true} :boolean]
+     [:watch_gaps {:optional true} :boolean]]]
+   [:emit {:optional true}
+    [:map {:closed true}
+     [:drift_report_filename {:optional true} non-empty-string]
+     [:primary_filename {:optional true} non-empty-string]
+     [:provenance_filename {:optional true} non-empty-string]
+     [:rationale_filename {:optional true} non-empty-string]
+     [:schemas_dir {:optional true} non-empty-string]]]
+   [:limits {:optional true}
+    [:map {:closed true}
+     [:max_ast_nodes {:optional true} pos-int-schema]
+     [:max_file_bytes {:optional true} pos-int-schema]
+     [:max_ignore_span_chars {:optional true} pos-int-schema]
+     [:max_recovery_candidates {:optional true} pos-int-schema]
+     [:max_yaml_code_points {:optional true} pos-int-schema]]]
+   [:parser_worker {:optional true}
+    [:map {:closed true}
+     [:max_frame_bytes {:optional true} pos-int-schema]
+     [:timeout_seconds {:optional true} pos-int-schema]]]
+   [:policy {:optional true} policy-config]
+   [:privacy {:optional true}
+    [:map {:closed true}
+     [:redacted_excerpt_placeholder {:optional true} non-empty-string]
+     [:redacted_path_placeholder {:optional true} non-empty-string]
+     [:show_private {:optional true} :boolean]]]
+   [:project {:optional true}
+    [:map {:closed true}
+     [:default_dir {:optional true} non-empty-string]
+     [:snapshots_dir {:optional true} non-empty-string]]]
+   [:providers {:optional true} [:map-of map-key provider-override]]
+   [:routes {:optional true} [:map-of map-key route-rule]]
+   [:schema {:optional true}
+    [:map {:closed true}
+     [:definitions_path {:optional true} non-empty-string]
+     [:draft {:optional true} non-empty-string]
+     [:exported_schemas {:optional true} [:vector non-empty-string]]]]
+   [:synthesis {:optional true}
+    [:map {:closed true}
+     [:lock_path {:optional true} non-empty-string]
+     [:max_stdout_bytes {:optional true} pos-int-schema]
+     [:timeout_seconds {:optional true} pos-int-schema]]]])
+
 (def ^:private config-schema
   "Compiled closed Malli schema mirroring `resources/citena/defaults.yaml`."
   (m/schema
-   [:map {:closed true}
-    [:anchor {:optional true}
-     [:map {:closed true}
-      [:allow_duplicate_keys {:optional true} :boolean]
-      [:hash_algorithm {:optional true} [:= "sha256"]]
-      [:match_mode {:optional true} [:enum "raw_markdown" "rendered_text" :raw_markdown :rendered_text]]
-      [:max_aliases {:optional true} [:int {:min 0}]]]]
-    [:capture {:optional true}
-     [:map {:closed true}
-      [:max_stdout_bytes {:optional true} pos-int-schema]
-      [:timeout_seconds {:optional true} pos-int-schema]]]
-    [:drift {:optional true}
-     [:map {:closed true}
-      [:check_mode {:optional true} [:enum "layered" "full" :layered :full]]
-      [:fail_on {:optional true}
-       [:vector [:enum "fresh" "ambient_update" "context_drift" "quote_drift" "unanchored"
-                 :fresh :ambient_update :context_drift :quote_drift :unanchored]]]
-      [:profiles {:optional true} [:map-of :keyword profile-schema]]
-      [:show_suppressed {:optional true} :boolean]
-      [:strict {:optional true} :boolean]
-      [:watch_gaps {:optional true} :boolean]]]
-    [:emit {:optional true}
-     [:map {:closed true}
-      [:drift_report_filename {:optional true} non-empty-string]
-      [:primary_filename {:optional true} non-empty-string]
-      [:provenance_filename {:optional true} non-empty-string]
-      [:rationale_filename {:optional true} non-empty-string]
-      [:schemas_dir {:optional true} non-empty-string]]]
-    [:limits {:optional true}
-     [:map {:closed true}
-      [:max_ast_nodes {:optional true} pos-int-schema]
-      [:max_file_bytes {:optional true} pos-int-schema]
-      [:max_ignore_span_chars {:optional true} pos-int-schema]
-      [:max_recovery_candidates {:optional true} pos-int-schema]
-      [:max_yaml_code_points {:optional true} pos-int-schema]]]
-    [:parser_worker {:optional true}
-     [:map {:closed true}
-      [:max_frame_bytes {:optional true} pos-int-schema]
-      [:timeout_seconds {:optional true} pos-int-schema]]]
-    [:policy {:optional true}
-     [:map {:closed true}
-      [:require_public {:optional true} :boolean]
-      [:min_attestation {:optional true}
-       [:maybe [:enum "ci_signed" "ci_logged" "local_reproducible" "local_claimed"
-                :ci_signed :ci_logged :local_reproducible :local_claimed]]]
-      [:forbid_unused_witnesses {:optional true} :boolean]]]
-    [:privacy {:optional true}
-     [:map {:closed true}
-      [:redacted_excerpt_placeholder {:optional true} non-empty-string]
-      [:redacted_path_placeholder {:optional true} non-empty-string]
-      [:show_private {:optional true} :boolean]]]
-    [:project {:optional true}
-     [:map {:closed true}
-      [:default_dir {:optional true} non-empty-string]
-      [:snapshots_dir {:optional true} non-empty-string]]]
-    [:providers {:optional true} [:map-of :keyword provider-descriptor-schema]]
-    [:routes {:optional true} [:map-of :keyword route-rule-schema]]
-    [:schema {:optional true}
-     [:map {:closed true}
-      [:definitions_path {:optional true} non-empty-string]
-      [:draft {:optional true} non-empty-string]
-      [:exported_schemas {:optional true} [:vector non-empty-string]]]]
-    [:synthesis {:optional true}
-     [:map {:closed true}
-      [:lock_path {:optional true} non-empty-string]
-      [:max_stdout_bytes {:optional true} pos-int-schema]
-      [:timeout_seconds {:optional true} pos-int-schema]]]]))
+   (build-config-schema
+    {:map-key :keyword
+     :match-mode [:enum "raw_markdown" "rendered_text" :raw_markdown :rendered_text]
+     :check-mode [:enum "layered" "full" :layered :full]
+     :drift-status [:enum "fresh" "ambient_update" "context_drift" "quote_drift" "unanchored"
+                    :fresh :ambient_update :context_drift :quote_drift :unanchored]
+     :profile profile-schema
+     :policy-config policy-config-schema
+     :provider-override provider-descriptor-schema
+     :route-rule route-rule-schema})))
 
 (defn- normalize-key
   [k]

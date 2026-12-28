@@ -207,7 +207,8 @@
                                 "--as-of" "2026-01-10" "--format" "json"])
               parsed (json/parse-string (:out res))]
           (is (= 0 (:exit res)))
-          (is (true? (get parsed "passed?")))))
+          (is (true? (get parsed "passed")))
+          (is (not (contains? parsed "passed?")))))
 
       (testing "inconclusive ledger exits 0 normally and 1 under --strict"
         (let [non-strict (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
@@ -718,9 +719,9 @@
               (is (string/includes? (:out graph-only-human) "drift: skipped"))
               (is (string/includes? (:out graph-only-human) "warnings: 1 unused witness(es): unused-cli"))
               (is (= 0 (:exit graph-only)))
-              (is (true? (:drift_skipped? (json/parse-string (:out graph-only) true))))
+              (is (true? (:drift_skipped (json/parse-string (:out graph-only) true))))
               (is (= 1 (:exit strict-unused)))
-              (is (some #{"unused-witnesses"} (:failures (json/parse-string (:out strict-unused) true))))
+              (is (some #{"unused_witnesses"} (:failures (json/parse-string (:out strict-unused) true))))
               (is (= 0 (:exit pub-ok))))
 
             ;; watch.yaml gaps still run under --graph-only when --source is provided.
@@ -736,7 +737,7 @@
                   (is (= 0 (:exit w-res)))
                   (is (= 1 (get-in (json/parse-string (:out w-res) true) [:drift :summary :watch_gaps])))
                   (is (= 1 (:exit w-strict)))
-                  (is (some #{"watch-gaps"} (:failures (json/parse-string (:out w-strict) true)))))
+                  (is (some #{"watch_gaps"} (:failures (json/parse-string (:out w-strict) true)))))
                 (.delete (io/file reg-dir "watch.yaml"))
                 (finally
                   (delete-tree! watch-src))))

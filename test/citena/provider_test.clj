@@ -175,7 +175,7 @@
             drift-res (api/drift project {:source-store {"src-custom" {"snapshots/private-envelope.json" drifted-envelope}}
                                           :source-providers {:custom_forge custom-provider}})]
         (is (result/ok? ok-res))
-        (is (true? (:passed? (:value ok-res))))
+        (is (true? (:passed (:value ok-res))))
         (is (= :fresh (get-in ok-res [:value :drift :results 0 :status])))
         (is (result/ok? drift-res))
         (is (= :quote_drift (get-in drift-res [:value :results 0 :status])))

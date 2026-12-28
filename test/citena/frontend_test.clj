@@ -124,7 +124,7 @@ nodes:
                             {:frontend :manifests
                              :source-store {"src-doc" {"docs/cap.md" sample-doc-md}}})]
       (is (result/ok? v-res) (pr-str v-res))
-      (is (true? (:passed? (:value v-res))))
+      (is (true? (:passed (:value v-res))))
       (is (= :fresh (get-in v-res [:value :drift :results 0 :status]))))))
 
 (deftest custom-domain-harness-frontend-end-to-end-test
@@ -153,7 +153,7 @@ nodes:
             d-res (api/drift {:raw-files raw-files} opts)
             p-res (api/provenance {:raw-files raw-files} opts)]
         (is (result/ok? v-res) (pr-str v-res))
-        (is (true? (:passed? (:value v-res))))
+        (is (true? (:passed (:value v-res))))
         (is (result/ok? d-res) (pr-str d-res))
         (is (= :fresh (get-in d-res [:value :results 0 :status])))
         (is (result/ok? p-res) (pr-str p-res))

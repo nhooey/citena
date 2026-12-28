@@ -2,6 +2,7 @@
   "Authoritative closed Malli schemas, extensible domain registry seam, and
   offline Draft 2020-12 JSON Schema exporter for citena."
   (:require
+   [citena.defaults :as defaults]
    [citena.html :as html]
    [citena.path :as path]
    [citena.result :as result]
@@ -884,6 +885,128 @@
     [:min_attestation {:optional true} [:maybe [:ref :citena/AttestationTier]]]
     [:forbid_unused_witnesses {:optional true} :boolean]]
 
+   :citena/CheckMode [:enum :layered :full]
+
+   :citena/ProviderOverride
+   [:map {:closed true}
+    [:witness_kind {:optional true} witness-kind-enum]
+    [:format {:optional true} [:ref :citena/ProviderFormat]]
+    [:projection {:optional true} [:ref :citena/ProviderProjection]]
+    [:presentation_url_template {:optional true} non-empty-string]
+    [:attestation_fields {:optional true} [:vector non-empty-string]]
+    [:description {:optional true} :string]]
+
+   :citena/Config
+   (defaults/build-config-schema
+    {:map-key non-empty-string
+     :match-mode [:ref :citena/MatchMode]
+     :check-mode [:ref :citena/CheckMode]
+     :drift-status [:ref :citena/DriftStatus]
+     :profile [:ref :citena/SourceProfile]
+     :policy-config [:ref :citena/PolicyConfig]
+     :provider-override [:ref :citena/ProviderOverride]
+     :route-rule [:ref :citena/RouteRule]})
+
+   :citena/VerifyFailureCode
+   [:or
+    [:enum :quote_drift :context_drift :ambient_update :unanchored :fresh
+     :stale_code_ref :watch_gaps :stale_synth
+     :ledger_changed :ledger_expired :ledger_inconclusive :unused_witnesses]
+    [:qualified-keyword {:json-schema/pattern "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}]]
+
+   :citena/UnusedWitness
+   [:map {:closed true}
+    [:source_id non-empty-string]
+    [:witness_id {:optional true} non-empty-string]
+    [:kind {:optional true} witness-kind-enum]
+    [:witness {:optional true} [:map]]
+    [:redacted {:optional true} :boolean]]
+
+   :citena/SynthStaleField
+   [:enum :input_hash :prompt_hash :config_hash :output_hash]
+
+   :citena/SynthSummary
+   (count-map [:total :fresh :stale_inputs :stale_prompt
+               :stale_config :missing_lock :corrupt_output])
+
+   :citena/SynthVerifyItem
+   [:map {:closed true}
+    [:node_id non-empty-string]
+    [:status [:ref :citena/SynthStatus]]
+    [:stale_fields [:vector [:ref :citena/SynthStaleField]]]
+    [:input_hash [:ref :citena/Sha256]]
+    [:prompt_hash [:ref :citena/Sha256]]
+    [:config_hash [:ref :citena/Sha256]]
+    [:model :string]
+    [:redacted :boolean]
+    [:locked_input_hash {:optional true} [:ref :citena/Sha256]]
+    [:locked_prompt_hash {:optional true} [:ref :citena/Sha256]]
+    [:locked_config_hash {:optional true} [:ref :citena/Sha256]]
+    [:output_hash {:optional true} [:ref :citena/Sha256]]
+    [:output {:optional true} :string]]
+
+   :citena/SynthVerifyReport
+   [:map {:closed true}
+    [:fresh :boolean]
+    [:results [:vector [:ref :citena/SynthVerifyItem]]]
+    [:outputs [:map-of non-empty-string :string]]
+    [:summary [:ref :citena/SynthSummary]]]
+
+   :citena/LedgerHashMismatch
+   [:map {:closed true}
+    [:expected [:ref :citena/Sha256]]
+    [:actual [:ref :citena/Sha256]]]
+
+   :citena/LedgerReleaseEvaluation
+   [:map {:closed true}
+    [:status [:enum :not_checked :applicable :before_since :changed :differs :fails :incomparable]]
+    [:triggered [:vector [:enum :before_since :changed_in :differs_in :fails_in]]]
+    [:target_release [:maybe non-empty-string]]
+    [:release_range [:maybe [:ref :citena/ReleaseRange]]]]
+
+   :citena/LedgerEntryEvaluation
+   [:map {:closed true}
+    [:index non-negative-int]
+    [:id {:optional true} non-empty-string]
+    [:subject {:optional true} non-empty-string]
+    [:observed_at [:ref :citena/Iso8601]]
+    [:outcome [:ref :citena/Outcome]]
+    [:max_age_days {:optional true} positive-int]
+    [:age_days [:maybe :int]]
+    [:age_status [:enum :not_checked :fresh :expired :future]]
+    [:expired :boolean]
+    [:hash_status [:enum :not_checked :matched :drifted :missing]]
+    [:mismatched_hashes [:map-of non-empty-string [:ref :citena/LedgerHashMismatch]]]
+    [:missing_artifacts [:vector non-empty-string]]
+    [:release [:ref :citena/LedgerReleaseEvaluation]]
+    [:flags [:vector [:enum :outcome_changed :outcome_inconclusive :expired
+                      :future_observation :hash_drift :missing_artifact
+                      :release_before_since :release_incomparable
+                      :release_fails :release_differs :release_changed]]]
+    [:details {:optional true} [:map]]]
+
+   :citena/LedgerReport
+   [:map {:closed true}
+    [:ledger_id {:optional true} non-empty-string]
+    [:as_of [:maybe [:ref :citena/Iso8601]]]
+    [:target_release [:maybe non-empty-string]]
+    [:entries [:vector [:ref :citena/LedgerEntryEvaluation]]]
+    [:summary [:ref :citena/LedgerSummary]]]
+
+   :citena/VerifyReport
+   [:map {:closed true}
+    [:schema_version [:= 1]]
+    [:passed :boolean]
+    [:strict :boolean]
+    [:drift_skipped :boolean]
+    [:exit_code [:enum 0 1]]
+    [:failures [:vector [:ref :citena/VerifyFailureCode]]]
+    [:policy_findings [:vector [:ref :citena/PolicyFinding]]]
+    [:unused_witnesses [:vector [:ref :citena/UnusedWitness]]]
+    [:drift [:ref :citena/DriftReport]]
+    [:synth [:ref :citena/SynthVerifyReport]]
+    [:ledgers [:vector [:ref :citena/LedgerReport]]]]
+
    :citena/ProvenanceReport
    [:map {:closed true}
     [:schema_version [:= 1]]
@@ -899,6 +1022,7 @@
 (def default-export-roots
   "Maps exported schema base names to their root registry schema key."
   {"citations" :citena/CitationsManifest
+   "config" :citena/Config
    "drift-report" :citena/DriftReport
    "ir" :citena/IrDocument
    "ledger" :citena/Ledger
@@ -908,6 +1032,7 @@
    "snapshot-check" :citena/SnapshotCheckReport
    "sources" :citena/SourcesCatalog
    "synth-lock" :citena/SynthLock
+   "verify-report" :citena/VerifyReport
    "watch" :citena/WatchDocument})
 
 (defn base-registry

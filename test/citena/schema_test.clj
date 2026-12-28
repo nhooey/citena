@@ -210,9 +210,11 @@
 (deftest exported-json-schemas-draft-2020-12-test
   (let [exported (schema/export-json-schemas)]
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
-      (is (= ["citations.schema.json" "defs.schema.json" "drift-report.schema.json" "ir.schema.json"
-              "ledger.schema.json" "policy.schema.json" "provenance.schema.json" "routes.schema.json"
-              "snapshot-check.schema.json" "sources.schema.json" "synth-lock.schema.json" "watch.schema.json"]
+      (is (= ["citations.schema.json" "config.schema.json" "defs.schema.json"
+              "drift-report.schema.json" "ir.schema.json" "ledger.schema.json"
+              "policy.schema.json" "provenance.schema.json" "routes.schema.json"
+              "snapshot-check.schema.json" "sources.schema.json" "synth-lock.schema.json"
+              "verify-report.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -227,17 +229,19 @@
       (let [defs-doc (json/parse-string (get exported "defs.schema.json"))
             defs-map (get defs-doc "$defs")]
         (is (= "urn:citena:schema:defs" (get defs-doc "$id")))
-        (doseq [expected-def ["citena.Citation" "citena.Reasons" "citena.ReleaseRange"
-                              "citena.ObservationEntry" "citena.OutputScope"
-                              "citena.ColumnsOutputScope" "citena.JsonPointerContainer"
-                              "citena.BorderSectionOutputScope" "citena.AnchorHashes"]]
+        (doseq [expected-def ["citena.Citation" "citena.Config" "citena.Reasons"
+                              "citena.ReleaseRange" "citena.ObservationEntry"
+                              "citena.OutputScope" "citena.ColumnsOutputScope"
+                              "citena.JsonPointerContainer" "citena.BorderSectionOutputScope"
+                              "citena.AnchorHashes" "citena.VerifyReport"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
 
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "drift-report" "ir" "ledger" "provenance" "snapshot-check"
-                    "sources" "synth-lock" "watch"]]
+      (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
+                    "provenance" "routes" "snapshot-check" "sources" "synth-lock"
+                    "verify-report" "watch"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (yaml-fixture->json (str base ".valid.yaml"))
               invalid-str (yaml-fixture->json (str base ".invalid.yaml"))]
@@ -245,6 +249,15 @@
               (str base ".valid.yaml should pass"))
           (is (seq (validate-draft-2020-12 schema-str invalid-str))
               (str base ".invalid.yaml should fail")))))
+
+    (testing "validates shipped resources/citena/defaults.yaml against config.schema.json"
+      (let [defaults-raw (slurp (io/resource "citena/defaults.yaml") :encoding "UTF-8")
+            parsed (yaml/parse-string defaults-raw)
+            config-schema-str (get exported "config.schema.json")]
+        (is (result/ok? parsed))
+        (is (empty? (validate-draft-2020-12
+                     config-schema-str
+                     (json/generate-string (:value parsed)))))))
 
     (testing "enforces AnchorHashes dependentRequired in exported Draft 2020-12 schemas"
       (let [citations-schema-str (get exported "citations.schema.json")

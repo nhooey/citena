@@ -312,12 +312,12 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 
 ## Offline JSON Schema composition and bundling
 
-`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 10 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 9 standalone manifest/report schemas (`citations`, `drift-report`, `ir`, `ledger`, `provenance`, `snapshot-check`, `sources`, `synth-lock`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
+`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 14 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 13 standalone manifest, configuration, and report schemas (`citations`, `config`, `drift-report`, `ir`, `ledger`, `policy`, `provenance`, `routes`, `snapshot-check`, `sources`, `synth-lock`, `verify-report`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
 
 Downstream consumer Draft 2020-12 schemas reference reusable definitions via canonical offline URNs:
 
-- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 9 manifest/report schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
-- `urn:citena:schema:<name>` (for the 9 manifest/report schemas) referring to that schema's root type.
+- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 13 manifest, configuration, or report schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
+- `urn:citena:schema:<name>` (for the 13 standalone schemas) referring to that schema's root type.
 
 `citena schema bundle --input <file> [--out <file>] [--check] [--open-allof]` resolves all `urn:citena:schema:` references and their transitive `citena.*` `$defs` dependencies offline into a single self-contained, sorted-key Draft 2020-12 JSON Schema containing only local `#/$defs/citena.*` pointers and zero `/nix/store`, host filesystem, or remote HTTP/HTTPS `$id`/`$ref` URIs.
 Unknown URNs, remote HTTP/HTTPS or filesystem `$id`/`$ref` URIs, legacy Draft-07 `definitions`, unsupported `$schema` dialects, and consumer `$defs` name collisions fail closed with structured `:schema/*` errors (exit `2`).
@@ -358,7 +358,7 @@ Structured path fields are replaced with `[redacted-local-file]` on `local_file`
 
 Supported subcommands:
 
-- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json]`
+- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json]` (emits a closed `:citena/VerifyReport` conforming to `verify-report.schema.json` with `schema_version`, `passed`, `strict`, `drift_skipped`, `exit_code`, `snake_case` `failures[]` plus qualified policy codes, `policy_findings`, `unused_witnesses`, `drift`, `synth` with `fresh`, and `ledgers` with per-entry `expired`)
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json] [--check]`
 - `citena drift [--source ID=PATH]... [--strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json]`
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json]`

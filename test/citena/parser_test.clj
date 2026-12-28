@@ -140,7 +140,7 @@
                             {:source-store {"doc" {"doc.md" (str doc "\nOuter edit.\n")}}
                              :parsers {:markdown custom-md}})]
       (is (result/ok? v-res))
-      (is (true? (:passed? (:value v-res))))
+      (is (true? (:passed (:value v-res))))
       (is (= 1 @calls)))))
 
 (deftest json-jcs-key-order-invariance-property-test

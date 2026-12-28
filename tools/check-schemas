@@ -21,6 +21,7 @@ export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
 
 expected_schemas=(
   citations.schema.json
+  config.schema.json
   defs.schema.json
   drift-report.schema.json
   ir.schema.json
@@ -31,6 +32,7 @@ expected_schemas=(
   snapshot-check.schema.json
   sources.schema.json
   synth-lock.schema.json
+  verify-report.schema.json
   watch.schema.json
 )
 

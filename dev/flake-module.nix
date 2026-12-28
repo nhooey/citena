@@ -257,6 +257,13 @@
           '';
         };
 
+        env = [
+          {
+            name = "CITENA_RUST_PARSER_WORKER";
+            value = "${pulldownCmarkParity}/bin/verify-pulldown-cmark-parity";
+          }
+        ];
+
         packages = [
           cljPkgs.deps-lock
           pkgs.babashka

@@ -5,7 +5,7 @@
 
 ## 1. Strict structural anchoring (no raw line-number or `line_range` anchors)
 
-Phase 1 anchors Markdown via logical AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`), HTML via minimal-kernel DOM containers (`html_element`), CLI stdout via `output_scope`, and non-Markdown files via whole-file anchoring (`file_sha256` plus border `span` and `quote_sha256`), deferring source-code syntax-node anchoring to `tree-sitter` `code_form` in [`Native Rust port`](../../plans/Native%20Rust%20port/_0-overview.md).
+Phase 1 anchors Markdown via logical AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`), HTML via minimal-kernel DOM containers (`html_element`), CLI stdout via `output_scope`, and non-Markdown files via whole-file anchoring (`file_sha256` plus border `span` and `quote_sha256`), deferring source-code syntax-node anchoring (`tree-sitter` `code_form`) to a future `citena.parser` external worker if needed (see [ADR 0006](0006-defer-native-rust-port.md)).
 
 - **Rejected — raw line-number / `line_range` fallback:** any unrelated insertion, deletion, or rewrapping above a cited passage shifts line numbers, turning harmless ambient edits into false `quote-drift` or silently slicing unrelated lines while leaking warning and exit-code special cases across resolver, drift, CLI, and conformance specs.
 

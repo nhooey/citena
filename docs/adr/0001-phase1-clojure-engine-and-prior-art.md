@@ -5,7 +5,7 @@
 
 ## 1. Phase 1 Clojure (JVM) first, native Rust later
 
-`citena` ships Phase 1 in Clojure (JVM) packaged with `clj-nix`, while keeping every spreading artifact—YAML 1.2 manifests, `PROVENANCE.json`, `synth.lock.json`, offline Draft 2020-12 JSON Schemas, UTF-8 byte hashing, RFC 8785 JCS canonical JSON, and `spec/fixtures/`—strictly language-agnostic so the planned rewrite in [`Native Rust port`](../../plans/Native%20Rust%20port/_0-overview.md) can replace the runtime without changing downstream manifests.
+`citena` ships Phase 1 in Clojure (JVM) packaged with `clj-nix`, while keeping every spreading artifact—YAML 1.2 manifests, `PROVENANCE.json`, `synth.lock.json`, offline Draft 2020-12 JSON Schemas, UTF-8 byte hashing, RFC 8785 JCS canonical JSON, and `spec/fixtures/`—strictly language-agnostic so a future native runtime could replace it without changing downstream manifests (later deferred in favor of `citena-graal` in [ADR 0006](0006-defer-native-rust-port.md)).
 
 | Option | Strengths | Constraint that decides it |
 | --- | --- | --- |

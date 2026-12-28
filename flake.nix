@@ -54,6 +54,7 @@
         }:
         let
           toolchain = import ./nix/toolchain.nix { inherit pkgs; };
+          citenaVersion = lib.strings.trim (builtins.readFile ./resources/citena/VERSION);
 
           citenaSrc = lib.fileset.toSource {
             root = ./.;
@@ -69,7 +70,7 @@
             jdk = toolchain.pinnedJdk;
             projectSrc = citenaSrc;
             name = "io.github.nhooey/citena";
-            version = "0.1.0";
+            version = citenaVersion;
             main-ns = "citena.cli";
           };
 
@@ -118,11 +119,11 @@
             fileset = ./spec/fixtures/drift/01-fresh;
           };
 
-          citena-leyden-jar = pkgs.runCommand "citena-leyden-jar-0.1.0" {
+          citena-leyden-jar = pkgs.runCommand "citena-leyden-jar-${citenaVersion}" {
             citenaJvm = citena-jvm;
           } (builtins.readFile ./tools/stage-leyden-jar);
 
-          citena-leyden = pkgs.runCommand "citena-leyden-0.1.0" {
+          citena-leyden = pkgs.runCommand "citena-leyden-${citenaVersion}" {
             citenaLeydenJar = citena-leyden-jar;
             pinnedJdk = toolchain.pinnedJdk;
             runtimeShell = pkgs.runtimeShell;

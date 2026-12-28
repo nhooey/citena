@@ -16,6 +16,7 @@
    [citena.api :as api]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
+   [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.shell.capture-cmd :as capture-cmd]
@@ -24,9 +25,24 @@
    [citena.shell.proc :as proc]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
+   [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
+   [clojure.java.io :as io]
    [clojure.string :as string]
    [medley.core :as medley]))
+
+(def ^:private version-resource "citena/VERSION")
+
+(def ^:private cached-version
+  (delay
+    (if-let [url (io/resource version-resource)]
+      (string/trim (slurp url :encoding "UTF-8"))
+      "unknown")))
+
+(defn citena-version
+  "Returns the shipped `citena` version string from `resources/citena/VERSION`."
+  []
+  @cached-version)
 
 (def ^:private exit-ok 0)
 (def ^:private exit-check-failed 1)
@@ -301,6 +317,16 @@
   [opts raw-project]
   (resolve-cli-drift-flag opts raw-project :show-suppressed :show_suppressed
                           (:show_suppressed (defaults/section :drift))))
+
+(defn- resolve-cli-show-private
+  [opts raw-project]
+  (cond
+    (contains? opts :show-private) (boolean (:show-private opts))
+    (some? (get-in raw-project [:defaults :privacy :show_private]))
+    (boolean (get-in raw-project [:defaults :privacy :show_private]))
+    (some? (get-in raw-project [:defaults "privacy" "show_private"]))
+    (boolean (get-in raw-project [:defaults "privacy" "show_private"]))
+    :else (boolean (:show_private (defaults/section :privacy)))))
 
 (defn- assoc-cli-show-private
   [api-opts cli-opts]
@@ -599,17 +625,130 @@
           :out (if (= "json" fmt) (format-json val) (human-synth-plan val))
           :err ""})))))
 
+(def ^:private pair-quote-preview-max-chars 60)
+
+(defn- single-line-cell
+  [s]
+  (let [cleaned (-> (or s "")
+                    str
+                    (string/replace #"[\r\n\t]+" " ")
+                    (string/replace #" {2,}" " ")
+                    string/trim)]
+    (if (string/blank? cleaned) "-" cleaned)))
+
+(defn- pair-target
+  [pair path-placeholder show-private?]
+  (let [w (:witness pair)
+        private-redacted? (and (not show-private?)
+                               (or (true? (:redacted pair))
+                                   (true? (:redacted w))
+                                   (privacy/private-witness? pair)
+                                   (privacy/private-witness? w)))
+        primary-target (or (:path pair)
+                           (:path w)
+                           (:presentation_url w))
+        fallback-target (or (:url w) (:repo w))]
+    (cond
+      (some? primary-target) (single-line-cell primary-target)
+      (some? fallback-target) (if private-redacted?
+                                path-placeholder
+                                (single-line-cell fallback-target))
+      :else "-")))
+
+(defn- pair-quote-preview
+  [pair excerpt-placeholder]
+  (let [span (:span pair)
+        raw-quote (cond
+                    (some? (:exact span)) (:exact span)
+                    (some? (:start span)) (let [st (:start span)
+                                                en (:end span)]
+                                            (cond
+                                              (and (= st excerpt-placeholder)
+                                                   (= en excerpt-placeholder))
+                                              excerpt-placeholder
+
+                                              (some? en) (str st " .. " en)
+                                              :else st))
+                    :else nil)
+        cleaned (when (some? raw-quote)
+                  (-> (str raw-quote)
+                      (string/replace #"[\r\n\t]+" " ")
+                      (string/replace #" {2,}" " ")
+                      string/trim))]
+    (if (string/blank? cleaned)
+      "-"
+      (utf8/surrogate-safe-preview cleaned pair-quote-preview-max-chars))))
+
+(defn- pad-right
+  [s width]
+  (let [pad (- (int width) (count s))]
+    (if (pos? pad)
+      (str s (apply str (repeat pad \space)))
+      s)))
+
+(defn- format-table-row
+  [cells widths]
+  (let [last-idx (dec (count cells))]
+    (string/join
+     "  "
+     (map-indexed (fn [idx cell]
+                    (if (= idx last-idx)
+                      cell
+                      (pad-right cell (nth widths idx))))
+                  cells))))
+
+(defn- format-aligned-table
+  [headers rows]
+  (let [all-rows (cons headers rows)
+        col-count (count headers)
+        widths (mapv (fn [idx]
+                       (apply max (map #(count (nth % idx)) all-rows)))
+                     (range col-count))
+        sep-row (mapv #(apply str (repeat % \-)) widths)]
+    (str (format-table-row headers widths) "\n"
+         (string/join "  " sep-row) "\n"
+         (string/join "" (map #(str (format-table-row % widths) "\n") rows)))))
+
+(defn- human-pairs
+  [v show-private?]
+  (let [pairs (:pairs v)
+        summary (str "pairs: " (count pairs) " claim-source pair(s)\n")]
+    (if (empty? pairs)
+      summary
+      (let [privacy-cfg (defaults/section :privacy)
+            path-placeholder (:redacted_path_placeholder privacy-cfg)
+            excerpt-placeholder (:redacted_excerpt_placeholder privacy-cfg)
+            rows (mapv (fn [pair]
+                         (let [p (if show-private?
+                                   pair
+                                   (privacy/redact-provenance pair {:show-private false}))
+                               claim-id (single-line-cell (or (:claim_id p) (:node_id p)))
+                               source-id (single-line-cell (:source_id p))
+                               mode-val (:mode p)
+                               mode-str (single-line-cell (cond
+                                                            (keyword? mode-val) (name mode-val)
+                                                            (some? mode-val) (str mode-val)
+                                                            :else nil))
+                               target (pair-target p path-placeholder show-private?)
+                               quote-str (pair-quote-preview p excerpt-placeholder)]
+                           [claim-id source-id mode-str target quote-str]))
+                       pairs)]
+        (str summary
+             (format-aligned-table ["claim_id" "source_id" "mode" "target" "quote"] rows))))))
+
 (defn- handle-pairs
   [opts fmt]
   (result->cli-response
    fmt
-   (result/let-ok [{:keys [raw-project]} (load-project-and-sources opts false)]
-     (api/pairs raw-project (assoc-cli-show-private {} opts)))
-   (fn [v]
+   (result/let-ok [{:keys [raw-project]} (load-project-and-sources opts false)
+                   res (api/pairs raw-project (assoc-cli-show-private {} opts))]
+     (result/ok {:res res
+                 :show-private? (resolve-cli-show-private opts raw-project)}))
+   (fn [{:keys [res show-private?]}]
      {:exit exit-ok
       :out (if (= "json" fmt)
-             (format-json v)
-             (str "pairs: " (count (:pairs v)) " claim-source pair(s)\n"))
+             (format-json res)
+             (human-pairs res show-private?))
       :err ""})))
 
 (defn- handle-provenance
@@ -1521,19 +1660,24 @@
   "Pure-interface CLI dispatcher returning `{:exit int :out str :err str}`
   without calling `System/exit`."
   [args]
-  (let [v-args (vec args)
-        [dispatch-args synth-cmd-argv]
-        (if (= "synth" (first v-args))
-          (let [[flag-args cmd-argv] (split-cmd-argv (subvec v-args 1))]
-            [(into ["synth"] flag-args) cmd-argv])
-          [v-args nil])]
-    (cli/dispatch (command-table synth-cmd-argv)
-                  dispatch-args
-                  {:prog "citena"
-                   :restrict true
-                   :help true
-                   :help-fn render-help
-                   :error-fn handle-dispatch-error})))
+  (let [v-args (vec args)]
+    (if (or (= ["--version"] v-args)
+            (= ["-V"] v-args))
+      {:exit exit-ok
+       :out (str "citena " (citena-version) "\n")
+       :err ""}
+      (let [[dispatch-args synth-cmd-argv]
+            (if (= "synth" (first v-args))
+              (let [[flag-args cmd-argv] (split-cmd-argv (subvec v-args 1))]
+                [(into ["synth"] flag-args) cmd-argv])
+              [v-args nil])]
+        (cli/dispatch (command-table synth-cmd-argv)
+                      dispatch-args
+                      {:prog "citena"
+                       :restrict true
+                       :help true
+                       :help-fn render-help
+                       :error-fn handle-dispatch-error})))))
 
 (defn -main
   [& args]

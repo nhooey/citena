@@ -891,6 +891,8 @@
   }, {
     "glob" : "cheshire/parse__init.class"
   }, {
+    "glob" : "citena/VERSION"
+  }, {
     "glob" : "citena/anchor.clj"
   }, {
     "glob" : "citena/anchor__init.class"

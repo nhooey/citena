@@ -4,7 +4,8 @@
   (:require
    [cheshire.core :as json]
    [citena.utf8 :as utf8]
-   [clojure.string :as string])
+   [clojure.string :as string]
+   [clojure.walk :as walk])
   (:import
    (java.nio.charset StandardCharsets)
    (java.security MessageDigest)
@@ -102,6 +103,35 @@
           canonicalizer (JsonCanonicalizer. ^String wrapped)
           encoded (.getEncodedString canonicalizer)]
       (subs encoded 1 (dec (count encoded))))))
+
+(def ^:private pretty-json-printer
+  (json/create-pretty-printer
+   {:indentation 2
+    :indent-arrays? true
+    :object-field-value-separator ": "}))
+
+(defn- json-key-name
+  [k]
+  (cond
+    (keyword? k) (if-let [ns-part (namespace k)]
+                   (str ns-part "/" (name k))
+                   (name k))
+    :else (str k)))
+
+(defn- sort-json-maps
+  [data]
+  (walk/postwalk
+   (fn [x]
+     (if (map? x)
+       (into (sorted-map-by (fn [a b] (compare (json-key-name a) (json-key-name b)))) x)
+       x))
+   data))
+
+(defn pretty-json
+  "Serializes `data` as deterministic, key-sorted, 2-space pretty-printed JSON
+  suitable for git diffs and PR review."
+  [data]
+  (json/generate-string (sort-json-maps data) {:pretty pretty-json-printer}))
 
 (defn sha256-canonical-json
   "Returns `\"sha256:<64 lowercase hex>\"` over the RFC 8785 JCS UTF-8 encoding

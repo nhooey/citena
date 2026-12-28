@@ -100,9 +100,10 @@ Heading rebasing edits only top-level `Heading` AST byte spans so lines starting
 - **Prose (`heading_section`, `paragraph`, `list_item`, `blockquote`, `html_element`):** convert CRLF and CR to LF, strip trailing spaces and tabs on each line, collapse runs of two or more newlines to paragraph breaks `\n\n`, fold single newlines to a single space, collapse horizontal whitespace runs to a single space, trim each paragraph, drop empty paragraphs, and join with `\n\n`.
 - **Line-sensitive (`fenced_code`, `table`):** convert CRLF and CR to LF and strip trailing spaces and tabs on each line while preserving all newlines and indentation.
 
-### RFC 8785 JCS canonical JSON
+### RFC 8785 JCS canonical JSON and pretty-printed `provenance.json`
 
-`synth.lock.json`, `provenance.json`, and synthesis digest inputs (`input_hash`, `prompt_hash`, `config_hash`) are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes with a trailing `\n` on emitted files.
+`synth.lock.json` and synthesis digest inputs (`input_hash`, `prompt_hash`, `config_hash`) are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes with a trailing `\n` on emitted files.
+`provenance.json` is emitted as deterministic, key-sorted, 2-space pretty-printed UTF-8 JSON with a trailing `\n` for readable git diffs and pull-request reviews, while RFC 8785 JCS remains the normative serialization for hash and digest computation.
 
 ## Border selectors and whole-file anchoring
 

@@ -118,8 +118,10 @@
         (is (not (string/includes? rat "private/internal-handbook.md")))
         (is (not (string/includes? rat "Secret verbatim passage."))))
 
-      (testing "provenance.json is valid RFC 8785 JCS and redacts private paths and excerpts"
-        (is (= (str (hash/canonical-json prov) "\n") prov-str))
+      (testing "provenance.json is deterministic sorted 2-space pretty JSON and redacts private paths and excerpts"
+        (is (= (str (hash/pretty-json prov) "\n") prov-str))
+        (is (string/includes? prov-str "\n  \"schema_version\": 1"))
+        (is (string/ends-with? prov-str "\n"))
         (is (result/ok? (emit-prov/validate-report (emit-prov/build-report ctx))))
         (is (not (string/includes? prov-str "private/internal-handbook.md")))
         (is (not (string/includes? prov-str "Secret verbatim passage.")))

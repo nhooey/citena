@@ -6,7 +6,7 @@
 
   Exit-code contract `(outcome, --strict) -> exit-code`:
   - `0`: fresh, `ambient_update`, or non-strict `context_drift` / `:watch` gap / `inconclusive` ledger row.
-  - `1`: `quote_drift`, stale/missing/corrupt `synth.lock.json`, broken graph/cycle, `changed` or expired observation ledger, or `--strict`-escalated `context_drift` / `:watch` gap / `inconclusive` ledger row.
+  - `1`: `quote_drift`, stale/missing/corrupt `synth.lock.yaml`, broken graph/cycle, `changed` or expired observation ledger, or `--strict`-escalated `context_drift` / `:watch` gap / `inconclusive` ledger row.
   - `2`: CLI usage error, YAML/JSON schema validation failure, I/O error, or path/symlink containment violation."
   (:gen-class)
   (:require
@@ -56,11 +56,12 @@
   (let [path (:path err)
         code (:code err)]
     (and (= :synth-lock (first path))
-         (contains? #{:api/invalid-json :schema/invalid :fs/json-parse-error} code))))
+         (or (= :schema/invalid code)
+             (= "yaml" (when (keyword? code) (namespace code)))))))
 
 (defn exit-code-for-error
   "Maps a structured `citena.result` error map to CLI exit code `1` (graph,
-  policy gate, or corrupt `synth.lock.json`) or `2` (usage, schema, I/O, or
+  policy gate, or corrupt `synth.lock.yaml`) or `2` (usage, schema, I/O, or
   containment)."
   [err]
   (let [code (:code err)
@@ -107,18 +108,14 @@
      (fs/check-outputs out-dir files)
      (fn [chk]
        {:exit (if (:up-to-date? chk) exit-ok exit-check-failed)
-        :out (if (= "json" fmt)
-               (cli-fmt/format-json chk)
-               (if (:up-to-date? chk) check-ok check-fail))
+        :out (cli-fmt/render-formatted fmt chk #(if (:up-to-date? chk) check-ok check-fail))
         :err ""}))
     (result->cli-response
      fmt
      (fs/write-outputs-atomically! out-dir files)
      (fn [wr]
        {:exit exit-ok
-        :out (if (= "json" fmt)
-               (cli-fmt/format-json wr)
-               (write-human-fn wr))
+        :out (cli-fmt/render-formatted fmt wr #(write-human-fn wr))
         :err ""}))))
 
 (defn- split-cmd-argv
@@ -164,7 +161,7 @@
                           (str "Invalid --format value (expected " expected "): " value))}}))
 
 (def ^:private default-format-opt
-  (format-option-spec #{"human" "json"} "human" "<human|json>"))
+  (format-option-spec #{"human" "json" "yaml"} "human" "<human|json|yaml>"))
 
 (def ^:private yaml-format-opt
   (format-option-spec #{"human" "json" "yaml"} "yaml" "<yaml|json|human>"))
@@ -201,7 +198,7 @@
 (def ^:private common-spec
   (merge project-base-spec
          {:ledger {:ref "<file>" :coerce [] :desc "Observation ledger path (repeatable)"}
-          :lock {:ref "<file>" :desc "Override synth.lock.json path"}
+          :lock {:ref "<file>" :desc "Override synth.lock.yaml path"}
           :watch {:ref "<file>" :desc "Override watch.yaml path"}}))
 
 (def ^:private ledger-eval-spec
@@ -407,7 +404,7 @@
      (result/ok {:v v :show-suppressed? show-suppressed?}))
    (fn [{:keys [v show-suppressed?]}]
      {:exit (:exit_code v)
-      :out (if (= "json" fmt) (cli-fmt/format-json v) (cli-fmt/human-verify v show-suppressed?))
+      :out (cli-fmt/render-formatted fmt v #(cli-fmt/human-verify v show-suppressed?))
       :err ""})))
 
 (defn- build-error-response
@@ -466,7 +463,7 @@
                        (and (:strict report)
                             (pos? (get-in report [:summary :watch_gaps] 0))))]
        {:exit (if failed? exit-check-failed exit-ok)
-        :out (if (= "json" fmt) (cli-fmt/format-json report) (cli-fmt/human-drift report show-suppressed?))
+        :out (cli-fmt/render-formatted fmt report #(cli-fmt/human-drift report show-suppressed?))
         :err ""}))))
 
 (defn- handle-recover
@@ -482,7 +479,7 @@
                           (medley/assoc-some :parsers workers))))))
    (fn [v]
      {:exit exit-ok
-      :out (if (= "json" fmt) (cli-fmt/format-json v) (cli-fmt/human-recover v))
+      :out (cli-fmt/render-formatted fmt v #(cli-fmt/human-recover v))
       :err ""})))
 
 (defn- handle-synth
@@ -512,19 +509,19 @@
                          :let [lock-p (bfs/path (:lock-path raw-project))
                                parent-dir (or (some-> (bfs/parent lock-p) str) ".")
                                filename (bfs/file-name lock-p)]
-                         _ (fs/write-outputs-atomically! parent-dir {filename (:lock-json lock-val)})]
+                         _ (fs/write-outputs-atomically! parent-dir {filename (:lock-yaml lock-val)})]
            (result/ok {:mode :write :val lock-val}))
          (result/map-ok (api/synth-plan raw-project common-opts)
                         #(hash-map :mode :plan :val %))))
      (fn [{:keys [mode val]}]
        (if (= :write mode)
          {:exit exit-ok
-          :out (if (= "json" fmt)
-                 (cli-fmt/format-json (select-keys val [:updated_ids :reused_ids :lock]))
-                 (cli-fmt/human-synth-write val))
+          :out (cli-fmt/render-formatted fmt
+                                         (select-keys val [:updated_ids :reused_ids :lock])
+                                         #(cli-fmt/human-synth-write val))
           :err ""}
          {:exit (if (:up_to_date? val) exit-ok exit-check-failed)
-          :out (if (= "json" fmt) (cli-fmt/format-json val) (cli-fmt/human-synth-plan val))
+          :out (cli-fmt/render-formatted fmt val #(cli-fmt/human-synth-plan val))
           :err ""})))))
 
 (defn- handle-pairs
@@ -537,9 +534,7 @@
                  :show-private? (resolve-cli-show-private opts raw-project)}))
    (fn [{:keys [res show-private?]}]
      {:exit exit-ok
-      :out (if (= "json" fmt)
-             (cli-fmt/format-json res)
-             (cli-fmt/human-pairs res show-private?))
+      :out (cli-fmt/render-formatted fmt res #(cli-fmt/human-pairs res show-private?))
       :err ""})))
 
 (defn- handle-provenance
@@ -1040,9 +1035,7 @@
           (medley/assoc-some :path rel-path))))
    (fn [report]
      {:exit (if (:should_update report) exit-check-failed exit-ok)
-      :out (if (= "json" fmt)
-             (cli-fmt/format-json report)
-             (cli-fmt/human-snapshot-check report))
+      :out (cli-fmt/render-formatted fmt report #(cli-fmt/human-snapshot-check report))
       :err ""})
    snapshot-error-response))
 
@@ -1091,9 +1084,7 @@
                              :parsers workers)))))
    (fn [res]
      {:exit exit-ok
-      :out (if (= "json" fmt)
-             (cli-fmt/format-json res)
-             (cli-fmt/human-snapshot-fetch res))
+      :out (cli-fmt/render-formatted fmt res #(cli-fmt/human-snapshot-fetch res))
       :err ""})
    snapshot-error-response))
 
@@ -1179,9 +1170,7 @@
                  :results (vec items)})))))))
    (fn [report]
      {:exit exit-ok
-      :out (if (= "json" fmt)
-             (cli-fmt/format-json report)
-             (cli-fmt/human-snapshot-refresh report))
+      :out (cli-fmt/render-formatted fmt report #(cli-fmt/human-snapshot-refresh report))
       :err ""})
    snapshot-error-response))
 
@@ -1224,9 +1213,7 @@
                          :project-routes project-routes)))
        (fn [matched]
          {:exit exit-ok
-          :out (if (= "json" fmt)
-                 (cli-fmt/format-json matched)
-                 (cli-fmt/human-route matched))
+          :out (cli-fmt/render-formatted fmt matched #(cli-fmt/human-route matched))
           :err ""})))))
 
 (defn- wrap-command
@@ -1259,7 +1246,7 @@
   [synth-cmd-argv]
   [(command-entry
     ["verify"]
-    "Verify graph, drift, watch gaps, synth.lock.json, and ledgers offline"
+    "Verify graph, drift, watch gaps, synth.lock.yaml, and ledgers offline"
     (merge common-spec
            ledger-eval-spec
            drift-audit-spec
@@ -1360,7 +1347,7 @@
     "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
     (merge common-spec
            {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
-            :write {:coerce :boolean :desc "Run external synthesizer and update synth.lock.json"}
+            :write {:coerce :boolean :desc "Run external synthesizer and update synth.lock.yaml"}
             :node {:ref "<ID>" :coerce [] :desc "Restrict synthesis to specified node IDs (repeatable)"}
             :force {:coerce :boolean :desc "Re-run even fresh synthesis nodes"}})
     (partial handle-synth synth-cmd-argv)
@@ -1421,12 +1408,9 @@
    [:cli/missing-candidate "snapshot check requires --candidate <file>"]})
 
 (defn- valid-error-format
-  [opts dispatch]
-  (let [fmt (:format opts)
-        allowed (if (contains? #{["pin"] ["snapshot" "capture"]} dispatch)
-                  #{"human" "json" "yaml"}
-                  #{"human" "json"})]
-    (if (contains? allowed fmt) fmt "human")))
+  [opts _dispatch]
+  (let [fmt (:format opts)]
+    (if (contains? #{"human" "json" "yaml"} fmt) fmt "human")))
 
 (defn- handle-dispatch-error
   [{:keys [cause dispatch wrong-input msg option opts tree prog inherit]}]

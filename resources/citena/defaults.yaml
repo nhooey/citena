@@ -23,9 +23,9 @@ drift:
   strict: true
   watch_gaps: true
 emit:
-  drift_report_filename: drift-report.json
+  drift_report_filename: drift-report.yaml
   primary_filename: output.md
-  provenance_filename: provenance.json
+  provenance_filename: provenance.yaml
   rationale_filename: rationale.md
   schemas_dir: schemas
 limits:
@@ -67,6 +67,6 @@ schema:
     - verify-report
     - watch
 synthesis:
-  lock_path: synth.lock.json
+  lock_path: synth.lock.yaml
   max_stdout_bytes: 16777216
   timeout_seconds: 60

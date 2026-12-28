@@ -260,10 +260,12 @@
             (is (= content (slurp (io/file schemas-out filename) :encoding "UTF-8"))
                 filename))))
 
-      (testing "corrupt synth.lock.json exits 1 while invalid usage and schema errors exit 2"
-        (write-file! proj "synth.lock.json" "{not-valid-json")
+      (testing "corrupt synth.lock.yaml exits 1 while invalid usage and schema errors exit 2"
+        (write-file! proj "synth.lock.yaml" "entries: [unclosed")
         (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
-        (.delete (io/file proj "synth.lock.json"))
+        (write-file! proj "synth.lock.yaml" "")
+        (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
+        (.delete (io/file proj "synth.lock.yaml"))
         (is (= 2 (:exit (cli/run-cli ["unknown-cmd"]))))
         (is (= 2 (:exit (cli/run-cli ["verify" "--bogus-flag"]))))
         (write-file! proj "ledger.yaml" "schema_version: 99\nentries: []\n")
@@ -302,8 +304,9 @@
               (is (= 1 (:exit chk-miss)))
               (is (= 0 (:exit wr-res)))
               (is (= 0 (:exit chk-ok)))
-              (is (string/includes? (slurp (io/file synth-dir "synth.lock.json"))
-                                    "Locked output from argv-marker.")))
+              (is (string/includes? (slurp (io/file synth-dir "synth.lock.yaml"))
+                                    "Locked output from argv-marker."))
+              (is (result/ok? (yaml/parse-string (slurp (io/file synth-dir "synth.lock.yaml"))))))
             (finally
               (delete-tree! synth-dir)))))
       (finally
@@ -484,8 +487,9 @@
             (let [wr-res (cli/run-cli ["synth" "--project" synth-dir "--write"
                                        (str "--cmd=" synth-script) "eq-arg"])]
               (is (= 0 (:exit wr-res)))
-              (is (string/includes? (slurp (io/file synth-dir "synth.lock.json"))
-                                    "Eq output eq-arg.")))
+              (is (string/includes? (slurp (io/file synth-dir "synth.lock.yaml"))
+                                    "Eq output eq-arg."))
+              (is (result/ok? (yaml/parse-string (slurp (io/file synth-dir "synth.lock.yaml"))))))
             (finally
               (delete-tree! synth-dir)))))
       (finally
@@ -678,13 +682,13 @@
                               "      - id: p1\n"
                               "        kind: prose\n"
                               "        body: Deterministic input.\n"))
-            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: locks/custom.lock.json\n")
+            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: locks/custom.lock.yaml\n")
             (let [wr-res (cli/run-cli ["synth" "--project" synth-dir "--write" "--cmd" synth-script "ok"])
                   chk-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
               (is (= 0 (:exit wr-res)))
-              (is (.exists (io/file synth-dir "locks/custom.lock.json")))
+              (is (.exists (io/file synth-dir "locks/custom.lock.yaml")))
               (is (= 0 (:exit chk-res))))
-            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: ../escape.lock.json\n")
+            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: ../escape.lock.yaml\n")
             (let [esc-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
               (is (= 2 (:exit esc-res)))
               (is (string/includes? (:err esc-res) "error [emit/escaping-path]")))
@@ -1183,17 +1187,17 @@
             symlink-path (.toPath (io/file srcs "escape.html"))]
         (Files/createSymbolicLink symlink-path (.toPath (io/file outside-file)) (into-array FileAttribute []))
 
-        (testing "citena pin --help documents options and sibling commands preserve --format allowlist"
+        (testing "citena pin --help documents options and sibling commands validate --format allowlist"
           (let [p-help (cli/run-cli ["pin" "--help"])
-                v-yaml (cli/run-cli ["verify" "--format" "yaml"])]
+                v-bad (cli/run-cli ["verify" "--format" "xml"])]
             (is (= 0 (:exit p-help)))
             (is (string/includes? (:out p-help) "--html-selector"))
             (is (string/includes? (:out p-help) "--exclude"))
             (is (string/includes? (:out p-help) "--auto-borders"))
             (is (string/includes? (:out p-help) "--list-containers"))
             (is (string/includes? (:out p-help) "--preview"))
-            (is (= 2 (:exit v-yaml)))
-            (is (string/includes? (:err v-yaml) "expected human or json"))))
+            (is (= 2 (:exit v-bad)))
+            (is (string/includes? (:err v-bad) "expected human, json, or yaml"))))
 
         (testing "--list-containers and --preview work with --file without requiring --source-id"
           (let [md-list (cli/run-cli ["pin" "--file" md-file "--list-containers" "--format" "json"])
@@ -2147,3 +2151,109 @@
       (finally
         (delete-tree! repo)
         (delete-tree! scripts)))))
+
+(deftest cli-format-yaml-uniform-support-test
+  (let [proj (temp-dir "citena-yaml-fmt-proj-")
+        srcs (temp-dir "citena-yaml-fmt-srcs-")
+        out-yaml (temp-dir "citena-yaml-fmt-out-yaml-")
+        out-json (temp-dir "citena-yaml-fmt-out-json-")
+        md "# Guide\n\nPrimary rule text stays intact here.\n"
+        cand-file (write-file! srcs "cand.md" md)
+        schema-in (write-file! proj "consumer.schema.json"
+                               (json/generate-string
+                                {"$schema" "https://json-schema.org/draft/2020-12/schema"
+                                 "type" "object"
+                                 "properties" {"citation" {"$ref" "urn:citena:schema:defs#/$defs/citena.Citation"}}
+                                 "required" ["citation"]
+                                 "additionalProperties" false}))
+        schema-out-yaml (str (io/file out-yaml "bundled.schema.json"))
+        schema-out-json (str (io/file out-json "bundled.schema.json"))
+        resolved (:value (anchor/resolve-anchor md {:container {:kind :heading_section
+                                                                :heading_path ["guide"]}
+                                                    :span {:exact "Primary rule text"
+                                                           :match_mode :raw_markdown}}))
+        hashes (:hashes resolved)]
+    (try
+      (write-file! srcs "guide.md" md)
+      (write-file! proj "sources.yaml"
+                   (str "schema_version: 1\n"
+                        "sources:\n"
+                        "  guide:\n"
+                        "    witness:\n"
+                        "      witness_id: w-guide\n"
+                        "      kind: git_file\n"
+                        "      repo: https://example.org/org/repo.git\n"
+                        "      rev: deadbeef\n"
+                        "      path: guide.md\n"))
+      (write-file! proj "document.yaml"
+                   (str "schema_version: 1\n"
+                        "id: yaml-fmt-doc\n"
+                        "nodes:\n"
+                        "  - id: r1\n"
+                        "    kind: prose\n"
+                        "    body: Keep pure logic pure.\n"
+                        "    citations:\n"
+                        "      - source_id: guide\n"
+                        "        mode: cite\n"
+                        "        container:\n"
+                        "          kind: heading_section\n"
+                        "          heading_path: [guide]\n"
+                        "        span:\n"
+                        "          exact: Primary rule text\n"
+                        "          match_mode: raw_markdown\n"
+                        "        hashes:\n"
+                        "          file_sha256: " (:file_sha256 hashes) "\n"
+                        "          container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                        "          container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                        "          quote_sha256: " (:quote_sha256 hashes) "\n"))
+      (doseq [[label argv]
+              [["verify" ["verify" "--project" proj "--source" (str "guide=" srcs)]]
+               ["drift" ["drift" "--project" proj "--source" (str "guide=" srcs)]]
+               ["recover" ["recover" "--project" proj "--source" (str "guide=" srcs)]]
+               ["synth --check" ["synth" "--project" proj "--source" (str "guide=" srcs) "--check"]]
+               ["pairs" ["pairs" "--project" proj "--source" (str "guide=" srcs)]]
+               ["provenance report" ["provenance" "--project" proj "--query" "report"]]
+               ["provenance clusters" ["provenance" "--project" proj "--query" "clusters"]]
+               ["provenance frontier" ["provenance" "--project" proj "--query" "frontier"]]
+               ["provenance blast-radius" ["provenance" "--project" proj "--query" "blast-radius" "--target" "guide"]]
+               ["route" ["route" "https://github.com/org/repo/blob/main/README.md"]]
+               ["snapshot check" ["snapshot" "check" "--project" proj "--source" (str "guide=" srcs)
+                                  "--source-id" "guide" "--candidate" cand-file]]]]
+        (let [yaml-res (cli/run-cli (conj argv "--format" "yaml"))
+              json-res (cli/run-cli (conj argv "--format" "json"))
+              parsed-yaml (yaml/parse-string (:out yaml-res))
+              parsed-json (json/parse-string (:out json-res))]
+          (is (= 0 (:exit yaml-res)) (str label " yaml failed: " (:err yaml-res)))
+          (is (= 0 (:exit json-res)) (str label " json failed: " (:err json-res)))
+          (is (result/ok? parsed-yaml) (str label " invalid YAML: " (pr-str parsed-yaml)))
+          (is (= parsed-json (:value parsed-yaml)) (str label " YAML/JSON data mismatch"))))
+      (doseq [[label yaml-argv json-argv]
+              [["build"
+                ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out-yaml]
+                ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out-json]]
+               ["build --check"
+                ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out-yaml "--check"]
+                ["build" "--project" proj "--source" (str "guide=" srcs) "--out" out-json "--check"]]
+               ["schema bundle"
+                ["schema" "bundle" "--input" schema-in "--out" schema-out-yaml]
+                ["schema" "bundle" "--input" schema-in "--out" schema-out-json]]
+               ["schema bundle --check"
+                ["schema" "bundle" "--input" schema-in "--out" schema-out-yaml "--check"]
+                ["schema" "bundle" "--input" schema-in "--out" schema-out-json "--check"]]]]
+        (let [yaml-res (cli/run-cli (conj yaml-argv "--format" "yaml"))
+              json-res (cli/run-cli (conj json-argv "--format" "json"))
+              parsed-yaml (yaml/parse-string (:out yaml-res))
+              parsed-json (json/parse-string (:out json-res))]
+          (is (= 0 (:exit yaml-res)) (str label " yaml failed: " (:err yaml-res)))
+          (is (= 0 (:exit json-res)) (str label " json failed: " (:err json-res)))
+          (is (result/ok? parsed-yaml) (str label " invalid YAML: " (pr-str parsed-yaml)))
+          (is (= (dissoc parsed-json "out-dir")
+                 (dissoc (:value parsed-yaml) "out-dir"))
+              (str label " YAML/JSON data mismatch"))))
+      (is (.exists (io/file out-yaml "provenance.yaml")))
+      (is (not (.exists (io/file out-yaml "provenance.json"))))
+      (finally
+        (delete-tree! proj)
+        (delete-tree! srcs)
+        (delete-tree! out-yaml)
+        (delete-tree! out-json)))))

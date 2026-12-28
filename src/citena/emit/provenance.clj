@@ -1,17 +1,18 @@
 (ns citena.emit.provenance
-  "Pure deterministic `provenance.json` emitter backed by
+  "Pure deterministic `provenance.yaml` emitter backed by
   `:citena/ProvenanceReport` in `citena.schema`, `citena.graph`, and
   `citena.privacy`."
   (:require
    [citena.defaults :as defaults]
    [citena.graph :as graph]
-   [citena.hash :as hash]
    [citena.privacy :as privacy]
+   [citena.result :as result]
    [citena.schema :as schema]
+   [citena.yaml :as yaml]
    [medley.core :as medley]))
 
 (def provenance-schema-key
-  "Root Malli schema key for `provenance.json`."
+  "Root Malli schema key for `provenance.yaml`."
   :citena/ProvenanceReport)
 
 (defn- format-provenance-node
@@ -140,14 +141,17 @@
   (schema/validate provenance-schema-key report))
 
 (defn render-report
-  "Serializes a built provenance `report` map as deterministic sorted 2-space
-  pretty-printed UTF-8 JSON with a trailing newline."
+  "Serializes a built provenance `report` map as deterministic key-sorted
+  block-style UTF-8 YAML 1.2 with a trailing newline."
   [report]
-  (str (hash/pretty-json report) "\n"))
+  (let [res (yaml/emit-string report)]
+    (if (result/ok? res)
+      (:value res)
+      (throw (ex-info "Failed to emit provenance.yaml" {:errors (:errors res)})))))
 
 (defn render
-  "Renders `provenance.json` as deterministic sorted 2-space pretty-printed
-  UTF-8 JSON with a trailing newline."
+  "Renders `provenance.yaml` as deterministic key-sorted block-style UTF-8 YAML
+  1.2 with a trailing newline."
   ([resolved-ctx]
    (render resolved-ctx {}))
   ([resolved-ctx opts]

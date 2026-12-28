@@ -5,7 +5,7 @@
   Frontends lower domain authoring trees `{relative-path utf8-string-or-bytes}`
   into canonical `citena` project inputs `{:works :sources :witnesses :citations
   :ir :ledgers :watch}` (all keys optional) in memory. Machine-generated
-  `synth.lock.json` and `:defaults` configuration overrides remain loaded
+  `synth.lock.yaml` and `:defaults` configuration overrides remain loaded
   outside `Frontend/lower-project` by `citena.api/load-project`."
   (:require
    [citena.frontends.manifests :as manifests]

@@ -196,8 +196,8 @@
         (let [files (get-in build-res [:value :files])
               skill-md (get files "SKILL.md")
               rationale-md (get files "rationale.md")
-              prov-json (get files "provenance.json")]
-          (is (= ["SKILL.md" "extra/info.txt" "provenance.json" "rationale.md"]
+              prov-yaml (get files "provenance.yaml")]
+          (is (= ["SKILL.md" "extra/info.txt" "provenance.yaml" "rationale.md"]
                  (vec (keys files))))
           (is (string/starts-with? skill-md "---\nname: mock-skill\n---\n\n"))
           (is (string/includes? skill-md "Rule: Always verify claims against primary sources."))
@@ -209,7 +209,7 @@
           (is (string/includes? rationale-md "Pruned for low-tier profile."))
           (is (not (string/includes? rationale-md "/tmp/secret-notes.md")))
           (is (string/includes? rationale-md "[redacted-local-file]"))
-          (is (not (string/includes? prov-json "/tmp/secret-notes.md"))))))
+          (is (not (string/includes? prov-yaml "/tmp/secret-notes.md"))))))
 
     (testing "supports multi-profile :emit-primary? false with citena.emit.markdown/render"
       (let [low-res (api/build proj (assoc base-opts :emit-primary? false))
@@ -344,8 +344,8 @@
       (is (result/ok? build-res))
       (is (string/includes? (get-in build-res [:value :files "output.md"])
                             "Synthesized s1."))
-      (is (= (synth/canonical-lock-json (get-in lock-res [:value :lock]))
-             (get-in lock-res [:value :lock-json]))))))
+      (is (= (:value (synth/canonical-lock-yaml (get-in lock-res [:value :lock])))
+             (get-in lock-res [:value :lock-yaml]))))))
 
 (deftest api-review-regressions-test
   (let [shared-md "# Shared\n\nAlpha excerpt one. Beta excerpt two.\n"

@@ -10,6 +10,16 @@
     (is (= "{\"a\":1,\"b\":2}\n"
            (cli-fmt/format-json {:b 2 :a 1}))))
 
+  (testing "format-yaml and render-formatted produce deterministic YAML 1.2 with trailing newline"
+    (is (= "a: 1\nb: 2\n"
+           (cli-fmt/format-yaml {:b 2 :a 1})))
+    (is (= "a: 1\nb: 2\n"
+           (cli-fmt/render-formatted "yaml" {:b 2 :a 1} (constantly "human"))))
+    (is (= "{\"a\":1,\"b\":2}\n"
+           (cli-fmt/render-formatted "json" {:b 2 :a 1} (constantly "human"))))
+    (is (= "human"
+           (cli-fmt/render-formatted "human" {:b 2 :a 1} (constantly "human")))))
+
   (testing "format-error-code handles qualified keywords, simple keywords, strings, and nil"
     (is (= "cli/invalid-args" (cli-fmt/format-error-code :cli/invalid-args)))
     (is (= "plain" (cli-fmt/format-error-code :plain)))
@@ -106,14 +116,19 @@
       (is (string/includes? shown "/secret/file.md"))
       (is (string/includes? shown "Secret quote"))))
 
-  (testing "format-provenance handles :report, json, and pretty human modes"
+  (testing "format-provenance handles :report, json, yaml, and human modes"
+    (is (= "report: true\n"
+           (cli-fmt/format-provenance :report "human" {:report {:report true} :yaml "report: true\n"})))
+    (is (= "report: true\n"
+           (cli-fmt/format-provenance :report "yaml" {:report {:report true} :yaml "report: true\n"})))
     (is (= "{\"report\":true}\n"
-           (cli-fmt/format-provenance :report "human" {:json "{\"report\":true}\n"})))
+           (cli-fmt/format-provenance :report "json" {:report {:report true} :yaml "report: true\n"})))
     (is (= "{\"a\":1}\n"
            (cli-fmt/format-provenance :frontier "json" {:a 1})))
-    (is (string/includes?
-         (cli-fmt/format-provenance :frontier "human" {:a 1})
-         "\"a\" : 1"))))
+    (is (= "a: 1\n"
+           (cli-fmt/format-provenance :frontier "yaml" {:a 1})))
+    (is (= "a: 1\n"
+           (cli-fmt/format-provenance :frontier "human" {:a 1})))))
 
 (deftest human-pin-capture-snapshot-and-route-test
   (testing "human-pin-inspect and human-pin-result render digests and kernels"

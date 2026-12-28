@@ -319,7 +319,7 @@
           (is (= (:expected_frontier case-spec) (dissoc (:value frontier) :counts)) label)
           (is (= (:expected_blast_nodes case-spec) (get-in blast [:value :nodes])) label)
           (doseq [secret (:must_not_contain case-spec)]
-            (doseq [[artifact text] [["provenance.json" (get-in report [:value :json])]
+            (doseq [[artifact text] [["provenance.yaml" (get-in report [:value :yaml])]
                                      ["rationale.md" (get-in build-res [:value :files "rationale.md"])]
                                      ["pairs" (pr-str (:value pairs-res))]
                                      ["clusters" (pr-str (:value clusters))]

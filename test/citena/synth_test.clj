@@ -3,6 +3,7 @@
    [citena.hash :as hash]
    [citena.result :as result]
    [citena.synth :as synth]
+   [citena.yaml :as yaml]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
@@ -45,7 +46,10 @@
         init-res (synth/run-synthesis [sample-node] nil runner {:sources sample-sources})]
     (is (result/ok? init-res) (pr-str init-res))
     (let [fresh-lock (get-in init-res [:value :lock])
-          lock-json (synth/canonical-lock-json fresh-lock)]
+          lock-yaml-res (synth/canonical-lock-yaml fresh-lock)
+          lock-yaml (:value lock-yaml-res)]
+      (is (result/ok? lock-yaml-res) (pr-str lock-yaml-res))
+      (is (result/ok? (yaml/parse-string lock-yaml)))
       (testing "fresh lock resolves offline and never leaks private path or raw input"
         (let [verify-res (synth/verify-lock [sample-node] fresh-lock {:sources sample-sources})]
           (is (result/ok? verify-res))
@@ -53,8 +57,8 @@
           (is (= :fresh (get-in verify-res [:value :results 0 :status])))
           (is (= {"summary-1" "Locked summary for summary-1."}
                  (get-in verify-res [:value :outputs])))
-          (is (not (string/includes? lock-json "private/secret-notes.md")))
-          (is (not (string/includes? lock-json "Keep core logic pure.")))
+          (is (not (string/includes? lock-yaml "private/secret-notes.md")))
+          (is (not (string/includes? lock-yaml "Keep core logic pure.")))
           (is (true? (get-in fresh-lock [:entries "summary-1" :redacted])))))
 
       (testing "missing_lock status when entry absent"
@@ -107,14 +111,14 @@
                  (str "Output for " (:node-id req)))
         first-run (:value (synth/run-synthesis [sample-node] nil runner))
         second-run (:value (synth/run-synthesis [sample-node] (:lock first-run) runner))
-        re-run-json (synth/canonical-lock-json (:lock second-run))
-        first-json (synth/canonical-lock-json (:lock first-run))]
+        re-run-yaml (:value (synth/canonical-lock-yaml (:lock second-run)))
+        first-yaml (:value (synth/canonical-lock-yaml (:lock first-run)))]
     (is (= ["summary-1"] @calls))
     (is (= ["summary-1"] (:updated_ids first-run)))
     (is (= [] (:reused_ids first-run)))
     (is (= [] (:updated_ids second-run)))
     (is (= ["summary-1"] (:reused_ids second-run)))
-    (is (= first-json re-run-json))
+    (is (= first-yaml re-run-yaml))
     (is (= (hash/sha256-string "Output for summary-1")
            (get-in (:lock first-run) [:entries "summary-1" :output_hash])))))
 

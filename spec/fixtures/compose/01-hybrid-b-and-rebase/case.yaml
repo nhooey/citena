@@ -3,7 +3,7 @@ mode: both
 expected_exit: 0
 expected_files:
 - output.md
-- provenance.json
+- provenance.yaml
 - rationale.md
 file_contains:
   output.md:

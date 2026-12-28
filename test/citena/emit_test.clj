@@ -1,15 +1,14 @@
 (ns citena.emit-test
   (:require
-   [cheshire.core :as json]
    [citena.compose :as compose]
    [citena.emit :as emit]
    [citena.emit.markdown :as emit-md]
    [citena.emit.provenance :as emit-prov]
    [citena.emit.rationale :as emit-rat]
-   [citena.hash :as hash]
    [citena.path :as path]
    [citena.result :as result]
    [citena.utf8 :as utf8]
+   [citena.yaml :as yaml]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]))
 
@@ -97,9 +96,11 @@
     (let [files (:value out-a)
           md (get files "output.md")
           rat (get files "rationale.md")
-          prov-str (get files "provenance.json")
-          prov (json/parse-string prov-str true)]
-      (is (= ["output.md" "provenance.json" "rationale.md"] (vec (keys files))))
+          prov-str (get files "provenance.yaml")
+          prov-parsed (yaml/parse-string prov-str {:key-fn keyword})
+          prov (:value prov-parsed)]
+      (is (= ["output.md" "provenance.yaml" "rationale.md"] (vec (keys files))))
+      (is (result/ok? prov-parsed) (pr-str prov-parsed))
 
       (testing "primary Markdown contains clean ATX headings and zero maintainer leakage"
         (is (string/includes? md "# Core Rules"))
@@ -118,9 +119,9 @@
         (is (not (string/includes? rat "private/internal-handbook.md")))
         (is (not (string/includes? rat "Secret verbatim passage."))))
 
-      (testing "provenance.json is deterministic sorted 2-space pretty JSON and redacts private paths and excerpts"
-        (is (= (str (hash/pretty-json prov) "\n") prov-str))
-        (is (string/includes? prov-str "\n  \"schema_version\": 1"))
+      (testing "provenance.yaml is deterministic key-sorted block-style YAML 1.2 and redacts private paths and excerpts"
+        (is (= (:value (yaml/emit-string prov)) prov-str))
+        (is (string/includes? prov-str "schema_version: 1\n"))
         (is (string/ends-with? prov-str "\n"))
         (is (result/ok? (emit-prov/validate-report (emit-prov/build-report ctx))))
         (is (not (string/includes? prov-str "private/internal-handbook.md")))
@@ -138,7 +139,7 @@
                                                               (str "---\nname: demo\n---\n\n" md))}})]
         (is (result/ok? res) (pr-str res))
         (let [files (:value res)]
-          (is (= ["SKILL.md" "provenance.json" "rationale.md"] (vec (keys files))))
+          (is (= ["SKILL.md" "provenance.yaml" "rationale.md"] (vec (keys files))))
           (is (string/starts-with? (get files "SKILL.md") "---\nname: demo\n---\n\n# Core Rules")))))
 
     (testing ":emit-primary? false allows multi-profile projectors without path collisions"
@@ -149,7 +150,7 @@
                                 :projectors [projector]})]
         (is (result/ok? res) (pr-str res))
         (is (= ["profiles/compact/SKILL.md" "profiles/full/SKILL.md"
-                "provenance.json" "rationale.md"]
+                "provenance.yaml" "rationale.md"]
                (vec (keys (:value res)))))))))
 
 (deftest shared-path-and-utf8-helpers-test

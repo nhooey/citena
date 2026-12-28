@@ -3,8 +3,9 @@ sources:
   web-static:
     path: snapshots/page.html
     profile: static-file
+    snapshot:
+      sha256: sha256:c47260b9f0fc5a3d0f3f4776b11d2d4f5e831b6b938d90a5303a1a92a78f19a7
     witness:
       witness_id: w-web-static
       kind: web_doc
       url: https://example.org/static-limits
-      snapshot_sha256: sha256:c47260b9f0fc5a3d0f3f4776b11d2d4f5e831b6b938d90a5303a1a92a78f19a7

@@ -1,0 +1,7 @@
+schema_version: 1
+sources:
+  legacy-witness-sha:
+    witness:
+      kind: web_doc
+      url: https://example.org/doc
+      snapshot_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

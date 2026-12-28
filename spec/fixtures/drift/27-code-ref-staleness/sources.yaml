@@ -2,21 +2,23 @@ schema_version: 1
 sources:
   probe:
     path: probe.clj
+    snapshot:
+      sha256: sha256:288722d195c4bf7974b11d20c504e85bfc2132a23fc43c1f8a104b4096d014e8
     witness:
       witness_id: w-probe
       kind: git_file
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: probe.clj
-      snapshot_sha256: sha256:288722d195c4bf7974b11d20c504e85bfc2132a23fc43c1f8a104b4096d014e8
   exp:
     path: exp.txt
+    snapshot:
+      sha256: sha256:73d735a983ee3a3fd5f337eebc4c9f65edf1cccdafd8efe9ce5fd89258d0e701
     witness:
       witness_id: w-exp
       kind: experiment
       experiment_id: exp-1
       observed_at: '2026-04-01T12:00:00Z'
-      snapshot_sha256: sha256:73d735a983ee3a3fd5f337eebc4c9f65edf1cccdafd8efe9ce5fd89258d0e701
       attestation:
         tier: local_reproducible
         repo: https://example.org/org/repo.git

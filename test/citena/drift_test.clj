@@ -480,37 +480,37 @@
         cli-span {:exact "feature_a  beta" :match_mode :raw_markdown}
         cli-hashes (pin-anchor cli-stdout nil cli-span)
         sources {"web-anchored" {:path "snapshots/guide.md"
+                                 :snapshot {:sha256 base-sha}
                                  :witness {:witness_id "w-web-1"
                                            :kind :web_doc
                                            :url "https://example.org/guide"
-                                           :snapshot_sha256 base-sha
                                            :etag "\"v1\""
                                            :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}}
                  "web-snap-only" {:path "snapshots/guide.md"
+                                  :snapshot {:sha256 base-sha}
                                   :witness {:witness_id "w-web-2"
                                             :kind :web_doc
-                                            :url "https://example.org/guide"
-                                            :snapshot_sha256 base-sha}}
+                                            :url "https://example.org/guide"}}
                  "web-no-digest" {:path "snapshots/guide.md"
                                   :witness {:witness_id "w-web-3"
                                             :kind :web_doc
                                             :url "https://example.org/guide"}}
                  "cli-anchored" {:path "snapshots/cli.txt"
+                                 :snapshot {:sha256 cli-sha}
                                  :witness {:witness_id "w-cli-1"
                                            :kind :local_cli
-                                           :command ["tool" "features" "list"]
-                                           :snapshot_sha256 cli-sha}}
+                                           :command ["tool" "features" "list"]}}
                  "cli-snap-only" {:path "snapshots/cli.txt"
+                                  :snapshot {:sha256 cli-sha}
                                   :witness {:witness_id "w-cli-2"
                                             :kind :local_cli
-                                            :command ["tool" "features" "list"]
-                                            :snapshot_sha256 cli-sha}}
+                                            :command ["tool" "features" "list"]}}
                  "web-private" {:path "private/internal-doc.md"
+                                :snapshot {:sha256 base-sha}
                                 :witness {:witness_id "w-web-priv"
                                           :kind :web_doc
                                           :url "https://internal.example/doc"
-                                          :private true
-                                          :snapshot_sha256 base-sha}}}
+                                          :private true}}}
         anchored-web-cit {:source_id "web-anchored" :container container :span span :hashes pinned}
         anchored-cli-cit {:source_id "cli-anchored" :span cli-span :hashes cli-hashes}]
 
@@ -682,10 +682,10 @@
         pinned-json (:hashes (:value (anchor/resolve-anchor json-orig {:container ptr-container :span json-span})))
         sources {"cli-features" {:path "snapshots/features.txt"
                                  :output_scope cols-scope
+                                 :snapshot {:sha256 (hash/sha256-string features-orig)}
                                  :witness {:witness_id "w-cli-feat"
                                            :kind :local_cli
-                                           :command ["codex" "features" "list"]
-                                           :snapshot_sha256 (hash/sha256-string features-orig)}}
+                                           :command ["codex" "features" "list"]}}
                  "cli-json" {:path "snapshots/info.json"
                              :container ptr-container
                              :span json-span
@@ -792,10 +792,10 @@
                              :container container
                              :span span
                              :hashes pinned-hashes
+                             :snapshot {:sha256 (:file_sha256 pinned-hashes)}
                              :witness {:witness_id "w-web-spec"
                                        :kind :web_doc
-                                       :url "https://example.org/spec"
-                                       :snapshot_sha256 (:file_sha256 pinned-hashes)}}}
+                                       :url "https://example.org/spec"}}}
         cit {:source_id "web-spec" :mode :cite}]
     (testing "outer chrome, class rotation, wrapper refactors, scripts/comments, and excluded widget mutations classify as ambient_update (exit 0 even under --strict)"
       (let [rep (drift/evaluate-drift [cit] {:sources sources :strict? true :source-store (constantly html-ambient)})
@@ -1051,10 +1051,10 @@
           span {:exact "pinned quote" :match_mode :raw_markdown}
           pinned (pin-anchor base-doc container span)
           sources {"web-1" {:path "snap.md"
+                            :snapshot {:sha256 (str "sha256:" (apply str (repeat 64 "a")))}
                             :witness {:witness_id "w-1"
                                       :kind :web_doc
-                                      :url "https://example.org/doc"
-                                      :snapshot_sha256 (str "sha256:" (apply str (repeat 64 "a")))}}}
+                                      :url "https://example.org/doc"}}}
           cit {:source_id "web-1" :container container :span span :hashes pinned}
           rep (drift/evaluate-drift [cit] {:sources sources :source-store (constantly base-doc)})
           item (first (:results rep))]
@@ -1458,18 +1458,18 @@
         probe-v1-sha (hash/sha256-string probe-v1)
         exp-sha (hash/sha256-string exp-output)
         base-sources {"src-probe" {:path "scripts/probe.clj"
+                                   :snapshot {:sha256 probe-v1-sha}
                                    :witness {:witness_id "w-probe"
                                              :kind :git_file
                                              :repo "https://example.org/repo.git"
                                              :rev "0123456789abcdef"
-                                             :path "scripts/probe.clj"
-                                             :snapshot_sha256 probe-v1-sha}}
+                                             :path "scripts/probe.clj"}}
                       "src-exp" {:path "artifacts/exp.json"
+                                 :snapshot {:sha256 exp-sha}
                                  :witness {:witness_id "w-exp"
                                            :kind :experiment
                                            :experiment_id "exp-probe-1"
                                            :observed_at "2026-04-01T12:00:00Z"
-                                           :snapshot_sha256 exp-sha
                                            :attestation {:tier :local_reproducible
                                                          :repo "https://example.org/repo.git"
                                                          :rev "0123456789abcdef"
@@ -1527,3 +1527,47 @@
         (is (true? (:failed item)))
         (is (= :stale (get-in item [:code_ref_status :status])))
         (is (= :rev_mismatch (get-in item [:code_ref_status :reason])))))))
+
+(deftest excerpt-snapshot-drift-parity-test
+  (let [excerpt-v1 "# Intro\n\nAmbient line.\n\n## Rule\n\nKeep quote intact here.\n"
+        excerpt-ambient (string/replace excerpt-v1 "Ambient line." "Updated ambient line.")
+        excerpt-context (string/replace excerpt-v1 "Keep quote intact here." "Keep quote intact now.")
+        excerpt-quote (string/replace excerpt-v1 "quote intact" "quote altered")
+        cont {:kind :heading_section :heading_path ["intro" "rule"]}
+        span {:exact "quote intact" :match_mode :raw_markdown}
+        hashes (pin-anchor excerpt-v1 cont span)
+        upstream-sha (str "sha256:" (apply str (repeat 64 "9")))
+        sources {"ex-anchored" {:path "ex.md"
+                                :snapshot {:sha256 (:file_sha256 hashes)
+                                           :mode :excerpt
+                                           :excerpt {:lines [1 7]}
+                                           :upstream_sha256 upstream-sha}
+                                :witness {:witness_id "w-ex"
+                                          :kind :web_doc
+                                          :url "https://example.org/ex.md"}}
+                 "ex-snap-only" {:path "ex.md"
+                                 :snapshot {:sha256 (:file_sha256 hashes)
+                                            :mode :excerpt
+                                            :excerpt {:lines [1 7]}
+                                            :upstream_sha256 upstream-sha}
+                                 :witness {:witness_id "w-ex-only"
+                                           :kind :web_doc
+                                           :url "https://example.org/ex.md"}}}
+        cit {:source_id "ex-anchored" :mode :cite :container cont :span span :hashes hashes}]
+    (testing "mode: excerpt reports fresh, ambient_update, context_drift, and quote_drift identically to verbatim"
+      (is (= :fresh (get-in (drift/evaluate-drift [cit] {:sources sources :source-store (constantly excerpt-v1)})
+                            [:results 0 :status])))
+      (is (= :ambient_update (get-in (drift/evaluate-drift [cit] {:sources sources :source-store (constantly excerpt-ambient)})
+                                     [:results 0 :status])))
+      (is (= :context_drift (get-in (drift/evaluate-drift [cit] {:sources sources :source-store (constantly excerpt-context)})
+                                    [:results 0 :status])))
+      (is (= :quote_drift (get-in (drift/evaluate-drift [cit] {:sources sources :source-store (constantly excerpt-quote)})
+                                  [:results 0 :status]))))
+
+    (testing "mode: excerpt fails closed on snapshot.sha256 mismatch"
+      (let [rep (drift/evaluate-drift [{:source_id "ex-snap-only" :mode :cite}]
+                                      {:sources sources :strict? true :source-store (constantly excerpt-ambient)})
+            item (first (:results rep))]
+        (is (= :quote_drift (:status item)))
+        (is (= :snapshot_mismatch (:reason item)))
+        (is (true? (:failed item)))))))

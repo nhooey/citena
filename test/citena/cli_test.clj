@@ -883,22 +883,24 @@
                                 "sources:\n"
                                 "  web-doc:\n"
                                 "    path: web/page.md\n"
+                                "    snapshot:\n"
+                                "      sha256: " base-sha "\n"
                                 "    witness:\n"
                                 "      witness_id: w-web\n"
                                 "      kind: web_doc\n"
                                 "      url: https://example.org/page\n"
-                                "      snapshot_sha256: " base-sha "\n"
                                 "      etag: '\"v1\"'\n"
                                 "      last_modified: Tue, 01 Apr 2026 12:00:00 GMT\n"
                                 "  cli-out:\n"
                                 "    path: cli/out.txt\n"
+                                "    snapshot:\n"
+                                "      sha256: " cli-sha "\n"
                                 "    witness:\n"
                                 "      witness_id: w-cli\n"
                                 "      kind: local_cli\n"
                                 "      command:\n"
                                 "        - tool\n"
-                                "        - list\n"
-                                "      snapshot_sha256: " cli-sha "\n"))
+                                "        - list\n"))
               (write-file! snap-proj "citations.yaml"
                            (str "schema_version: 1\n"
                                 "citations:\n"
@@ -1020,11 +1022,12 @@
                                 "      url: https://example.org/unpathed\n"
                                 "  web-doc:\n"
                                 "    path: web/page.md\n"
+                                "    snapshot:\n"
+                                "      sha256: " base-sha "\n"
                                 "    witness:\n"
                                 "      witness_id: w-web\n"
                                 "      kind: web_doc\n"
-                                "      url: https://example.org/page\n"
-                                "      snapshot_sha256: " base-sha "\n"))
+                                "      url: https://example.org/page\n"))
               (write-file! snap-proj "citations.yaml"
                            "schema_version: 1\ncitations:\n  - source_id: unpathed-web\n    mode: cite\n")
               (let [unpathed-res (cli/run-cli ["drift" "--project" snap-proj "--strict"
@@ -1837,3 +1840,309 @@
           (is (= "fresh" (get-in parsed [:resolved :verified_status]))))
         (finally
           (delete-tree! dir))))))
+
+(deftest standard-citena-directory-convention-test
+  (let [repo (temp-dir "citena-dir-conv-repo-")
+        empty-repo (temp-dir "citena-dir-conv-empty-")
+        srcs (temp-dir "citena-dir-conv-srcs-")
+        orig-md "# Guide\n\nStandard directory rule.\n"
+        container {:kind :heading_section :heading_path ["guide"]}
+        span {:exact "Standard directory rule." :match_mode :raw_markdown}
+        hashes (:hashes (:value (anchor/resolve-anchor orig-md {:container container :span span})))
+        sources-yaml (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  guide:\n"
+                          "    witness:\n"
+                          "      kind: git_file\n"
+                          "      repo: https://example.org/org/repo.git\n"
+                          "      rev: 0123456789abcdef\n"
+                          "      path: guide.md\n"
+                          "    container:\n"
+                          "      kind: heading_section\n"
+                          "      heading_path:\n"
+                          "        - guide\n"
+                          "    span:\n"
+                          "      exact: Standard directory rule.\n"
+                          "      match_mode: raw_markdown\n"
+                          "    hashes:\n"
+                          "      file_sha256: " (:file_sha256 hashes) "\n"
+                          "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                          "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                          "      quote_sha256: " (:quote_sha256 hashes) "\n")
+        doc-yaml (str "schema_version: 1\n"
+                      "id: demo\n"
+                      "nodes:\n"
+                      "  - id: r1\n"
+                      "    kind: prose\n"
+                      "    verification_status: verified\n"
+                      "    citations:\n"
+                      "      - id: g1\n"
+                      "        source_id: guide\n"
+                      "        mode: cite\n"
+                      "    body: \"Rule: {{ref:g1}}.\"\n")]
+    (try
+      (write-file! repo "citena/sources.yaml" sources-yaml)
+      (write-file! repo "citena/document.yaml" doc-yaml)
+      (write-file! srcs "guide.md" orig-md)
+
+      (testing "omitted --project auto-discovers ./citena/ in CLI"
+        (binding [cli/*working-dir* repo]
+          (let [res (cli/run-cli ["verify" "--source" (str "guide=" srcs) "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= 0 (:exit_code parsed))))))
+
+      (testing "explicit --project DIR overrides default discovery"
+        (binding [cli/*working-dir* empty-repo]
+          (let [res (cli/run-cli ["verify" "--project" (str repo "/citena") "--source" (str "guide=" srcs) "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= 0 (:exit_code parsed))))))
+
+      (testing "omitted --project reports structured error when neither ./citena/ nor . contains manifests"
+        (binding [cli/*working-dir* empty-repo]
+          (let [res (cli/run-cli ["verify" "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (is (= 2 (:exit res)))
+            (is (= false (:ok parsed)))
+            (is (= "fs/project-not-found" (get-in parsed [:errors 0 :code]))))))
+
+      (testing "citena.shell.fs/load-project-dir loads ./citena/ and verifies via citena.api/verify in two calls"
+        (let [loaded-res (fs/load-project-dir nil {:base-dir repo :source [(str "guide=" srcs)]})]
+          (is (result/ok? loaded-res) (pr-str loaded-res))
+          (let [{:keys [project source-store project-dir]} (:value loaded-res)
+                verify-res (api/verify project {:source-store source-store})]
+            (is (string/ends-with? project-dir "/citena"))
+            (is (result/ok? verify-res) (pr-str verify-res))
+            (is (= 0 (:exit_code (:value verify-res)))))))
+      (finally
+        (delete-tree! repo)
+        (delete-tree! empty-repo)
+        (delete-tree! srcs)))))
+
+(deftest snapshot-store-auto-mounting-and-containment-test
+  (let [repo (temp-dir "citena-snap-mount-repo-")
+        outside (temp-dir "citena-snap-mount-outside-")
+        override-dir (temp-dir "citena-snap-mount-override-")
+        orig-md "# Spec\n\nAuto-mounted snapshot rule.\n"
+        override-md "# Spec\n\nOverridden rule.\n"
+        container {:kind :heading_section :heading_path ["spec"]}
+        span {:exact "Auto-mounted snapshot rule." :match_mode :raw_markdown}
+        hashes (:hashes (:value (anchor/resolve-anchor orig-md {:container container :span span})))
+        sources-yaml (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  spec-doc:\n"
+                          "    path: spec.md\n"
+                          "    snapshot:\n"
+                          "      sha256: " (:file_sha256 hashes) "\n"
+                          "      mode: verbatim\n"
+                          "    witness:\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/spec\n"
+                          "    container:\n"
+                          "      kind: heading_section\n"
+                          "      heading_path:\n"
+                          "        - spec\n"
+                          "    span:\n"
+                          "      exact: Auto-mounted snapshot rule.\n"
+                          "      match_mode: raw_markdown\n"
+                          "    hashes:\n"
+                          "      file_sha256: " (:file_sha256 hashes) "\n"
+                          "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
+                          "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
+                          "      quote_sha256: " (:quote_sha256 hashes) "\n")
+        doc-yaml (str "schema_version: 1\n"
+                      "id: demo\n"
+                      "nodes:\n"
+                      "  - id: r1\n"
+                      "    kind: prose\n"
+                      "    verification_status: verified\n"
+                      "    citations:\n"
+                      "      - id: s1\n"
+                      "        source_id: spec-doc\n"
+                      "        mode: cite\n"
+                      "    body: \"Spec: {{ref:s1}}.\"\n")]
+    (try
+      (write-file! repo "citena/sources.yaml" sources-yaml)
+      (write-file! repo "citena/document.yaml" doc-yaml)
+      (write-file! repo "citena/snapshots/spec-doc/spec.md" orig-md)
+      (write-file! outside "secret.md" "TOP SECRET\n")
+      (write-file! override-dir "spec.md" override-md)
+
+      (testing "verifies citena/snapshots/ offline with zero --project or --source flags"
+        (binding [cli/*working-dir* repo]
+          (let [v-res (cli/run-cli ["verify" "--format" "json"])
+                v-json (json/parse-string (:out v-res) true)
+                d-res (cli/run-cli ["drift" "--format" "json"])
+                d-json (json/parse-string (:out d-res) true)]
+            (is (= 0 (:exit v-res)) (:err v-res))
+            (is (= 0 (:exit_code v-json)))
+            (is (= "fresh" (get-in v-json [:drift :results 0 :status])))
+            (is (= 0 (:exit d-res)) (:err d-res))
+            (is (= "fresh" (get-in d-json [:results 0 :status]))))))
+
+      (testing "explicit --source mount takes precedence over auto-mounted citena/snapshots/"
+        (binding [cli/*working-dir* repo]
+          (let [d-res (cli/run-cli ["drift" "--source" (str "spec-doc=" override-dir) "--format" "json"])
+                d-json (json/parse-string (:out d-res) true)]
+            (is (= 1 (:exit d-res)))
+            (is (= "quote_drift" (get-in d-json [:results 0 :status]))))))
+
+      (testing "snapshot store rejects .. traversal, absolute paths, and escaping symlinks"
+        (Files/createSymbolicLink
+         (Path/of repo (into-array String ["citena" "snapshots" "escape-link.md"]))
+         (Path/of outside (into-array String ["secret.md"]))
+         (into-array FileAttribute []))
+        (let [snap-store (:source-store (:value (sources/open-snapshot-store (str repo "/citena"))))]
+          (doseq [bad-path ["../sources.yaml" "/etc/passwd" "escape-link.md"]]
+            (let [caught (try
+                           (snap-store {:source-id "spec-doc"
+                                        :path "spec.md"
+                                        :overlay {:snapshot {:path bad-path :sha256 (:file_sha256 hashes)}}})
+                           nil
+                           (catch clojure.lang.ExceptionInfo ex
+                             (:citena/containment-error (ex-data ex))))]
+              (is (some? caught) (str "Expected containment error for " bad-path))))))
+      (finally
+        (delete-tree! repo)
+        (delete-tree! outside)
+        (delete-tree! override-dir)))))
+
+(deftest snapshot-fetch-and-refresh-lifecycle-test
+  (let [repo (temp-dir "citena-snap-fetch-repo-")
+        scripts (temp-dir "citena-snap-fetch-scripts-")
+        v1-html "<html><body><header>H-v1</header><article id=\"a\"><p>Stable rule text.</p></article></body></html>\n"
+        v2-outer-html "<html><body><header>H-v2-churn</header><article id=\"a\"><p>Stable rule text.</p></article></body></html>\n"
+        v3-kernel-html "<html><body><header>H-v3</header><article id=\"a\"><p>Changed rule text.</p></article></body></html>\n"
+        ex-upstream (str "# Module\n"
+                         "\n"
+                         "## Public\n"
+                         "\n"
+                         "Safe option = true\n"
+                         "\n"
+                         "## Secret\n"
+                         "\n"
+                         "FAKE_PRIVATE_KEY=DO_NOT_VENDOR\n")
+        ex-expected "## Public\n\nSafe option = true\n"
+        html-cont {:kind :html_element :selector "article#a"}
+        html-span {:exact "Stable rule text." :match_mode :rendered_text}
+        html-hashes (:hashes (:value (anchor/resolve-anchor v1-html {:container html-cont :span html-span})))
+        payload-file (write-file! scripts "payload.txt" v1-html)
+        mock-plugin (write-exec-script!
+                     scripts
+                     "mock-fetch.sh"
+                     (str "#!/usr/bin/env bash\n"
+                          "set -euo pipefail\n"
+                          "cat >/dev/null\n"
+                          "b64=$(base64 < \"" payload-file "\" | tr -d '\\n')\n"
+                          "printf '{\"payload_base64\":\"%s\",\"format\":\"html\",\"suggested_rel_path\":\"page.html\",\"witness\":{\"kind\":\"web_doc\",\"url\":\"https://example.org/page\"}}\\n' \"$b64\"\n"))
+        sources-yaml (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  web-page:\n"
+                          "    path: page.html\n"
+                          "    profile: volatile-web\n"
+                          "    snapshot:\n"
+                          "      sha256: " (:file_sha256 html-hashes) "\n"
+                          "      mode: verbatim\n"
+                          "    witness:\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/page\n"
+                          "    container:\n"
+                          "      kind: html_element\n"
+                          "      selector: article#a\n"
+                          "    span:\n"
+                          "      exact: Stable rule text.\n"
+                          "      match_mode: rendered_text\n"
+                          "    hashes:\n"
+                          "      file_sha256: " (:file_sha256 html-hashes) "\n"
+                          "      container_exact_sha256: " (:container_exact_sha256 html-hashes) "\n"
+                          "      container_norm_sha256: " (:container_norm_sha256 html-hashes) "\n"
+                          "      quote_sha256: " (:quote_sha256 html-hashes) "\n"
+                          "  ex-doc:\n"
+                          "    path: mod.md\n"
+                          "    snapshot:\n"
+                          "      sha256: " (hash/sha256-string ex-expected) "\n"
+                          "      mode: excerpt\n"
+                          "      excerpt:\n"
+                          "        lines: [3, 5]\n"
+                          "    witness:\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/mod.md\n")
+        citations-yaml (str "schema_version: 1\n"
+                            "citations:\n"
+                            "  - source_id: web-page\n"
+                            "    mode: cite\n")]
+    (try
+      (write-file! repo "citena/sources.yaml" sources-yaml)
+      (write-file! repo "citena/citations.yaml" citations-yaml)
+
+      (testing "snapshot fetch rejects unallowlisted capture plugin"
+        (binding [cli/*working-dir* repo]
+          (let [res (cli/run-cli ["snapshot" "fetch" "--source-id" "web-page" "--format" "json"])
+                parsed (json/parse-string (:out res) true)]
+            (is (= 2 (:exit res)))
+            (is (= false (:ok parsed))))))
+
+      (testing "snapshot fetch acquires verbatim snapshot atomically into citena/snapshots/"
+        (binding [cli/*working-dir* repo]
+          (let [res (cli/run-cli ["snapshot" "fetch"
+                                  "--source-id" "web-page"
+                                  "--capture-cmd" (str "web_doc=" mock-plugin)
+                                  "--format" "json"])
+                parsed (json/parse-string (:out res) true)
+                written-file (io/file repo "citena/snapshots/web-page/page.html")]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= "written" (:action parsed)))
+            (is (= "verbatim" (:mode parsed)))
+            (is (= (:file_sha256 html-hashes) (:sha256 parsed)))
+            (is (.exists written-file))
+            (is (= v1-html (slurp written-file :encoding "UTF-8"))))))
+
+      (testing "snapshot fetch slices mode: excerpt and excludes sensitive lines"
+        (spit payload-file ex-upstream :encoding "UTF-8")
+        (binding [cli/*working-dir* repo]
+          (let [res (cli/run-cli ["snapshot" "fetch"
+                                  "--source-id" "ex-doc"
+                                  "--capture-cmd" (str "web_doc=" mock-plugin)
+                                  "--format" "json"])
+                parsed (json/parse-string (:out res) true)
+                written-file (io/file repo "citena/snapshots/ex-doc/mod.md")]
+            (is (= 0 (:exit res)) (:err res))
+            (is (= "excerpt" (:mode parsed)))
+            (is (= (hash/sha256-string ex-expected) (:sha256 parsed)))
+            (is (= (hash/sha256-string ex-upstream) (:upstream_sha256 parsed)))
+            (is (= ex-expected (slurp written-file :encoding "UTF-8")))
+            (is (not (string/includes? (slurp written-file :encoding "UTF-8") "FAKE_PRIVATE_KEY"))))))
+
+      (testing "snapshot refresh skips outer_churn_only unless --force, and writes atomically on kernel_changed"
+        (spit payload-file v2-outer-html :encoding "UTF-8")
+        (binding [cli/*working-dir* repo]
+          (let [skip-res (cli/run-cli ["snapshot" "refresh"
+                                       "--source-id" "web-page"
+                                       "--capture-cmd" (str "web_doc=" mock-plugin)
+                                       "--format" "json"])
+                skip-json (json/parse-string (:out skip-res) true)
+                snap-file (io/file repo "citena/snapshots/web-page/page.html")]
+            (is (= 0 (:exit skip-res)) (str (:err skip-res) "\n" (:out skip-res)))
+            (is (= "outer_churn_only" (get-in skip-json [:results 0 :verdict])))
+            (is (= "skipped" (get-in skip-json [:results 0 :action])))
+            (is (= 1 (get-in skip-json [:summary :skipped])))
+            ;; Disk content stayed v1-html.
+            (is (= v1-html (slurp snap-file :encoding "UTF-8"))))
+
+          ;; Now simulate kernel change -> writes atomically.
+          (spit payload-file v3-kernel-html :encoding "UTF-8")
+          (let [wr-res (cli/run-cli ["snapshot" "refresh"
+                                     "--source-id" "web-page"
+                                     "--capture-cmd" (str "web_doc=" mock-plugin)
+                                     "--format" "json"])
+                wr-json (json/parse-string (:out wr-res) true)
+                snap-file (io/file repo "citena/snapshots/web-page/page.html")]
+            (is (= 0 (:exit wr-res)) (str (:err wr-res) "\n" (:out wr-res)))
+            (is (= "kernel_changed" (get-in wr-json [:results 0 :verdict])))
+            (is (= "written" (get-in wr-json [:results 0 :action])))
+            (is (= 1 (get-in wr-json [:summary :written])))
+            (is (= v3-kernel-html (slurp snap-file :encoding "UTF-8"))))))
+      (finally
+        (delete-tree! repo)
+        (delete-tree! scripts)))))

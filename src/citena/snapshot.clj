@@ -17,13 +17,111 @@
    [citena.schema :as schema]
    [citena.source-cache :as source-cache]
    [citena.utf8 :as utf8]
-   [medley.core :as medley]))
+   [clojure.string :as string]
+   [medley.core :as medley])
+  (:import
+   (java.nio.charset StandardCharsets)))
+
+(defn- split-normalized-lines
+  [^String text]
+  (let [norm (-> text
+                 (string/replace "\r\n" "\n")
+                 (string/replace "\r" "\n"))]
+    (if (empty? norm)
+      []
+      (let [trimmed (if (string/ends-with? norm "\n")
+                      (subs norm 0 (dec (count norm)))
+                      norm)]
+        (vec (string/split trimmed #"\n" -1))))))
+
+(defn extract-excerpt
+  "Purely slices candidate upstream UTF-8 bytes or string deterministically
+  according to a `:citena/SnapshotDescriptor` or `:citena/SnapshotExcerpt` spec.
+
+  - Verbatim mode (`:mode` nil or `:verbatim`, no `:excerpt`): returns the exact
+    raw UTF-8 bytes with `:sha256` equal to `:upstream_sha256`.
+  - Excerpt mode (`:lines [start end]` inclusive 1-based line range with CRLF/CR
+    normalized to LF, or `:container` delegated through
+    `citena.parser/extract-container-for`): returns `{:bytes :text :sha256 :upstream_sha256 :mode}`."
+  ([upstream-input spec]
+   (extract-excerpt upstream-input spec {}))
+  ([upstream-input spec opts]
+   (let [limits-cfg (defaults/section :limits)
+         max-file-bytes (long (or (:max-file-bytes opts) (:max_file_bytes limits-cfg)))
+         max-ast-nodes (or (:max-ast-nodes opts) (:max_ast_nodes limits-cfg))
+         parsers (parser/resolve-parsers opts)
+         excerpt-spec (cond
+                        (and (map? spec) (contains? spec :excerpt)) (:excerpt spec)
+                        (and (map? spec) (or (contains? spec :lines) (contains? spec :container))) spec
+                        :else nil)
+         mode (cond
+                (some? excerpt-spec) :excerpt
+                (and (map? spec) (some? (:mode spec))) (:mode spec)
+                :else :verbatim)]
+     (result/let-ok [{:keys [^bytes raw-bytes text]}
+                     (utf8/decode-input upstream-input {:max-file-bytes max-file-bytes})
+                     :let [upstream-sha (hash/sha256-bytes raw-bytes)]]
+       (cond
+         (= :verbatim mode)
+         (result/ok {:bytes raw-bytes
+                     :text text
+                     :sha256 upstream-sha
+                     :upstream_sha256 upstream-sha
+                     :mode :verbatim})
+
+         (nil? excerpt-spec)
+         (result/err :snapshot/missing-excerpt
+                     "Snapshot mode 'excerpt' requires an excerpt spec (lines or container)"
+                     [:snapshot :excerpt])
+
+         :else
+         (result/bind
+          (schema/validate :citena/SnapshotExcerpt excerpt-spec)
+          (fn [valid-ex]
+            (cond
+              (contains? valid-ex :lines)
+              (let [[start-line end-line] (:lines valid-ex)
+                    lines (split-normalized-lines text)
+                    total (count lines)]
+                (if (> end-line total)
+                  (result/err :snapshot/excerpt-out-of-bounds
+                              (str "Excerpt line range [" start-line ", " end-line
+                                   "] exceeds document line count (" total ")")
+                              [:snapshot :excerpt :lines])
+                  (let [sliced (str (string/join "\n" (subvec lines (dec start-line) end-line)) "\n")
+                        ^bytes sliced-bytes (.getBytes sliced StandardCharsets/UTF_8)]
+                    (result/ok {:bytes sliced-bytes
+                                :text sliced
+                                :sha256 (hash/sha256-bytes sliced-bytes)
+                                :upstream_sha256 upstream-sha
+                                :mode :excerpt}))))
+
+              (contains? valid-ex :container)
+              (result/let-ok [node (parser/extract-container-for
+                                    parsers
+                                    (:container valid-ex)
+                                    raw-bytes
+                                    {:max-file-bytes max-file-bytes
+                                     :max-ast-nodes max-ast-nodes})]
+                (let [^bytes bs (or (:raw-bytes node)
+                                    (.getBytes ^String (:text node) StandardCharsets/UTF_8))]
+                  (result/ok {:bytes bs
+                              :text (String. bs StandardCharsets/UTF_8)
+                              :sha256 (hash/sha256-bytes bs)
+                              :upstream_sha256 upstream-sha
+                              :mode :excerpt})))
+
+              :else
+              (result/err :snapshot/invalid-excerpt
+                          "Snapshot excerpt must specify lines or container"
+                          [:snapshot :excerpt])))))))))
 
 (defn- citation-effective-path
   [citation source-entry]
   (or (:path citation)
       (:path source-entry)
-      (get-in source-entry [:witness :path])))
+      (get-in source-entry [:witness :path])
+      (get-in source-entry [:snapshot :path])))
 
 (defn- level2-kernel-digest
   [level2-val has-container?]
@@ -224,7 +322,10 @@
 
        :else
        (let [source-entry (get sources-map source-id)
-             witness (:witness source-entry)
+             raw-witness (:witness source-entry)
+             witness (if (and (map? raw-witness) (not (contains? raw-witness :witness_id)))
+                       (assoc raw-witness :witness_id source-id)
+                       raw-witness)
              combined-profiles (or all-profiles (policy/combine-profiles base-profiles profiles))]
          (result/let-ok [source-effective-policy
                          (policy/resolve-effective-policy
@@ -234,9 +335,22 @@
                            :max-ignore-span-chars max-ignore-span-chars})
                          {:keys [^bytes raw-bytes]}
                          (utf8/decode-input candidate-input {:max-file-bytes max-file-bytes})
-                         :let [candidate-bytes raw-bytes
-                               observed-file-sha (hash/sha256-bytes candidate-bytes)
-                               source-default-path (or (:path source-entry) (:path witness))
+                         {:keys [^bytes candidate-bytes]}
+                         (if (and (= :excerpt (get-in source-entry [:snapshot :mode]))
+                                  (some? (get-in source-entry [:snapshot :excerpt])))
+                           (result/map-ok
+                            (extract-excerpt raw-bytes
+                                             (:snapshot source-entry)
+                                             {:parsers parsers
+                                              :max-file-bytes max-file-bytes
+                                              :max-ast-nodes max-ast-nodes})
+                            (fn [{:keys [bytes]}]
+                              {:candidate-bytes bytes}))
+                           (result/ok {:candidate-bytes raw-bytes}))
+                         :let [observed-file-sha (hash/sha256-bytes candidate-bytes)
+                               source-default-path (or (:path source-entry)
+                                                       (:path witness)
+                                                       (get-in source-entry [:snapshot :path]))
                                prelim-path (or (:path opts) source-default-path)
                                same-source-cits (filterv #(= source-id (:source_id %)) (or citations []))]
                          {:keys [target-path matching]}
@@ -259,8 +373,7 @@
                                :else
                                (result/ok {:target-path nil
                                            :matching same-source-cits}))))
-                         :let [snapshot-sha (when (contains? privacy/snapshot-witness-kinds (:kind witness))
-                                              (:snapshot_sha256 witness))
+                         :let [snapshot-sha (get-in source-entry [:snapshot :sha256])
                                cache-opts {:parsers parsers
                                            :max-file-bytes max-file-bytes
                                            :max-ast-nodes max-ast-nodes

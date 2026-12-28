@@ -10,8 +10,9 @@ sources:
   web-limits:
     path: snapshots/page.html
     profile: docs-site
+    snapshot:
+      sha256: sha256:aae861566cdbab8acc2a02153c14a69264ddc61113070aa9f1f8e076799e14f5
     witness:
       witness_id: w-web-limits
       kind: web_doc
       url: https://example.org/limits
-      snapshot_sha256: sha256:aae861566cdbab8acc2a02153c14a69264ddc61113070aa9f1f8e076799e14f5

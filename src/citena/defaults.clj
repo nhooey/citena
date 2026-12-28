@@ -128,6 +128,10 @@
       [:redacted_excerpt_placeholder {:optional true} non-empty-string]
       [:redacted_path_placeholder {:optional true} non-empty-string]
       [:show_private {:optional true} :boolean]]]
+    [:project {:optional true}
+     [:map {:closed true}
+      [:default_dir {:optional true} non-empty-string]
+      [:snapshots_dir {:optional true} non-empty-string]]]
     [:providers {:optional true} [:map-of :keyword provider-descriptor-schema]]
     [:routes {:optional true} [:map-of :keyword route-rule-schema]]
     [:schema {:optional true}

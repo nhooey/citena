@@ -186,7 +186,8 @@
                            raw-witness)
                  merged-path (or (:path citation)
                                  (:path entry)
-                                 (:path witness))
+                                 (:path witness)
+                                 (get-in entry [:snapshot :path]))
                  merged-output-scope (if (contains? citation :output_scope)
                                        (:output_scope citation)
                                        (:output_scope entry))
@@ -210,6 +211,7 @@
                                   :effective_policy effective-policy
                                   :extraction_policy extraction-pol}
                                  :witness witness
+                                 :snapshot (:snapshot entry)
                                  :path merged-path
                                  :output_scope merged-output-scope
                                  :declared_container declared-container
@@ -423,7 +425,7 @@
                 :evaluated-to :none
                 :short-circuited? false
                 :message (str "Mounted " (name witness-kind) " witness " source_id
-                              " has neither snapshot_sha256 nor local anchor hashes")})
+                              " has neither snapshot.sha256 nor local anchor hashes")})
         opts)])))
 
 (defn- actual-text-for-level2-failure
@@ -448,11 +450,12 @@
 
 (defn- evaluate-resolved-overlay
   [cache overlay source-store opts]
-  (let [{:keys [source_id path output_scope container span hashes witness extraction_policy]} overlay
+  (let [{:keys [source_id path output_scope container span hashes witness snapshot extraction_policy]} overlay
         witness-kind (:kind witness)
         non-local? (contains? non-local-witness-kinds witness-kind)
-        snapshot-capable? (contains? privacy/snapshot-witness-kinds witness-kind)
-        snapshot-sha (when snapshot-capable? (:snapshot_sha256 witness))
+        snapshot-sha (:sha256 snapshot)
+        snapshot-capable? (or (some? snapshot-sha)
+                              (contains? privacy/snapshot-witness-kinds witness-kind))
         has-output-scope? (some? output_scope)
         has-container? (some? container)
         has-span? (some? span)
@@ -466,7 +469,7 @@
         redact? (private-redacted? overlay opts)
         layered? (= :layered (:check-mode opts))]
     (cond
-      (and non-local? (not has-anchor?) (not partial-anchor?))
+      (and (or non-local? (some? snapshot-sha)) (not has-anchor?) (not partial-anchor?))
       (evaluate-unanchored-non-local cache overlay common source-store snapshot-capable? snapshot-sha redact? opts)
 
       (and non-local? partial-anchor?)
@@ -706,10 +709,10 @@
       (let [ref-witness (:witness ref-entry)
             pinned-rev (:rev code-ref)
             observed-rev (:rev ref-witness)
-            ref-path (or (:path code-ref) (:path ref-entry) (:path ref-witness))
+            ref-path (or (:path code-ref) (:path ref-entry) (:path ref-witness) (get-in ref-entry [:snapshot :path]))
             pinned-hashes (or (:hashes code-ref) (:hashes ref-entry))
             pinned-file-sha (or (:file_sha256 pinned-hashes)
-                                (:snapshot_sha256 ref-witness))]
+                                (get-in ref-entry [:snapshot :sha256]))]
         (cond
           (and (some? pinned-rev) (some? observed-rev) (not= pinned-rev observed-rev))
           [cache (medley/assoc-some
@@ -725,6 +728,7 @@
           (some? pinned-file-sha)
           (let [ref-overlay (medley/assoc-some {:source_id ref-source-id
                                                 :witness ref-witness}
+                                               :snapshot (:snapshot ref-entry)
                                                :path ref-path)
                 [cache1 src-entry] (source-cache/load-source
                                     cache source-store ref-source-id ref-path ref-overlay)]

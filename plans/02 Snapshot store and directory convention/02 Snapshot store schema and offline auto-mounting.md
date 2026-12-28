@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - standard-citena-directory-convention
 touches:

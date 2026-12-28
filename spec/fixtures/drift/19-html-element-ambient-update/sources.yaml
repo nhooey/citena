@@ -2,11 +2,12 @@ schema_version: 1
 sources:
   web-spec:
     path: snapshots/spec.html
+    snapshot:
+      sha256: sha256:f31025bc32a91e8a698c8d6a0033550b7f6aad09a1c1ae8831ca93c6999917ad
     witness:
       witness_id: w-web-spec
       kind: web_doc
       url: https://example.org/spec
-      snapshot_sha256: sha256:f31025bc32a91e8a698c8d6a0033550b7f6aad09a1c1ae8831ca93c6999917ad
       retrieved_at: '2026-04-01T12:00:00Z'
     container:
       kind: html_element

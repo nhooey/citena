@@ -473,3 +473,33 @@ Explicit out-of-band capture is exposed strictly via `citena snapshot capture <u
 - **Process isolation:** `citena.shell.capture-cmd` launches executables strictly via `ProcessBuilder` `argv` vectors (never `sh -c`), scrubs the environment to `default-env-allowlist` plus explicitly user-configured SecretSpec/auth env var names, enforces `capture.timeout_seconds` and `capture.max_stdout_bytes` from `resources/citena/defaults.yaml`, and tears down the full process tree on timeout or overflow.
 - **Wire contract:** stdin receives canonical JSON `{protocol_version, provider, route_id, url, presentation_url, params, target}`; stdout must return a closed JSON object `{payload_utf8 | payload_base64, format, suggested_rel_path, witness, attestation?, presentation_url?, etag?, last_modified?}`.
 - **Atomic containment:** `citena` validates the wire response, computes exact `snapshot_sha256`, validates `:citena/SourceEntry` against `citena.schema`, and rejects `..` path escapes or oversized payloads before atomically writing the vendored snapshot strictly inside `--out` with zero partial files on error.
+
+## Standard `citena/` project directory convention
+
+Repositories store human-authored Citena manifests and vendored offline snapshots under a visible `citena/` directory at the repository root (configured by `project.default_dir: citena` and `project.snapshots_dir: snapshots` in `resources/citena/defaults.yaml`):
+
+- `citena/citena.yaml`: sparse project configuration overrides.
+- `citena/sources.yaml`: source catalog and witness provenance.
+- `citena/citations.yaml`: optional standalone citation manifest.
+- `citena/document.yaml` (or `citena/ir.yaml`): Hybrid B document tree or canonical IR.
+- `citena/watch.yaml`: optional watch globs and ignore rules.
+- `citena/ledger.yaml` and `citena/ledgers/*.yaml`: optional observation ledgers.
+- `citena/synth.lock.json`: deterministic machine-generated synthesis lockfile.
+- `citena/snapshots/`: local vendored snapshot store (`citena/snapshots/<source_id>/<rel_path>`).
+
+When `--project` is omitted on CLI commands, `citena` discovers `./citena/` automatically whenever that directory contains `.yaml` manifests, falls back to `.` only when `.yaml` manifests exist directly in the current working directory, and fails closed with `:fs/project-not-found` (CLI exit `2`) when neither contains manifests.
+Explicit `--project DIR` always overrides auto-discovery.
+Clojure callers keep `citena.api/load-project` strictly pure in-memory and use `citena.shell.fs/load-project-dir` to discover and load a `citena/` directory plus its composed 1-arg `:source-store` in a single call.
+
+### Snapshot store (`SourceEntry.snapshot`), bounded excerpts, and refresh lifecycle
+
+Each `SourceEntry` in `sources.yaml` may declare a closed `snapshot` descriptor (replacing legacy per-witness `snapshot_sha256` fields):
+
+- `path`: optional safe relative path inside `citena/snapshots/` (defaulting to `<source_id>/<rel_path>` when omitted); `..` traversal, absolute paths, drive prefixes, and escaping symlinks are rejected fail-closed.
+- `sha256`: expected `sha256:<64 hex>` digest of the stored snapshot file bytes.
+- `mode`: `verbatim` (default) or `excerpt`.
+- `excerpt`: required when `mode: excerpt`, specifying either `lines: [start, end]` (inclusive 1-based line range with CRLF/CR normalized to LF) or a structural `container` selector delegated through `citena.parser/extract-container`.
+- `upstream_sha256`: optional full upstream document digest recorded at fetch time for `mode: excerpt` snapshots.
+
+During offline `verify`, `drift`, and `build`, `citena.shell.sources/open-snapshot-store` auto-mounts `citena/snapshots/` as a read-only 1-arg `:source-store` composed via `some-fn` behind any explicit `--source ID=PATH` mounts (explicit mounts take precedence).
+Impure acquisition lives strictly under `citena snapshot fetch` and `citena snapshot refresh` alongside `citena snapshot capture` and offline `citena snapshot check`, executing exclusively through allowlisted `citena.shell.capture-cmd` plugins, slicing excerpts via `citena.snapshot/extract-excerpt`, gating refreshes through `citena.snapshot/check-snapshot` (skipping writes on `identical` or `outer_churn_only` unless `--force`), and writing atomically into `citena/snapshots/` without mutating manifests silently.

@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - bounded-excerpt-extraction-and-verification
 touches:

@@ -271,6 +271,113 @@
                       :roots (into (sorted-map) (update-vals roots str))
                       :allowed-store-roots (mapv str store-roots)})))))))))))))
 
+(defn compose-source-stores
+  "Composes zero or more 1-arg `:source-store` functions in precedence order
+  via `some-fn` (returning `nil` when none are provided)."
+  [& stores]
+  (let [non-nil (vec (remove nil? stores))]
+    (case (count non-nil)
+      0 nil
+      1 (first non-nil)
+      (apply some-fn non-nil))))
+
+(defn snapshot-rel-path
+  "Computes the relative path inside `citena/snapshots/` for a snapshot-backed
+  source: uses `snapshot.path` when declared, otherwise defaults to
+  `<source-id>/<rel-path>`."
+  [source-id path overlay sources-map]
+  (let [entry (get sources-map source-id)
+        snap (or (:snapshot overlay) (:snapshot entry))]
+    (when (map? snap)
+      (or (:path snap)
+          (when-let [rp (or path
+                            (:path entry)
+                            (get-in entry [:witness :path])
+                            (get-in overlay [:witness :path]))]
+            (str source-id "/" rp))))))
+
+(defn open-snapshot-store
+  "Builds an auto-mounted 1-arg `:source-store` function rooted at
+  `<project-dir>/<snapshots-dir>` (default `snapshots`) that resolves any source
+  declaring `:snapshot` strictly inside `citena/snapshots/` via
+  `resolve-contained-path` (`citena.shell.containment/walk-contained-segments`)
+  and `limits.max_file_bytes`."
+  ([project-dir]
+   (open-snapshot-store project-dir {}))
+  ([project-dir {:keys [sources-map snapshots-dir allowed-store-roots max-file-bytes include-inventory?]
+                 :or {include-inventory? false}}]
+   (let [max-bytes (long (or max-file-bytes
+                             (:max_file_bytes (defaults/section :limits))))
+         snaps-sub (or snapshots-dir
+                       (:snapshots_dir (defaults/section :project))
+                       "snapshots")]
+     (result/let-ok [norm-sub (validate-relative-path snaps-sub)
+                     store-roots (resolve-allowed-store-roots allowed-store-roots)
+                     canonical-snaps
+                     (let [proj-p (bfs/path (str project-dir))]
+                       (if-not (and (bfs/exists? proj-p) (bfs/directory? proj-p))
+                         (result/ok nil)
+                         (result/bind
+                          (containment/canonical-dir (str proj-p) :sources/invalid-root "Project directory")
+                          (fn [^Path proj-real]
+                            (let [cand (bfs/path proj-real norm-sub)]
+                              (if-not (bfs/exists? cand)
+                                (result/ok nil)
+                                (result/bind
+                                 (containment/walk-contained-segments
+                                  proj-real store-roots norm-sub
+                                  {:raw-rel snaps-sub
+                                   :must-exist? true
+                                   :escape-code :sources/path-escape
+                                   :escape-msg (str "Snapshots directory escapes project root: " snaps-sub)
+                                   :symlink-code :sources/symlink-escape
+                                   :symlink-msg (str "Snapshots directory symlink escapes project root: " snaps-sub)
+                                   :io-code :sources/io-error
+                                   :io-prefix "Failed to inspect snapshots directory "})
+                                 (fn [^Path real-snaps]
+                                   (if (bfs/directory? real-snaps)
+                                     (result/ok real-snaps)
+                                     (result/err :sources/invalid-root
+                                                 (str "Snapshots path is not a directory: " cand)))))))))))
+                     inv (if (and include-inventory? (some? canonical-snaps) (seq sources-map))
+                           (result/map-ok
+                            (result/collect
+                             (keep (fn [[sid entry]]
+                                     (when (:snapshot entry)
+                                       (let [sub-dir (bfs/path canonical-snaps sid)]
+                                         (when (and (bfs/exists? sub-dir) (bfs/directory? sub-dir))
+                                           (result/bind
+                                            (resolve-contained-path canonical-snaps
+                                                                    (effective-allowed-roots canonical-snaps store-roots)
+                                                                    sid)
+                                            (fn [^Path real-sub]
+                                              (result/map-ok
+                                               (collect-root-inventory real-sub store-roots max-bytes)
+                                               (fn [m] [sid m]))))))))
+                                   sources-map))
+                            #(into (sorted-map) %))
+                           (result/ok (sorted-map)))]
+       (let [store-fn (fn [{:keys [source-id path overlay]}]
+                        (when-let [snap-rel (snapshot-rel-path source-id path overlay sources-map)]
+                          (let [val-res (validate-relative-path snap-rel)]
+                            (when (result/err? val-res)
+                              (throw (ex-info (-> val-res :errors first :message)
+                                              {:citena/containment-error (first (:errors val-res))})))
+                            (when (some? canonical-snaps)
+                              (let [res (read-source-bytes {:snapshots canonical-snaps}
+                                                           store-roots
+                                                           :snapshots
+                                                           snap-rel
+                                                           {:max-file-bytes max-bytes})]
+                                (if (result/ok? res)
+                                  (:value res)
+                                  (throw (ex-info (-> res :errors first :message)
+                                                  {:citena/containment-error (first (:errors res))}))))))))]
+         (result/ok {:source-store store-fn
+                     :inventory inv
+                     :snapshots-dir (when canonical-snaps (str canonical-snaps))
+                     :allowed-store-roots (mapv str store-roots)}))))))
+
 (defn read-candidate-bytes
   "Reads an offline `--candidate <file>` strictly enforcing path/symlink
   containment via `resolve-contained-path`, `limits.max_file_bytes` via

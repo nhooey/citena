@@ -1,0 +1,9 @@
+schema_version: 1
+sources:
+  bad-digest:
+    snapshot:
+      path: bad-digest/doc.md
+      sha256: sha256:not-a-valid-hex-digest
+    witness:
+      kind: web_doc
+      url: https://example.org/doc

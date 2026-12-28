@@ -2,6 +2,8 @@ schema_version: 1
 sources:
   cli-out:
     path: snapshots/cli.txt
+    snapshot:
+      sha256: sha256:87e0a1af94abb69cba2b130f6844a29baca617d187d8163a50203d7ba8dcb827
     witness:
       witness_id: w-cli-out
       kind: local_cli
@@ -10,5 +12,4 @@ sources:
         - features
         - list
       observed_at: '2026-04-01T12:00:00Z'
-      snapshot_sha256: sha256:87e0a1af94abb69cba2b130f6844a29baca617d187d8163a50203d7ba8dcb827
       stderr_sha256: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

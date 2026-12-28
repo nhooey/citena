@@ -59,10 +59,10 @@
                                                         :ignore_spans ignore-spans}}
                                 :sources {"web-limits" {:path "snapshots/limits.html"
                                                         :profile "docs-site"
+                                                        :snapshot {:sha256 v1-sha}
                                                         :witness {:witness_id "w-limits"
                                                                   :kind :web_doc
-                                                                  :url "https://example.org/limits"
-                                                                  :snapshot_sha256 v1-sha}}}}
+                                                                  :url "https://example.org/limits"}}}}
                       :citations {:schema_version 1
                                   :citations [{:source_id "web-limits"
                                                :mode :cite
@@ -140,10 +140,10 @@
           hashes (pin-hashes md-v1 nil span)
           proj {:sources {:schema_version 1
                           :sources {"doc" {:path "docs/spec.md"
+                                           :snapshot {:sha256 (:file_sha256 hashes)}
                                            :witness {:witness_id "w-doc"
                                                      :kind :web_doc
-                                                     :url "https://example.org/spec"
-                                                     :snapshot_sha256 (:file_sha256 hashes)}}}}
+                                                     :url "https://example.org/spec"}}}}
                 :citations {:schema_version 1
                             :citations [{:source_id "doc"
                                          :mode :cite
@@ -163,10 +163,10 @@
           proj {:sources {:schema_version 1
                           :sources {"cli" {:path "snapshots/cli.txt"
                                            :profile "volatile-cli"
+                                           :snapshot {:sha256 v1-sha}
                                            :witness {:witness_id "w-cli"
                                                      :kind :local_cli
-                                                     :command ["tool" "--version"]
-                                                     :snapshot_sha256 v1-sha}}}}
+                                                     :command ["tool" "--version"]}}}}
                 :citations {:schema_version 1
                             :citations [{:source_id "cli" :mode :cite}]}}
           r-id (api/check-snapshot proj v1 {:source-id "cli"})
@@ -223,10 +223,10 @@
           proj-cited {:sources {:schema_version 1
                                 :sources {"cli" {:path "cli.txt"
                                                  :profile "volatile-cli"
+                                                 :snapshot {:sha256 (:file_sha256 hashes)}
                                                  :witness {:witness_id "w-cli"
                                                            :kind :local_cli
-                                                           :command ["tool" "--help"]
-                                                           :snapshot_sha256 (:file_sha256 hashes)}}}}
+                                                           :command ["tool" "--help"]}}}}
                       :citations {:schema_version 1
                                   :citations [{:source_id "cli"
                                                :mode :cite
@@ -264,10 +264,10 @@
           proj-vol-mixed {:sources {:schema_version 1
                                     :sources {"web" {:path "p.html"
                                                      :profile "volatile-web"
+                                                     :snapshot {:sha256 (:file_sha256 h1)}
                                                      :witness {:witness_id "w1"
                                                                :kind :web_doc
-                                                               :url "https://example.org"
-                                                               :snapshot_sha256 (:file_sha256 h1)}}}}
+                                                               :url "https://example.org"}}}}
                           :citations {:schema_version 1
                                       :citations [{:source_id "web"
                                                    :mode :cite
@@ -284,10 +284,10 @@
           proj-stat-suppressed {:sources {:schema_version 1
                                           :sources {"web" {:path "p.html"
                                                            :profile "static-file"
+                                                           :snapshot {:sha256 (:file_sha256 h1)}
                                                            :witness {:witness_id "w1"
                                                                      :kind :web_doc
-                                                                     :url "https://example.org"
-                                                                     :snapshot_sha256 (:file_sha256 h1)}}}}
+                                                                     :url "https://example.org"}}}}
                                 :citations {:schema_version 1
                                             :citations [{:source_id "web"
                                                          :mode :cite
@@ -361,10 +361,10 @@
                       proj {:sources {:schema_version 1
                                       :sources {"web" {:path "p.html"
                                                        :check_policy {:outer_churn outer-churn}
+                                                       :snapshot {:sha256 (:file_sha256 hashes)}
                                                        :witness {:witness_id "w1"
                                                                  :kind :web_doc
-                                                                 :url "https://example.org"
-                                                                 :snapshot_sha256 (:file_sha256 hashes)}}}}
+                                                                 :url "https://example.org"}}}}
                             :citations {:schema_version 1
                                         :citations [{:source_id "web"
                                                      :mode :cite
@@ -389,3 +389,84 @@
                                      (true? (:raw_changed rep))
                                      (true? (:kernel_changed rep))
                                      (true? (:should_update rep))))))))
+
+(deftest extract-excerpt-lines-and-container-test
+  (let [upstream (str "# Config Module\n"
+                      "\n"
+                      "## Public Options\n"
+                      "\n"
+                      "Use enable = true for reproducible builds.\n"
+                      "\n"
+                      "## Secret Fixture\n"
+                      "\n"
+                      "PRIVATE_SAMPLE_KEY=DO_NOT_COMMIT_ME\n")]
+    (testing "line-range excerpt extracts exact lines, excludes sensitive region, and normalizes CRLF"
+      (let [crlf-upstream (string/replace upstream "\n" "\r\n")
+            lf-res (snapshot/extract-excerpt upstream {:mode :excerpt :excerpt {:lines [3 5]}})
+            crlf-res (snapshot/extract-excerpt crlf-upstream {:mode :excerpt :excerpt {:lines [3 5]}})]
+        (is (result/ok? lf-res) (pr-str lf-res))
+        (is (result/ok? crlf-res) (pr-str crlf-res))
+        (is (= "## Public Options\n\nUse enable = true for reproducible builds.\n"
+               (:text (:value lf-res))))
+        (is (not (string/includes? (:text (:value lf-res)) "PRIVATE_SAMPLE_KEY")))
+        (is (= (:sha256 (:value lf-res)) (:sha256 (:value crlf-res))))
+        (is (= (hash/sha256-string upstream) (:upstream_sha256 (:value lf-res))))
+        (is (not= (:upstream_sha256 (:value lf-res)) (:upstream_sha256 (:value crlf-res))))))
+
+    (testing "out-of-bounds line range fails closed"
+      (let [oob (snapshot/extract-excerpt upstream {:mode :excerpt :excerpt {:lines [1 99]}})]
+        (is (result/err? oob))
+        (is (= :snapshot/excerpt-out-of-bounds (-> oob :errors first :code)))))
+
+    (testing "structural container excerpt extracts only the cited section"
+      (let [res (snapshot/extract-excerpt upstream
+                                          {:mode :excerpt
+                                           :excerpt {:container {:kind :heading_section
+                                                                 :heading_path ["config-module" "public-options"]}}})]
+        (is (result/ok? res) (pr-str res))
+        (is (string/includes? (:text (:value res)) "Use enable = true for reproducible builds."))
+        (is (not (string/includes? (:text (:value res)) "PRIVATE_SAMPLE_KEY")))))
+
+    (testing "check-snapshot slices full-file candidates according to snapshot.excerpt before comparing"
+      (let [ex (:value (snapshot/extract-excerpt upstream {:mode :excerpt :excerpt {:lines [3 5]}}))
+            cont {:kind :heading_section :heading_path ["public-options"]}
+            span {:exact "enable = true" :match_mode :raw_markdown}
+            hashes (pin-hashes (:text ex) cont span)
+            proj {:sources {:schema_version 1
+                            :sources {"mod" {:path "mod.md"
+                                             :snapshot {:sha256 (:sha256 ex)
+                                                        :mode :excerpt
+                                                        :excerpt {:lines [3 5]}
+                                                        :upstream_sha256 (:upstream_sha256 ex)}
+                                             :witness {:witness_id "w-mod"
+                                                       :kind :web_doc
+                                                       :url "https://example.org/mod.md"}}}}
+                  :citations {:schema_version 1
+                              :citations [{:source_id "mod"
+                                           :mode :cite
+                                           :container cont
+                                           :span span
+                                           :hashes hashes}]}}
+            outside-changed (string/replace upstream "DO_NOT_COMMIT_ME" "ROTATED_OUTSIDE_SECRET")
+            inside-changed (string/replace upstream "enable = true" "enable = false")
+            r-outside (api/check-snapshot proj outside-changed {:source-id "mod"})
+            r-inside (api/check-snapshot proj inside-changed {:source-id "mod"})]
+        (is (result/ok? r-outside) (pr-str r-outside))
+        (is (= :identical (:verdict (:value r-outside))))
+        (is (false? (:should_update (:value r-outside))))
+        (is (result/ok? r-inside) (pr-str r-inside))
+        (is (= :kernel_changed (:verdict (:value r-inside))))
+        (is (true? (:should_update (:value r-inside))))))))
+
+(defspec extract-excerpt-line-range-deterministic-prop 40
+  (prop/for-all [lines (gen/vector (gen/not-empty gen/string-alphanumeric) 3 10)
+                 start-idx (gen/choose 1 3)]
+                (let [end-idx (min (count lines) (+ start-idx 2))
+                      doc (str (string/join "\n" lines) "\n")
+                      spec {:mode :excerpt :excerpt {:lines [start-idx end-idx]}}
+                      r1 (snapshot/extract-excerpt doc spec)
+                      r2 (snapshot/extract-excerpt doc spec)]
+                  (and (result/ok? r1)
+                       (= (:sha256 (:value r1)) (:sha256 (:value r2)))
+                       (= (:text (:value r1))
+                          (str (string/join "\n" (subvec (vec lines) (dec start-idx) end-idx)) "\n"))))))

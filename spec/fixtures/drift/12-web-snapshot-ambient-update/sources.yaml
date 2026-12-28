@@ -2,11 +2,12 @@ schema_version: 1
 sources:
   web-guide:
     path: snapshots/guide.md
+    snapshot:
+      sha256: sha256:06099ce62f50cfca5119c0e335e1a623d8e59c14544ac5d7372d6e7f3393e084
     witness:
       witness_id: w-web-guide
       kind: web_doc
       url: https://example.org/guide
-      snapshot_sha256: sha256:06099ce62f50cfca5119c0e335e1a623d8e59c14544ac5d7372d6e7f3393e084
       retrieved_at: '2026-04-01T12:00:00Z'
       etag: '"v1-guide"'
       last_modified: Tue, 01 Apr 2026 12:00:00 GMT

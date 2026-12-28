@@ -3,6 +3,7 @@
   offline Draft 2020-12 JSON Schema exporter for citena."
   (:require
    [citena.html :as html]
+   [citena.path :as path]
    [citena.result :as result]
    [citena.schema.bundle :as schema-bundle]
    [citena.schema.json-schema :as schema-json]
@@ -26,6 +27,15 @@
 (def ^:private sha256-digest
   [:re {:error/message "must be sha256:<64 lowercase hex chars>"}
    #"^sha256:[0-9a-f]{64}$"])
+
+(def ^:private snapshot-path-re
+  "Regex enforcing safe relative paths inside `citena/snapshots/` (no leading slash,
+  Windows drive prefix, backslash, CR/LF, empty segments, `.`, or `..`)."
+  #"^(?![A-Za-z]:)(?:[^/\\.\r\n][^/\\\r\n]*|\.[^/\\.\r\n][^/\\\r\n]*|\.\.[^/\\\r\n]+)(?:/(?:[^/\\.\r\n][^/\\\r\n]*|\.[^/\\.\r\n][^/\\\r\n]*|\.\.[^/\\\r\n]+))*$")
+
+(def ^:private snapshot-path-schema
+  [:re {:error/message "must be a safe relative path without leading slash, drive prefix, or '..' segments"}
+   snapshot-path-re])
 
 (def ^:private git-rev
   [:re {:error/message "must be a 7-64 char lowercase hex commit hash"}
@@ -307,7 +317,6 @@
                     [:rev [:ref :citena/GitRev]]
                     [:path non-empty-string]
                     [:blob_sha {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
 
    :citena/GithubIssueWitness
@@ -315,7 +324,6 @@
                    [[:repo non-empty-string]
                     [:number positive-int]
                     [:api_url {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
                     [:etag {:optional true} non-empty-string]])
 
@@ -326,7 +334,6 @@
                     [:head_rev {:optional true} [:ref :citena/GitRev]]
                     [:base_rev {:optional true} [:ref :citena/GitRev]]
                     [:api_url {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
                     [:etag {:optional true} non-empty-string]])
 
@@ -336,7 +343,6 @@
                     [:number positive-int]
                     [:comment_id [:or positive-int non-empty-string]]
                     [:api_url {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
                     [:etag {:optional true} non-empty-string]])
 
@@ -348,7 +354,6 @@
                     [:commit {:optional true} [:ref :citena/GitRev]]
                     [:job_name {:optional true} non-empty-string]
                     [:api_url {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
                     [:attestation {:optional true} [:ref :citena/Attestation]]
                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
@@ -356,7 +361,6 @@
    :citena/WebDocWitness
    (closed-witness :web_doc
                    [[:url non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
                     [:archive_url {:optional true} non-empty-string]
                     [:etag {:optional true} non-empty-string]
@@ -397,7 +401,6 @@
                     [:version {:optional true} non-empty-string]
                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
                     [:exit_code {:optional true} :int]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:attestation {:optional true} [:ref :citena/Attestation]]
                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
@@ -410,7 +413,6 @@
                     [:protocol {:optional true} non-empty-string]
                     [:harness {:optional true} non-empty-string]
                     [:model {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:artifact_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]
                     [:details {:optional true} [:map]]
                     [:attestation {:optional true} [:ref :citena/Attestation]]
@@ -522,11 +524,27 @@
     [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
     [:release_range {:optional true} [:ref :citena/ReleaseRange]]]
 
+   :citena/SnapshotMode [:enum :verbatim :excerpt]
+
+   :citena/SnapshotExcerpt
+   [:map {:closed true}
+    [:lines {:optional true} [:tuple positive-int positive-int]]
+    [:container {:optional true} [:ref :citena/Container]]]
+
+   :citena/SnapshotDescriptor
+   [:map {:closed true}
+    [:path {:optional true} snapshot-path-schema]
+    [:sha256 [:ref :citena/Sha256]]
+    [:mode {:optional true} [:ref :citena/SnapshotMode]]
+    [:excerpt {:optional true} [:ref :citena/SnapshotExcerpt]]
+    [:upstream_sha256 {:optional true} [:ref :citena/Sha256]]]
+
    :citena/SourceEntry
    (into [:map {:closed true}
           [:witness [:ref :citena/Witness]]]
          (concat anchor-overlay-entries
                  [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
+                  [:snapshot {:optional true} [:ref :citena/SnapshotDescriptor]]
                   [:profile {:optional true} non-empty-string]
                   [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
                   [:tags {:optional true} [:vector non-empty-string]]
@@ -1066,8 +1084,60 @@
                    path)]
     []))
 
+(defn- check-snapshot-excerpt
+  [path ex]
+  (if (map? ex)
+    (let [has-lines? (contains? ex :lines)
+          has-container? (contains? ex :container)
+          mode-count (count (filter true? [has-lines? has-container?]))]
+      (cond-> []
+        (not= 1 mode-count)
+        (conj (result/error :schema/invalid-snapshot-excerpt
+                            "Snapshot excerpt must specify exactly one of lines or container"
+                            path))
+
+        (and has-lines?
+             (vector? (:lines ex))
+             (= 2 (count (:lines ex)))
+             (< (second (:lines ex)) (first (:lines ex))))
+        (conj (result/error :schema/invalid-excerpt-lines
+                            "Snapshot excerpt lines [start, end] requires end >= start"
+                            (conj path :lines)))))
+    []))
+
+(defn- check-snapshot-descriptor
+  [path snap]
+  (if (map? snap)
+    (let [path-errs (if (contains? snap :path)
+                      (let [res (path/normalize-relative-path (:path snap)
+                                                              {:invalid-code :schema/invalid-snapshot-path
+                                                               :escape-code :schema/invalid-snapshot-path
+                                                               :label "Snapshot path"
+                                                               :reject-directory-suffix? true})]
+                        (if (result/err? res)
+                          (mapv #(assoc % :path (conj path :path)) (:errors res))
+                          []))
+                      [])
+          mode (:mode snap)
+          ex (:excerpt snap)
+          mode-errs (cond-> []
+                      (and (= :excerpt mode) (nil? ex))
+                      (conj (result/error :schema/missing-snapshot-excerpt
+                                          "Snapshot with mode 'excerpt' requires an excerpt spec (lines or container)"
+                                          (conj path :excerpt)))
+
+                      (and (some? ex) (not= :excerpt mode))
+                      (conj (result/error :schema/unexpected-snapshot-excerpt
+                                          "Snapshot excerpt spec requires mode: excerpt"
+                                          (conj path :mode))))
+          ex-errs (if (some? ex)
+                    (check-snapshot-excerpt (conj path :excerpt) ex)
+                    [])]
+      (vec (concat path-errs mode-errs ex-errs)))
+    []))
+
 (defn- check-entry-invariants
-  [path entry {:keys [hashes-mode check-witness-attestation? check-policy?]}]
+  [path entry {:keys [hashes-mode check-witness-attestation? check-policy? check-snapshot?]}]
   (concat
    (case hashes-mode
      :always-container (check-container-hash-pair path (:container entry) (:hashes entry))
@@ -1078,6 +1148,8 @@
      nil)
    (when (contains? entry :output_scope)
      (check-output-scope (conj path :output_scope) (:output_scope entry)))
+   (when (and check-snapshot? (contains? entry :snapshot))
+     (check-snapshot-descriptor (conj path :snapshot) (:snapshot entry)))
    (when (and check-witness-attestation? (contains? (:witness entry) :attestation))
      (check-attestation (conj path :witness :attestation)
                         (get-in entry [:witness :attestation])))
@@ -1128,10 +1200,17 @@
                                   [:span])])
                  (check-entry-invariants [] value {:hashes-mode :always-container})))
 
+    :citena/SnapshotExcerpt
+    (vec (check-snapshot-excerpt [] value))
+
+    :citena/SnapshotDescriptor
+    (vec (check-snapshot-descriptor [] value))
+
     :citena/SourceEntry
     (vec (check-entry-invariants [] value {:hashes-mode :container
                                            :check-witness-attestation? true
-                                           :check-policy? true}))
+                                           :check-policy? true
+                                           :check-snapshot? true}))
 
     :citena/SourcesCatalog
     (vec (concat
@@ -1142,7 +1221,8 @@
                     (check-entry-invariants [:sources source-id] entry
                                             {:hashes-mode :container
                                              :check-witness-attestation? true
-                                             :check-policy? true}))
+                                             :check-policy? true
+                                             :check-snapshot? true}))
                   (:sources value))))
 
     (:citena/Citation :citena/IrCitation)

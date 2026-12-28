@@ -1,0 +1,5 @@
+kind: verify
+auto_discover: true
+expected_exit: 0
+expected_drift_status: fresh
+expected_reason: unchanged

@@ -4,10 +4,12 @@
   (:require
    [babashka.fs :as bfs]
    [cheshire.core :as json]
+   [citena.api :as api]
    [citena.defaults :as defaults]
    [citena.emit :as emit]
    [citena.result :as result]
    [citena.shell.containment :as containment]
+   [citena.shell.sources :as sources]
    [citena.utf8 :as utf8]
    [citena.yaml :as yaml]
    [clojure.string :as string])
@@ -232,6 +234,137 @@
                   :raw-files raw-files}
            (some? cfg-info) (assoc :defaults (:value cfg-info)
                                    :config-path (:path cfg-info))))))))
+
+(def ^:private manifest-marker-filenames
+  ["citena.yaml" "sources.yaml" "citations.yaml" "document.yaml" "ir.yaml" "watch.yaml" "ledger.yaml"])
+
+(defn dir-has-manifests?
+  "Returns true when `dir` is an existing directory containing at least one
+  recognized `.yaml` project manifest (or `ledgers/*.yaml`)."
+  [dir]
+  (let [p (bfs/path (str dir))]
+    (boolean
+     (and (bfs/exists? p)
+          (bfs/directory? p)
+          (or (some #(let [cand (bfs/path p %)]
+                       (and (bfs/exists? cand) (bfs/regular-file? cand)))
+                    manifest-marker-filenames)
+              (let [ledgers-dir (bfs/path p "ledgers")]
+                (and (bfs/exists? ledgers-dir)
+                     (bfs/directory? ledgers-dir)
+                     (some #(and (bfs/regular-file? %)
+                                 (string/ends-with? (str (bfs/file-name %)) ".yaml"))
+                           (bfs/list-dir ledgers-dir)))))))))
+
+(defn discover-project-dir
+  "Resolves the project directory when `--project` may be omitted.
+  - Explicit `explicit-dir`: returns its canonical path when it exists (or normalized path).
+  - Omitted (`nil`): resolves `<base-dir>/<default_dir>` (default `./citena`) when that directory exists and contains `.yaml` manifests; otherwise falls back to `<base-dir>` (default `.`) only when `.yaml` manifests exist directly in `<base-dir>`.
+  - When `required?` is true (default) and neither contains manifests (and `has-explicit-files?` is false), returns `:fs/project-not-found`."
+  ([explicit-dir]
+   (discover-project-dir explicit-dir {}))
+  ([explicit-dir {:keys [base-dir default-dir required? has-explicit-files?]
+                  :or {base-dir "." required? true has-explicit-files? false}}]
+   (try
+     (let [default-sub (or default-dir (:default_dir (defaults/section :project)) "citena")
+           base-path (bfs/absolutize (bfs/path (str base-dir)))]
+       (cond
+         (some? explicit-dir)
+         (let [p (bfs/absolutize (bfs/path (str explicit-dir)))]
+           (cond
+             (and (bfs/exists? p) (bfs/directory? p))
+             (result/ok (str (bfs/real-path p)))
+
+             (bfs/exists? p)
+             (result/err :fs/invalid-project-dir
+                         (str "Project path is not a directory: " explicit-dir))
+
+             :else
+             (result/ok (str (bfs/normalize p)))))
+
+         :else
+         (let [citena-dir (bfs/path base-path default-sub)]
+           (cond
+             (dir-has-manifests? citena-dir)
+             (result/ok (str (bfs/real-path citena-dir)))
+
+             (dir-has-manifests? base-path)
+             (result/ok (str (bfs/real-path base-path)))
+
+             (or (not required?) has-explicit-files?)
+             (result/ok (if (bfs/exists? base-path)
+                          (str (bfs/real-path base-path))
+                          (str (bfs/normalize base-path))))
+
+             :else
+             (result/err :fs/project-not-found
+                         (str "No citena project found: expected ./" default-sub
+                              "/ or .yaml manifests in " base-dir
+                              " (pass --project DIR to specify explicitly)"))))))
+     (catch IOException ex
+       (result/err :fs/io-error
+                   (str "Failed to resolve project directory: " (.getMessage ex)))))))
+
+(defn load-project-dir
+  "Single-call shell loader that discovers `project-dir` (or `./citena/` when
+  omitted), reads `.yaml` manifests into the unified `:raw-files` pipeline,
+  validates the project via pure `citena.api/load-project`, and opens any
+  explicit `:source` mounts into a 1-arg `:source-store`.
+
+  Returns a `citena.result` holding:
+  `{:project loaded-project :source-store source-store :source-inventory inventory :project-dir canonical-dir :raw-project raw-project}`."
+  ([]
+   (load-project-dir nil {}))
+  ([project-dir]
+   (load-project-dir project-dir {}))
+  ([project-dir {:keys [base-dir default-dir config sources citations document ledgers lock watch
+                        source allow-store-root include-inventory?]
+                 :as opts}]
+   (let [has-explicit-files? (boolean (or config sources citations document (seq ledgers) lock watch))
+         file-opts {:config config
+                    :sources sources
+                    :citations citations
+                    :document document
+                    :ledgers ledgers
+                    :lock lock
+                    :watch watch}
+         api-opts (select-keys opts [:defaults :frontend :frontends :leaf-handlers :extension-keys
+                                     :known-refs :ledger-detail-schemas :parsers :registry
+                                     :strict? :as-of])]
+     (result/let-ok [canonical-dir (discover-project-dir project-dir
+                                                         {:base-dir (or base-dir ".")
+                                                          :default-dir default-dir
+                                                          :required? true
+                                                          :has-explicit-files? has-explicit-files?})
+                     raw-project (read-project-dir canonical-dir file-opts)
+                     loaded (api/load-project raw-project api-opts)
+                     :let [want-inv? (and (boolean include-inventory?)
+                                          (or (contains? (:raw-files raw-project) "watch.yaml")
+                                              (boolean (seq (:watch loaded)))))
+                           snaps-dir (or (get-in loaded [:config :project :snapshots_dir])
+                                         (:snapshots_dir (defaults/section :project))
+                                         "snapshots")
+                           max-bytes (get-in loaded [:config :limits :max_file_bytes])]
+                     explicit-res
+                     (if (seq source)
+                       (sources/open-source-store source
+                                                  {:allowed-store-roots allow-store-root
+                                                   :max-file-bytes max-bytes
+                                                   :include-inventory? want-inv?})
+                       (result/ok {:source-store nil :inventory {}}))
+                     snap-res
+                     (sources/open-snapshot-store canonical-dir
+                                                  {:sources-map (:sources loaded)
+                                                   :snapshots-dir snaps-dir
+                                                   :allowed-store-roots allow-store-root
+                                                   :max-file-bytes max-bytes
+                                                   :include-inventory? want-inv?})]
+       (result/ok {:project loaded
+                   :raw-project raw-project
+                   :source-store (sources/compose-source-stores (:source-store explicit-res)
+                                                                (:source-store snap-res))
+                   :source-inventory (merge (:inventory snap-res) (:inventory explicit-res))
+                   :project-dir canonical-dir})))))
 
 (defn- write-single-atomic!
   [^Path target ^bytes new-bytes]

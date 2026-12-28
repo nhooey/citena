@@ -9,11 +9,12 @@ sources:
   web-volatile:
     path: snapshots/page.html
     profile: docs-site
+    snapshot:
+      sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
     witness:
       witness_id: w-web-volatile
       kind: web_doc
       url: https://example.org/limits
-      snapshot_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
   static-guide:
     profile: static-file
     witness:

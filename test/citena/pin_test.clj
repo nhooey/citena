@@ -316,10 +316,10 @@
                                                  :html_exclude ["nav.toc" ".copy-button" "time.updated"]}}
                          :sources {"web-spec" {:path "snapshots/spec.html"
                                                :profile "docs-site"
+                                               :snapshot {:sha256 (str "sha256:" (apply str (repeat 64 "0")))}
                                                :witness {:witness_id "w-web-spec"
                                                          :kind :web_doc
-                                                         :url "https://example.org/spec"
-                                                         :snapshot_sha256 (str "sha256:" (apply str (repeat 64 "0")))}}}}]
+                                                         :url "https://example.org/spec"}}}}]
     (testing "inspect-source previews inherited site exclusions plus local --exclude"
       (let [insp (api/inspect-source html-doc
                                      {:sources-catalog sources-catalog
@@ -346,7 +346,7 @@
         (is (result/ok? pin-res) (pr-str pin-res))
         (let [{:keys [citation resolved inspect snapshot_sha256]} (:value pin-res)
               updated-sources (assoc-in (:sources sources-catalog)
-                                        ["web-spec" :witness :snapshot_sha256]
+                                        ["web-spec" :snapshot :sha256]
                                         snapshot_sha256)]
           ;; Emitted citation keeps only local .currency-toggle, not site-wide profile exclusions
           (is (= [".currency-toggle"] (get-in citation [:container :exclude])))

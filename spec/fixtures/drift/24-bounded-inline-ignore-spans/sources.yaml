@@ -12,8 +12,9 @@ sources:
   web-inline:
     path: snapshots/limits.html
     profile: docs-inline
+    snapshot:
+      sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
     witness:
       witness_id: w-web-inline
       kind: web_doc
       url: https://example.org/limits
-      snapshot_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111

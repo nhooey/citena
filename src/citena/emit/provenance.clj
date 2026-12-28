@@ -1,5 +1,5 @@
 (ns citena.emit.provenance
-  "Pure RFC 8785 JCS `provenance.json` emitter backed by
+  "Pure deterministic `provenance.json` emitter backed by
   `:citena/ProvenanceReport` in `citena.schema`, `citena.graph`, and
   `citena.privacy`."
   (:require
@@ -140,14 +140,14 @@
   (schema/validate provenance-schema-key report))
 
 (defn render-report
-  "Serializes a built provenance `report` map as canonical RFC 8785 JCS JSON
-  with a trailing newline."
+  "Serializes a built provenance `report` map as deterministic sorted 2-space
+  pretty-printed UTF-8 JSON with a trailing newline."
   [report]
-  (str (hash/canonical-json report) "\n"))
+  (str (hash/pretty-json report) "\n"))
 
 (defn render
-  "Renders `provenance.json` as canonical RFC 8785 JCS JSON with a trailing
-  newline."
+  "Renders `provenance.json` as deterministic sorted 2-space pretty-printed
+  UTF-8 JSON with a trailing newline."
   ([resolved-ctx]
    (render resolved-ctx {}))
   ([resolved-ctx opts]

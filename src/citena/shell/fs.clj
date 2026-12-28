@@ -83,18 +83,15 @@
         candidates))
 
 (defn- load-optional-raw
-  [explicit-path project-dir fallback-rels label]
+  [explicit-path project-dir fallback-rels]
   (let [chosen (or explicit-path (existing-file project-dir fallback-rels))]
     (if (nil? chosen)
       (result/ok nil)
-      (let [is-json? (string/ends-with? (string/lower-case chosen) ".json")]
-        (result/map-ok
-         (read-utf8-file chosen)
-         (fn [content]
-           {:path chosen
-            :content content
-            :json? is-json?
-            :label label}))))))
+      (result/map-ok
+       (read-utf8-file chosen)
+       (fn [content]
+         {:path chosen
+          :content content})))))
 
 (defn- canonical-out-dir
   [out-dir create?]
@@ -144,57 +141,41 @@
 
 (def ^:private project-manifest-specs
   [{:opt-key :sources
-    :fallbacks ["sources.yaml" "sources.yml" "sources.json"]
-    :label :sources
-    :json-key :sources
-    :yaml-key :sources-yaml}
+    :fallbacks ["sources.yaml"]
+    :raw-rel "sources.yaml"}
    {:opt-key :citations
-    :fallbacks ["citations.yaml" "citations.yml" "citations.json"]
-    :label :citations
-    :json-key :citations
-    :yaml-key :citations-yaml}
+    :fallbacks ["citations.yaml"]
+    :raw-rel "citations.yaml"}
    {:opt-key :document
-    :fallbacks ["document.yaml" "document.yml" "ir.yaml" "ir.yml" "ir.json"]
-    :label :document
-    :json-key :ir
-    :yaml-key :document-yaml}
+    :fallbacks ["document.yaml" "ir.yaml"]
+    :raw-rel nil}
    {:opt-key :watch
-    :fallbacks ["watch.yaml" "watch.yml" "watch.json"]
-    :label :watch
-    :json-key :watch
-    :yaml-key :watch-yaml
-    :validate-json (fn [v file-path]
-                     (if (or (vector? v) (map? v))
-                       (result/ok v)
-                       (result/err :schema/invalid
-                                   (str "Watch file must contain a sequence or mapping: " file-path)
-                                   [:watch])))}])
+    :fallbacks ["watch.yaml"]
+    :raw-rel "watch.yaml"}])
 
-(defn- parse-manifest-json
-  [{:keys [validate-json]} {:keys [path content json?]}]
-  (when json?
-    (let [parsed (parse-json-string content path)]
-      (if validate-json
-        (result/bind parsed #(validate-json % path))
-        parsed))))
+(defn- manifest-raw-rel
+  [{:keys [raw-rel]} chosen-path]
+  (or raw-rel
+      (if (= "ir.yaml" (str (bfs/file-name (bfs/path chosen-path))))
+        "ir.yaml"
+        "document.yaml")))
 
 (defn read-project-dir
-  "Reads project manifests from `project-dir` (or explicit flag overrides)
-  into a raw project map suitable for `citena.api/load-project`."
+  "Reads YAML 1.2 project manifests (plus machine-generated `synth.lock.json`)
+  from `project-dir` (or explicit flag overrides) into a `{:raw-files ...}`
+  project map routed through `citena.frontend` and `citena.api/load-project`."
   [project-dir {:keys [config ledgers lock] :as opts}]
   (let [dir (or project-dir ".")
         config-res (if (and (some? config) (string/blank? config))
                      (result/err :fs/not-found "Configuration file path must not be blank")
-                     (load-optional-raw config dir ["citena.yaml" "citena.yml" "citena.json"] :config))
+                     (load-optional-raw config dir ["citena.yaml"]))
         parsed-cfg-res (result/bind
                         config-res
                         (fn [cfg]
                           (if (nil? cfg)
                             (result/ok nil)
                             (result/bind
-                             (if (:json? cfg)
-                               (parse-json-string (:content cfg) (:path cfg))
-                               (result/map-error-path (yaml/parse-string (:content cfg)) [(:path cfg)]))
+                             (result/map-error-path (yaml/parse-string (:content cfg)) [(:path cfg)])
                              (fn [v]
                                (if (map? v)
                                  (result/ok {:path (:path cfg) :value v})
@@ -204,68 +185,53 @@
         lock-rel-res (if (some? lock)
                        (result/ok nil)
                        (result/bind parsed-cfg-res #(resolve-configured-lock-rel dir (:value %))))
-        manifest-reads (into {}
-                             (map (fn [{:keys [opt-key fallbacks label]}]
-                                    [label (load-optional-raw (get opts opt-key) dir fallbacks label)]))
+        manifest-reads (mapv (fn [spec]
+                               [spec (load-optional-raw (get opts (:opt-key spec)) dir (:fallbacks spec))])
                              project-manifest-specs)
         lock-res (result/bind lock-rel-res
-                              #(load-optional-raw lock dir [(or % "synth.lock.json")] :synth-lock))
+                              #(load-optional-raw lock dir [(or % "synth.lock.json")]))
         ledger-paths (cond
                        (seq ledgers) (vec ledgers)
-                       :else (if-let [default-ledger (existing-file dir ["ledger.yaml" "ledger.yml" "ledger.json"])]
-                               [default-ledger]
-                               []))
-        ledgers-res (result/collect
-                     (map (fn [lp]
-                            (if (string/ends-with? (string/lower-case lp) ".json")
-                              (read-json-file lp)
-                              (read-utf8-file lp)))
-                          ledger-paths))
-        phase1-results [parsed-cfg-res
-                        (when (result/ok? parsed-cfg-res) lock-rel-res)
-                        (:sources manifest-reads)
-                        (:citations manifest-reads)
-                        (:document manifest-reads)
-                        (when (result/ok? lock-rel-res) lock-res)
-                        (:watch manifest-reads)
-                        ledgers-res]
+                       :else (let [top (when-let [p (existing-file dir ["ledger.yaml"])] [p])
+                                   ledgers-dir (bfs/path (str dir) "ledgers")
+                                   nested (when (and (bfs/exists? ledgers-dir) (bfs/directory? ledgers-dir))
+                                            (->> (bfs/list-dir ledgers-dir)
+                                                 (filter #(and (bfs/regular-file? %)
+                                                               (string/ends-with? (str (bfs/file-name %)) ".yaml")))
+                                                 (map str)
+                                                 (sort)))]
+                               (vec (concat top nested))))
+        ledgers-res (result/collect (map read-utf8-file ledger-paths))
+        phase1-results (concat [parsed-cfg-res
+                                (when (result/ok? parsed-cfg-res) lock-rel-res)
+                                (when (result/ok? lock-rel-res) lock-res)
+                                ledgers-res]
+                               (map second manifest-reads))
         errs (into [] (mapcat #(when (and % (result/err? %)) (:errors %))) phase1-results)]
     (if (seq errs)
       (result/errors errs)
       (let [cfg-info (:value parsed-cfg-res)
             lock-rel (:value lock-rel-res)
             lck (:value lock-res)
-            l-vals (:value ledgers-res)
-            parsed-manifests (mapv (fn [spec]
-                                     (let [entry (:value (get manifest-reads (:label spec)))]
-                                       {:spec spec
-                                        :entry entry
-                                        :parsed (when entry (parse-manifest-json spec entry))}))
-                                   project-manifest-specs)
-            parse-errs (into []
-                             (mapcat (fn [{:keys [parsed]}]
-                                       (when (and parsed (result/err? parsed))
-                                         (:errors parsed))))
-                             parsed-manifests)]
-        (if (seq parse-errs)
-          (result/errors parse-errs)
-          (let [json-ledgers (filterv map? l-vals)
-                yaml-ledgers (filterv string? l-vals)
-                base (cond-> {:project-dir dir
-                              :lock-path (or lock (str (bfs/path dir (or lock-rel "synth.lock.json"))))}
-                       (some? cfg-info) (assoc :defaults (:value cfg-info)
-                                               :config-path (:path cfg-info))
-                       (some? lck) (assoc :synth-lock-json (:content lck))
-                       (seq yaml-ledgers) (assoc :ledgers-yaml yaml-ledgers)
-                       (seq json-ledgers) (assoc :ledgers json-ledgers))]
-            (result/ok
-             (reduce (fn [acc {:keys [spec entry parsed]}]
-                       (cond
-                         (nil? entry) acc
-                         (:json? entry) (assoc acc (:json-key spec) (:value parsed))
-                         :else (assoc acc (:yaml-key spec) (:content entry))))
-                     base
-                     parsed-manifests))))))))
+            ledger-texts (:value ledgers-res)
+            manifest-files (reduce (fn [acc [spec read-res]]
+                                     (if-let [{:keys [path content]} (:value read-res)]
+                                       (assoc acc (manifest-raw-rel spec path) content)
+                                       acc))
+                                   {}
+                                   manifest-reads)
+            ledger-files (into {}
+                               (map-indexed (fn [idx content]
+                                              [(format "ledgers/%04d.yaml" idx) content]))
+                               ledger-texts)
+            raw-files (cond-> (merge manifest-files ledger-files)
+                        (some? lck) (assoc "synth.lock.json" (:content lck)))]
+        (result/ok
+         (cond-> {:project-dir dir
+                  :lock-path (or lock (str (bfs/path dir (or lock-rel "synth.lock.json"))))
+                  :raw-files raw-files}
+           (some? cfg-info) (assoc :defaults (:value cfg-info)
+                                   :config-path (:path cfg-info))))))))
 
 (defn- write-single-atomic!
   [^Path target ^bytes new-bytes]

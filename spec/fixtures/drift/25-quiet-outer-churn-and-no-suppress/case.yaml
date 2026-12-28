@@ -13,7 +13,7 @@ no_suppress_expected_suppressed_outer_churn: 0
 no_suppress_expected_ambient_update: 1
 expected_results:
   - status: fresh
-    reason: outer-churn-suppressed
+    reason: outer_churn_suppressed
     outer_churn_suppressed: true
     evaluated_to: container
     short_circuited: true

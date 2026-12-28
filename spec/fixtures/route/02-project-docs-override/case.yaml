@@ -4,7 +4,7 @@ url: https://docs.vendor.com/guides/getting-started
 expected_exit: 0
 expected_route_id: vendor-docs
 expected_layer: project
-expected_provider: git_blob
+expected_provider: git_file
 expected_presentation_url: https://docs.vendor.com/guides/getting-started
 expected_target:
   repo: https://github.com/vendor/docs.git

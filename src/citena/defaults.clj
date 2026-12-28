@@ -38,10 +38,10 @@
   [:enum "markdown" "json" "html" "cli" :markdown :json :html :cli])
 
 (def ^:private provider-witness-kind-enum
-  [:enum "git_span" "git_blob" "github_issue" "github_pr" "github_pr_comment"
-   "ci_run" "code_experiment" "web_doc" "local_file" "local_cli" "experiment" "bibliographic"
-   :git_span :git_blob :github_issue :github_pr :github_pr_comment
-   :ci_run :code_experiment :web_doc :local_file :local_cli :experiment :bibliographic])
+  [:enum "git_file" "github_issue" "github_pr" "github_pr_comment"
+   "ci_run" "web_doc" "local_file" "local_cli" "experiment" "bibliographic"
+   :git_file :github_issue :github_pr :github_pr_comment
+   :ci_run :web_doc :local_file :local_cli :experiment :bibliographic])
 
 (def ^:private provider-projection-schema
   [:map {:closed true}
@@ -92,8 +92,8 @@
      [:map {:closed true}
       [:check_mode {:optional true} [:enum "layered" "full" :layered :full]]
       [:fail_on {:optional true}
-       [:vector [:enum "fresh" "ambient-update" "context-drift" "quote-drift" "unanchored"
-                 :fresh :ambient-update :context-drift :quote-drift :unanchored]]]
+       [:vector [:enum "fresh" "ambient_update" "context_drift" "quote_drift" "unanchored"
+                 :fresh :ambient_update :context_drift :quote_drift :unanchored]]]
       [:profiles {:optional true} [:map-of :keyword profile-schema]]
       [:show_suppressed {:optional true} :boolean]
       [:strict {:optional true} :boolean]

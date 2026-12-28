@@ -488,7 +488,7 @@
 (defn- parse-document-ast
   [^Parser parser-inst input {:keys [max-file-bytes max-ast-nodes]}]
   (result/let-ok [{:keys [^bytes raw-bytes ^String text]}
-                  (markdown/decode-input input {:max-file-bytes max-file-bytes})]
+                  (utf8/decode-input input {:max-file-bytes max-file-bytes})]
     (let [doc (.parse parser-inst text)
           node-count (count-ast-nodes doc)]
       (if (and (some? max-ast-nodes) (> node-count (long max-ast-nodes)))
@@ -506,37 +506,54 @@
   [h]
   (dissoc h :node :first-line :last-line))
 
-(defrecord CommonMarkAdapter [^Parser parser-inst limits]
-  markdown/MarkdownParser
-  (parse-containers [_ input]
-    (result/map-ok
-     (parse-document-ast parser-inst input limits)
-     (fn [{:keys [raw-bytes doc byte-table lines]}]
-       (let [headings (extract-top-level-headings doc raw-bytes lines byte-table)
-             sections (compute-heading-sections doc raw-bytes headings)
-             blocks (collect-block-containers doc raw-bytes lines byte-table headings)]
-         (->> (concat sections blocks)
-              (sort-by (fn [c] [(:byte-start c)
-                                (if (= :heading_section (:kind c)) 0 1)
-                                (if (:nested? c) 1 0)
-                                (:byte-end c)]))
-              (vec))))))
+(defrecord CommonMarkAdapter [^Parser parser-inst limits])
 
-  (extract-headings [_ input]
-    (result/map-ok
-     (parse-document-ast parser-inst input limits)
-     (fn [{:keys [raw-bytes doc byte-table lines]}]
-       (mapv public-heading
-             (extract-top-level-headings doc raw-bytes lines byte-table)))))
+(defn parse-document
+  "Parses `input` (UTF-8 byte array or string) once into an immutable map
+  holding `:containers` and `:rendered-text`, wrapped in a `citena.result`."
+  [^CommonMarkAdapter adapter input]
+  (result/map-ok
+   (parse-document-ast (:parser-inst adapter) input (:limits adapter))
+   (fn [{:keys [raw-bytes doc byte-table lines]}]
+     (let [headings (extract-top-level-headings doc raw-bytes lines byte-table)
+           sections (compute-heading-sections doc raw-bytes headings)
+           blocks (collect-block-containers doc raw-bytes lines byte-table headings)
+           containers (->> (concat sections blocks)
+                           (sort-by (fn [c] [(:byte-start c)
+                                             (if (= :heading_section (:kind c)) 0 1)
+                                             (if (:nested? c) 1 0)
+                                             (:byte-end c)]))
+                           (vec))]
+       {:containers containers
+        :rendered-text (render-node-plain doc)}))))
 
-  (render-plain-text [_ input]
-    (result/map-ok
-     (parse-document-ast parser-inst input limits)
-     (fn [{:keys [doc]}]
-       (render-node-plain doc)))))
+(defn parse-containers
+  "Parses `input` (UTF-8 byte array or string) into canonical container maps
+  wrapped in a `citena.result` envelope."
+  [^CommonMarkAdapter adapter input]
+  (result/map-ok (parse-document adapter input) :containers))
+
+(defn extract-headings
+  "Extracts top-level ATX and Setext heading metadata wrapped in a
+  `citena.result` envelope."
+  [^CommonMarkAdapter adapter input]
+  (result/map-ok
+   (parse-document-ast (:parser-inst adapter) input (:limits adapter))
+   (fn [{:keys [raw-bytes doc byte-table lines]}]
+     (mapv public-heading
+           (extract-top-level-headings doc raw-bytes lines byte-table)))))
+
+(defn render-plain-text
+  "Renders `input` using the normative cross-language AST plain-text walker
+  wrapped in a `citena.result` envelope."
+  [^CommonMarkAdapter adapter input]
+  (result/map-ok
+   (parse-document-ast (:parser-inst adapter) input (:limits adapter))
+   (fn [{:keys [doc]}]
+     (render-node-plain doc))))
 
 (defn parser
-  "Constructs a `CommonMarkAdapter` implementing `citena.markdown/MarkdownParser`.
+  "Constructs a `CommonMarkAdapter` implementing `citena.parser/ContentParser`.
 
   Optional `:max-file-bytes` and `:max-ast-nodes` override `limits.*` from
   `resources/citena/defaults.yaml`."

@@ -22,8 +22,8 @@
                  "Emoji 😀 and smart quotes “hello” plus CJK 中文.\n\n"
                  "Second paragraph after multibyte text.\n")
         raw (.getBytes doc StandardCharsets/UTF_8)
-        containers-res (markdown/parse-containers adapter raw)
-        headings-res (markdown/extract-headings adapter raw)]
+        containers-res (commonmark/parse-containers adapter raw)
+        headings-res (commonmark/extract-headings adapter raw)]
     (is (result/ok? containers-res))
     (is (result/ok? headings-res))
     (let [containers (:value containers-res)
@@ -44,7 +44,7 @@
                  "# Overview\n\nSecond.\n\n"
                  "# Overview-1\n\nLiteral suffix.\n\n"
                  "# Overview\n\nThird.\n")
-        headings-res (markdown/extract-headings adapter doc)]
+        headings-res (commonmark/extract-headings adapter doc)]
     (is (result/ok? headings-res))
     (is (= ["overview" "overview-1" "overview-1-1" "overview-2"]
            (mapv :slug (:value headings-res))))
@@ -57,7 +57,7 @@
   (is (= "section"
          (markdown/slugify-heading "??? --- !!!")))
   (let [doc "## Using `citena` and [CommonMark](https://example.org)\n\nBody.\n"
-        headings (:value (markdown/extract-headings adapter doc))]
+        headings (:value (commonmark/extract-headings adapter doc))]
     (is (= "Using citena and CommonMark" (:text (first headings))))
     (is (= "using-citena-and-commonmark" (:slug (first headings))))))
 
@@ -69,7 +69,7 @@
                  "### Third Level\n\n"
                  "Paragraph.\n")
         raw (.getBytes doc StandardCharsets/UTF_8)
-        headings (:value (markdown/extract-headings adapter raw))]
+        headings (:value (commonmark/extract-headings adapter raw))]
     (is (= 3 (count headings)))
     (is (= [{:level 1 :style :setext :text "Main Title"}
             {:level 2 :style :setext :text "Sub Title"}
@@ -89,8 +89,8 @@
                  "> second quoted line\n"
                  "lazy continuation line\n\n"
                  "Still inside Top section.\n")
-        containers (:value (markdown/parse-containers adapter doc))
-        headings (:value (markdown/extract-headings adapter doc))
+        containers (:value (commonmark/parse-containers adapter doc))
+        headings (:value (commonmark/extract-headings adapter doc))
         sections (by-kind containers :heading_section)
         bqs (by-kind containers :blockquote)
         paras (by-kind containers :paragraph)]
@@ -118,7 +118,7 @@
                  "  - inner first\n"
                  "    inner cont\n"
                  "- second outer\n")
-        containers (:value (markdown/parse-containers adapter doc))
+        containers (:value (commonmark/parse-containers adapter doc))
         items (by-kind containers :list_item)
         paras (by-kind containers :paragraph)]
     (is (= 3 (count items)))
@@ -138,13 +138,13 @@
                              [" >\tfoo" " foo"]
                              ["  >\tfoo" "foo"]
                              ["   >\tfoo" "   foo"]]]
-      (let [containers (:value (markdown/parse-containers adapter (str line "\n")))
+      (let [containers (:value (commonmark/parse-containers adapter (str line "\n")))
             para (first (by-kind containers :paragraph))]
         (is (= expected (:text para)) (pr-str line)))))
 
   (testing "ordered and bullet list markers followed by tabs respect marker column"
-    (let [ordered (:value (markdown/parse-containers adapter "1.\tfoo\n    bar\n"))
-          bullet (:value (markdown/parse-containers adapter "-\tfoo\n    bar\n"))]
+    (let [ordered (:value (commonmark/parse-containers adapter "1.\tfoo\n    bar\n"))
+          bullet (:value (commonmark/parse-containers adapter "-\tfoo\n    bar\n"))]
       (is (= "foo\nbar" (:text (first (by-kind ordered :paragraph)))))
       (is (= "foo\nbar" (:text (first (by-kind bullet :paragraph))))))))
 
@@ -159,8 +159,8 @@
                  "| a    | b    |\n\n\n"
                  "# Next\n\n"
                  "After.\n")
-        containers (:value (markdown/parse-containers adapter doc))
-        headings (:value (markdown/extract-headings adapter doc))
+        containers (:value (commonmark/parse-containers adapter doc))
+        headings (:value (commonmark/extract-headings adapter doc))
         sections (by-kind containers :heading_section)
         codes (by-kind containers :fenced_code)
         tables (by-kind containers :table)]
@@ -178,9 +178,9 @@
   (let [doc-a "# Section\n\nBody text.\n\n# Next\n\nTail."
         doc-b "# Section\n\nBody text.\n\n\n   \n# Next\n\nTail.\n\n"
         doc-crlf "# Section\r\n\r\nBody text.\r\n\r\n# Next\r\n\r\nTail.\r\n"
-        sec-a (first (by-kind (:value (markdown/parse-containers adapter doc-a)) :heading_section))
-        sec-b (first (by-kind (:value (markdown/parse-containers adapter doc-b)) :heading_section))
-        sec-crlf (first (by-kind (:value (markdown/parse-containers adapter doc-crlf)) :heading_section))]
+        sec-a (first (by-kind (:value (commonmark/parse-containers adapter doc-a)) :heading_section))
+        sec-b (first (by-kind (:value (commonmark/parse-containers adapter doc-b)) :heading_section))
+        sec-crlf (first (by-kind (:value (commonmark/parse-containers adapter doc-crlf)) :heading_section))]
     (is (= "# Section\n\nBody text." (:text sec-a)))
     (is (= (:text sec-a) (:text sec-b)))
     (is (= "# Section\r\n\r\nBody text." (:text sec-crlf)))))
@@ -194,7 +194,7 @@
                  "| h1 | h2 |\n"
                  "| -- | -- |\n"
                  "| v1 | v2 |\n")
-        plain-res (markdown/render-plain-text adapter doc)]
+        plain-res (commonmark/render-plain-text adapter doc)]
     (is (result/ok? plain-res))
     (is (= (str "Intro em strong gone code link alt & line1 line2\nline3\n\n"
                 "rawkept\n\n"
@@ -203,13 +203,13 @@
 
 (deftest invalid-utf8-returns-structured-error-test
   (let [bad-bytes (byte-array [(unchecked-byte 0xFF) (unchecked-byte 0xFE)])
-        res (markdown/parse-containers adapter bad-bytes)]
+        res (commonmark/parse-containers adapter bad-bytes)]
     (is (result/err? res))
     (is (= :markdown/invalid-utf8 (-> res :errors first :code)))))
 
 (deftest ast-node-limit-enforced-test
   (let [tiny (commonmark/parser {:max-ast-nodes 2})
-        res (markdown/parse-containers tiny "# Title\n\nParagraph.\n")]
+        res (commonmark/parse-containers tiny "# Title\n\nParagraph.\n")]
     (is (result/err? res))
     (is (= :markdown/ast-too-large (-> res :errors first :code)))))
 
@@ -219,7 +219,7 @@
                  extra-blanks (gen/choose 1 5)]
                 (let [doc (str "# " title "\n\n" body (apply str (repeat extra-blanks "\n")) "# End\n\nBye.\n")
                       raw (.getBytes doc StandardCharsets/UTF_8)
-                      containers (:value (markdown/parse-containers adapter raw))
+                      containers (:value (commonmark/parse-containers adapter raw))
                       top-level (remove :nested? containers)]
                   (every? (fn [c]
                             (let [sliced (markdown/slice-bytes raw (:byte-start c) (:byte-end c))]

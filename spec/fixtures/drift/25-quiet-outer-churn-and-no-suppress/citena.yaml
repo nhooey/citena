@@ -1,4 +1,4 @@
 drift:
   fail_on:
-    - quote-drift
-    - ambient-update
+    - quote_drift
+    - ambient_update

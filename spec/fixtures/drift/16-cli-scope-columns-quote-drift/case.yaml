@@ -4,6 +4,6 @@ source_id: cli-features
 sources_dir: sources
 strict: false
 expected_exit: 1
-expected_drift_status: quote-drift
-expected_reason: quote-changed
+expected_drift_status: quote_drift
+expected_reason: quote_changed
 expected_rewrap_only: false

@@ -184,7 +184,7 @@
                         :hashes {:file_sha256 "a"}}
                        suppress-pol)))
       (is (result/ok? (policy/validate-citation-policy
-                       {:output_scope {:kind :json_pointer :pointer "/a"}
+                       {:output_scope {:kind :border_section :start "a" :end "b"}
                         :hashes {:file_sha256 "a"}}
                        suppress-pol)))
       (is (result/ok? (policy/validate-citation-policy
@@ -297,7 +297,7 @@
                         :span {:exact "x" :match_mode :rendered_text}}
                        pol)))
       (is (result/ok? (policy/validate-citation-policy
-                       {:output_scope {:kind :json_pointer :pointer "/a"}
+                       {:output_scope {:kind :border_section :start "a" :end "b"}
                         :hashes {:file_sha256 "sha256:aaa"}}
                        pol)))))
 
@@ -368,7 +368,7 @@
   (let [base-graph
         {:sources
          {"pub-git" {:witness {:witness_id "w-pub"
-                               :kind :git_span
+                               :kind :git_file
                                :repo "https://example.org/repo.git"
                                :rev "0123456789abcdef"
                                :path "docs/spec.md"}}
@@ -381,7 +381,7 @@
                                            :workflow "ci.yml"
                                            :commit "0123456789abcdef"}}}
           "exp-low" {:witness {:witness_id "w-exp-low"
-                               :kind :code_experiment
+                               :kind :experiment
                                :experiment_id "exp-1"
                                :observed_at "2026-12-20T00:00:00Z"
                                :attestation {:tier :local_claimed
@@ -397,7 +397,7 @@
                  {:config {:policy {:require_public true
                                     :min_attestation :ci_logged
                                     :forbid_unused_witnesses true}}
-                  :unused-witnesses [{:source_id "pub-git" :witness_id "w-pub" :kind :git_span}]
+                  :unused-witnesses [{:source_id "pub-git" :witness_id "w-pub" :kind :git_file}]
                   :strict? false})]
         (is (result/ok? res))
         (is (true? (:failed? (:value res))))
@@ -480,14 +480,14 @@
         (is (= :policy/invalid-finding (-> extra-key :errors first :code)))
         (is (= :policy/invalid-finding (-> non-seq :errors first :code)))))
 
-    (testing "custom :policy-checks returning zero findings cannot suppress quote-drift or graph errors"
+    (testing "custom :policy-checks returning zero findings cannot suppress quote_drift or graph errors"
       (let [doc "# Spec\n\nOriginal quote here.\n"
             c {:kind :paragraph :heading_path ["spec"] :index 0}
             s {:exact "Original quote" :match_mode :raw_markdown}
             h (:hashes (:value (anchor/resolve-anchor doc {:container c :span s})))
             proj {:sources {:schema_version 1
                             :sources {"g" {:witness {:witness_id "w-g"
-                                                     :kind :git_span
+                                                     :kind :git_file
                                                      :repo "https://example.org/r.git"
                                                      :rev "0123456789abcdef"
                                                      :path "spec.md"}}}}
@@ -504,7 +504,7 @@
         (is (result/ok? drifted))
         (is (false? (get-in drifted [:value :passed?])))
         (is (= 1 (get-in drifted [:value :exit_code])))
-        (is (some #{:quote-drift} (get-in drifted [:value :failures])))))
+        (is (some #{:quote_drift} (get-in drifted [:value :failures])))))
 
     (testing "closed PolicyConfig and PolicyFinding Malli schemas validate cleanly"
       (is (result/ok? (schema/validate :citena/PolicyConfig

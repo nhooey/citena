@@ -66,9 +66,9 @@
         (is (result/ok? store-res))
         (let [store (:source-store (:value store-res))]
           (testing "reads regular files and in-root symlinks"
-            (is (= "hello\n" (String. ^bytes (store "s" "docs/ok.md") "UTF-8")))
-            (is (= "hello\n" (String. ^bytes (store "s" "docs/internal-link.md") "UTF-8")))
-            (is (nil? (store "s" "docs/missing.md"))))
+            (is (= "hello\n" (String. ^bytes (store {:source-id "s" :path "docs/ok.md"}) "UTF-8")))
+            (is (= "hello\n" (String. ^bytes (store {:source-id "s" :path "docs/internal-link.md"}) "UTF-8")))
+            (is (nil? (store {:source-id "s" :path "docs/missing.md"}))))
 
           (testing "rejects traversal, absolute paths, NUL bytes, and escaping symlinks"
             (doseq [bad ["../secret.txt"
@@ -77,7 +77,7 @@
                          "escape-dir/nonexistent.md"
                          "docs/bad\u0000name.md"]]
               (let [caught (try
-                             (store "s" bad)
+                             (store {:source-id "s" :path bad})
                              nil
                              (catch clojure.lang.ExceptionInfo ex
                                (:citena/containment-error (ex-data ex))))]
@@ -161,7 +161,7 @@
                           "  guide:\n"
                           "    witness:\n"
                           "      witness_id: w-guide\n"
-                          "      kind: git_span\n"
+                          "      kind: git_file\n"
                           "      repo: https://example.org/org/repo.git\n"
                           "      rev: 0123456789abcdef\n"
                           "      path: guide.md\n"
@@ -217,14 +217,14 @@
           (is (= 0 (:exit non-strict)))
           (is (= 1 (:exit strict)))))
 
-      (testing "context-drift exits 0 non-strict and 1 under --strict"
+      (testing "context_drift exits 0 non-strict and 1 under --strict"
         (write-file! srcs "guide.md" rewrap-md)
         (let [non-strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--format" "json"])
               strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--strict" "--format" "json"])]
           (is (= 0 (:exit non-strict)))
           (is (= 1 (:exit strict)))))
 
-      (testing "quote-drift exits 1 and recover proposes candidates with exit 0"
+      (testing "quote_drift exits 1 and recover proposes candidates with exit 0"
         (write-file! srcs "guide.md" drift-md)
         (let [v-res (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs) "--format" "json"])
               r-res (cli/run-cli ["recover" "--project" proj "--source" (str "guide=" srcs) "--format" "json"])]
@@ -429,7 +429,7 @@
                               "  guide:\n"
                               "    witness:\n"
                               "      witness_id: w1\n"
-                              "      kind: git_span\n"
+                              "      kind: git_file\n"
                               "      repo: https://example.org/org/repo.git\n"
                               "      rev: 0123456789abcdef\n"
                               "      path: guide.md\n"
@@ -504,7 +504,7 @@
                           "  guide:\n"
                           "    witness:\n"
                           "      witness_id: w-guide\n"
-                          "      kind: git_span\n"
+                          "      kind: git_file\n"
                           "      repo: https://example.org/org/repo.git\n"
                           "      rev: 0123456789abcdef\n"
                           "      path: guide.md\n"
@@ -535,7 +535,7 @@
               s-help (cli/run-cli ["schema" "export" "--help"])]
           (is (= 0 (:exit v-help)))
           (is (string/includes? (:out v-help) "--config"))
-          (is (string/includes? (:out v-help) "--no-drift"))
+          (is (not (string/includes? (:out v-help) "--no-drift")))
           (is (string/includes? (:out v-help) "--graph-only"))
           (is (string/includes? (:out v-help) "--public-only"))
           (is (= 0 (:exit b-help)))
@@ -584,13 +584,13 @@
         (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs) "--no-strict"]))))
 
         (let [custom-cfg (write-file! proj "custom-config.yaml"
-                                      "drift:\n  strict: false\n  fail_on:\n    - ambient-update\n    - quote-drift\n")]
+                                      "drift:\n  strict: false\n  fail_on:\n    - ambient_update\n    - quote_drift\n")]
           (write-file! srcs "guide.md" ambient-md)
           (let [res (cli/run-cli ["verify" "--project" proj "--config" custom-cfg
                                   "--source" (str "guide=" srcs) "--format" "json"])
                 parsed (json/parse-string (:out res) true)]
             (is (= 1 (:exit res)))
-            (is (some #{"ambient-update"} (:failures parsed)))))
+            (is (some #{"ambient_update"} (:failures parsed)))))
 
         (testing "explicit missing --config fails closed with exit 2"
           (let [missing-res (cli/run-cli ["verify" "--project" proj "--config" (str proj "/missing.yaml")])]
@@ -644,7 +644,7 @@
           (is (= 2 (:exit empty-res)))
           (is (string/includes? (:err empty-res) "error [schema/invalid]")))
         (write-file! proj "watch.yaml"
-                     "- source_id: guide\n  patterns:\n    - 'docs/[unclosed.md'\n")
+                     "schema_version: 1\nwatch:\n  - source_id: guide\n    patterns:\n      - 'docs/[unclosed.md'\n")
         (let [bad-glob-human (cli/run-cli ["verify" "--project" proj])
               bad-glob-json (cli/run-cli ["verify" "--project" proj "--format" "json"])
               parsed-bad (json/parse-string (:out bad-glob-json) true)]
@@ -654,7 +654,7 @@
           (is (false? (:ok parsed-bad)))
           (is (= "watch/invalid-glob" (-> parsed-bad :errors first :code))))
         (.delete (io/file proj "watch.yaml"))
-        (let [scalar-watch (write-file! proj "scalar-watch.json" "\"not-an-array\"")
+        (let [scalar-watch (write-file! proj "scalar-watch.yaml" "\"not-an-array\"")
               scalar-res (cli/run-cli ["verify" "--project" proj "--watch" scalar-watch])]
           (is (= 2 (:exit scalar-res)))
           (is (string/includes? (:err scalar-res) "error [schema/invalid]"))))
@@ -690,7 +690,7 @@
             (finally
               (delete-tree! synth-dir)))))
 
-      (testing "--no-drift, --graph-only, --public-only, and unused witnesses on offline registries"
+      (testing "--graph-only, --public-only, and unused witnesses on offline registries"
         (let [reg-dir (temp-dir "citena-offline-reg-")]
           (try
             (write-file! reg-dir "sources.yaml"
@@ -710,28 +710,28 @@
                               "        - --version\n"))
             (write-file! reg-dir "citations.yaml"
                          "schema_version: 1\ncitations:\n  - source_id: web-spec\n    mode: cite\n")
-            (let [no-drift (cli/run-cli ["verify" "--project" reg-dir "--no-drift"])
+            (let [graph-only-human (cli/run-cli ["verify" "--project" reg-dir "--graph-only"])
                   graph-only (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--format" "json"])
-                  strict-unused (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--strict" "--format" "json"])
-                  pub-ok (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only"])]
-              (is (= 0 (:exit no-drift)))
-              (is (string/includes? (:out no-drift) "drift: skipped"))
-              (is (string/includes? (:out no-drift) "warnings: 1 unused witness(es): unused-cli"))
+                  strict-unused (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--strict" "--format" "json"])
+                  pub-ok (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--public-only"])]
+              (is (= 0 (:exit graph-only-human)))
+              (is (string/includes? (:out graph-only-human) "drift: skipped"))
+              (is (string/includes? (:out graph-only-human) "warnings: 1 unused witness(es): unused-cli"))
               (is (= 0 (:exit graph-only)))
               (is (true? (:drift_skipped? (json/parse-string (:out graph-only) true))))
               (is (= 1 (:exit strict-unused)))
               (is (some #{"unused-witnesses"} (:failures (json/parse-string (:out strict-unused) true))))
               (is (= 0 (:exit pub-ok))))
 
-            ;; watch.yaml gaps still run under --no-drift when --source is provided.
-            (let [watch-src (temp-dir "citena-watch-nodrift-")]
+            ;; watch.yaml gaps still run under --graph-only when --source is provided.
+            (let [watch-src (temp-dir "citena-watch-graphonly-")]
               (try
                 (write-file! watch-src "docs/new.md" "# New\n")
                 (write-file! reg-dir "watch.yaml"
-                             "watch:\n  - source_id: web-spec\n    patterns:\n      - 'docs/**/*.md'\n")
-                (let [w-res (cli/run-cli ["verify" "--project" reg-dir "--no-drift"
+                             "schema_version: 1\nwatch:\n  - source_id: web-spec\n    patterns:\n      - 'docs/**/*.md'\n")
+                (let [w-res (cli/run-cli ["verify" "--project" reg-dir "--graph-only"
                                           "--source" (str "web-spec=" watch-src) "--format" "json"])
-                      w-strict (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--strict"
+                      w-strict (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--strict"
                                              "--source" (str "web-spec=" watch-src) "--format" "json"])]
                   (is (= 0 (:exit w-res)))
                   (is (= 1 (get-in (json/parse-string (:out w-res) true) [:drift :summary :watch_gaps])))
@@ -741,10 +741,10 @@
                 (finally
                   (delete-tree! watch-src))))
 
-            ;; Dangling source_id still fails under --no-drift with qualified graph error keyword.
+            ;; Dangling source_id still fails under --graph-only with qualified graph error keyword.
             (write-file! reg-dir "citations.yaml"
                          "schema_version: 1\ncitations:\n  - source_id: missing-src\n    mode: cite\n")
-            (let [dangling (cli/run-cli ["verify" "--project" reg-dir "--no-drift"])]
+            (let [dangling (cli/run-cli ["verify" "--project" reg-dir "--graph-only"])]
               (is (= 1 (:exit dangling)))
               (is (string/includes? (:err dangling) "error [graph/dangling-source-id]")))
 
@@ -765,8 +765,8 @@
                               "      witness_id: w-local\n"
                               "      kind: local_file\n"
                               "      path: /secret/local.md\n"))
-            (let [pub-bad (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only"])
-                  pub-bad-json (cli/run-cli ["verify" "--project" reg-dir "--no-drift" "--public-only" "--format" "json"])
+            (let [pub-bad (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--public-only"])
+                  pub-bad-json (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--public-only" "--format" "json"])
                   parsed-pub (json/parse-string (:out pub-bad-json) true)
                   non-pub-findings (filterv #(= "policy/non-public-witness" (:code %))
                                             (:policy_findings parsed-pub))]
@@ -794,7 +794,7 @@
                                 "  git-guide:\n"
                                 "    witness:\n"
                                 "      witness_id: w-git\n"
-                                "      kind: git_span\n"
+                                "      kind: git_file\n"
                                 "      repo: https://example.org/r.git\n"
                                 "      rev: 0123456789abcdef\n"
                                 "      path: docs/guide.md\n"
@@ -848,7 +848,7 @@
 
               ;; Opting unanchored into drift.fail_on causes exit 1 and populates :failures.
               (write-file! mix-proj "citena.yaml"
-                           "drift:\n  fail_on:\n    - quote-drift\n    - unanchored\n")
+                           "drift:\n  fail_on:\n    - quote_drift\n    - unanchored\n")
               (let [fail-res (cli/run-cli ["verify" "--project" mix-proj
                                            "--source" (str "git-guide=" mix-srcs)
                                            "--format" "json"])
@@ -859,7 +859,7 @@
               (delete-tree! mix-proj)
               (delete-tree! mix-srcs)))))
 
-      (testing "vendored web_doc and local_cli snapshots enforce containment, limits, ambient-update, and snapshot-mismatch"
+      (testing "vendored web_doc and local_cli snapshots enforce containment, limits, ambient_update, and snapshot_mismatch"
         (let [snap-proj (temp-dir "citena-snap-proj-")
               snap-srcs (temp-dir "citena-snap-srcs-")
               outside (temp-dir "citena-snap-outside-")]
@@ -917,22 +917,22 @@
                                 "      container_exact_sha256: " (:container_exact_sha256 hashes) "\n"
                                 "      container_norm_sha256: " (:container_norm_sha256 hashes) "\n"
                                 "      quote_sha256: " (:quote_sha256 hashes) "\n"))
-              ;; Anchored web snapshot with outer chrome churn -> ambient-update, exit 0 even under --strict.
+              ;; Anchored web snapshot with outer chrome churn -> ambient_update, exit 0 even under --strict.
               (let [web-ok (cli/run-cli ["verify" "--project" snap-proj "--strict"
                                          "--source" (str "web-doc=" snap-srcs)
                                          "--source" (str "cli-out=" snap-srcs)
                                          "--format" "json"])
-                    ;; Unused cli-out would fail --strict; test drift --strict directly for ambient-update.
+                    ;; Unused cli-out would fail --strict; test drift --strict directly for ambient_update.
                     drift-ok (cli/run-cli ["drift" "--project" snap-proj "--strict"
                                            "--source" (str "web-doc=" snap-srcs)
                                            "--format" "json"])
                     drift-parsed (json/parse-string (:out drift-ok) true)]
                 (is (= 1 (:exit web-ok))) ;; unused-witnesses under --strict
                 (is (= 0 (:exit drift-ok)))
-                (is (= "ambient-update" (get-in drift-parsed [:results 0 :status])))
-                (is (= "ambient-edit" (get-in drift-parsed [:results 0 :reason]))))
+                (is (= "ambient_update" (get-in drift-parsed [:results 0 :status])))
+                (is (= "ambient_edit" (get-in drift-parsed [:results 0 :reason]))))
 
-              ;; Adding snapshot-only cli-out whose bytes diverged -> quote-drift / snapshot-mismatch, exit 1.
+              ;; Adding snapshot-only cli-out whose bytes diverged -> quote_drift / snapshot_mismatch, exit 1.
               (write-file! snap-proj "citations.yaml"
                            (str "schema_version: 1\n"
                                 "citations:\n"
@@ -959,9 +959,9 @@
                                            "--format" "json"])
                     parsed (json/parse-string (:out mismatch) true)]
                 (is (= 1 (:exit mismatch)))
-                (is (= "snapshot-mismatch" (get-in parsed [:drift :results 1 :reason]))))
+                (is (= "snapshot_mismatch" (get-in parsed [:drift :results 1 :reason]))))
 
-              ;; citena recover succeeds (exit 0) on a mixed project with anchored quote-drift + snapshot-mismatch,
+              ;; citena recover succeeds (exit 0) on a mixed project with anchored quote_drift + snapshot_mismatch,
               ;; and api/recover :all? true preserves unanchored reasons without :recovery/missing-pattern.
               (write-file! snap-srcs "web/page.md" "# Upstream\n\nStable revised line.\n")
               (let [rec-res (cli/run-cli ["recover" "--project" snap-proj
@@ -972,8 +972,8 @@
                     by-src (into {} (map (juxt :source_id identity)) (:proposals rec-parsed))]
                 (is (= 0 (:exit rec-res)) (:err rec-res))
                 (is (seq (get-in by-src ["web-doc" :candidates])))
-                (is (= "quote-drift" (get-in by-src ["cli-out" :status])))
-                (is (= "snapshot-mismatch" (get-in by-src ["cli-out" :reason])))
+                (is (= "quote_drift" (get-in by-src ["cli-out" :status])))
+                (is (= "snapshot_mismatch" (get-in by-src ["cli-out" :reason])))
                 (is (= [] (get-in by-src ["cli-out" :candidates]))))
 
               (let [all-proj {:sources {:schema_version 1
@@ -997,15 +997,15 @@
                     by-src (into {} (map (juxt :source_id identity)) (get-in all-res [:value :proposals]))]
                 (is (result/ok? all-res) (pr-str all-res))
                 (is (= :unanchored (get-in by-src ["unmounted-web" :status])))
-                (is (= :no-local-snapshot (get-in by-src ["unmounted-web" :reason])))
+                (is (= :no_local_snapshot (get-in by-src ["unmounted-web" :reason])))
                 (is (= [] (get-in by-src ["unmounted-web" :candidates])))
-                (is (= :quote-drift (get-in by-src ["unmounted-local" :status])))
-                (is (= :missing-file (get-in by-src ["unmounted-local" :reason])))
+                (is (= :quote_drift (get-in by-src ["unmounted-local" :status])))
+                (is (= :missing_file (get-in by-src ["unmounted-local" :reason])))
                 (is (= "[redacted-local-file]" (get-in by-src ["unmounted-local" :witness :path])))
                 (is (true? (get-in by-src ["unmounted-local" :witness :redacted])))
                 (is (not (string/includes? (pr-str all-res) "/secret/missing.md")))
                 (is (= :unanchored (get-in by-src ["mounted-unanchored" :status])))
-                (is (= :unanchored-witness (get-in by-src ["mounted-unanchored" :reason])))
+                (is (= :unanchored_witness (get-in by-src ["mounted-unanchored" :reason])))
                 (is (= [] (get-in by-src ["mounted-unanchored" :candidates]))))
 
               ;; Mounting --source for an unpathed web_doc witness cleanly stays :unanchored (exit 0)
@@ -1039,7 +1039,7 @@
                               nil)]
                 (is (= 0 (:exit unpathed-res)) (:err unpathed-res))
                 (is (= "unanchored" (get-in unpathed-parsed [:results 0 :status])))
-                (is (= "no-local-snapshot" (get-in unpathed-parsed [:results 0 :reason])))
+                (is (= "no_local_snapshot" (get-in unpathed-parsed [:results 0 :reason])))
                 (is (result/ok? nil-read))
                 (is (nil? (:value nil-read))))
 
@@ -1421,11 +1421,11 @@
                 (is (= 1 (get-in fd-json [:stats :files_parsed])))
                 (is (= 0 (get-in fd-json [:stats :short_circuited_file])))
                 (is (= 1 (get-in fd-json [:stats :full_span_evaluations])))
-                (is (= "quote-drift" (get-in fd-json [:results 0 :status])))
+                (is (= "quote_drift" (get-in fd-json [:results 0 :status])))
                 (is (= "span" (get-in fd-json [:results 0 :evaluated_to])))
                 (is (false? (get-in fd-json [:results 0 :short_circuited])))
                 (is (= 1 (:exit full-verify)))
-                (is (= "quote-drift" (get-in fv-json [:drift :results 0 :status])))))))
+                (is (= "quote_drift" (get-in fv-json [:drift :results 0 :status])))))))
 
         (testing "citena pin --sources --preview --format human succeeds when sources.yaml overrides static-file without outer_churn"
           (let [override-sources (str dir "/override-sources.yaml")]
@@ -1523,8 +1523,8 @@
             _ (write-file! dir "citena.yaml"
                            (str "drift:\n"
                                 "  fail_on:\n"
-                                "    - quote-drift\n"
-                                "    - ambient-update\n"))
+                                "    - quote_drift\n"
+                                "    - ambient_update\n"))
             _ (write-file! srcs "snapshots/limits.html" html-v1)
             cand-same (write-file! dir "cand-same.html" html-v1)
             cand-outer (write-file! dir "cand-outer.html" html-outer)
@@ -1587,22 +1587,22 @@
                   jd (json/parse-string (:out json-drift) true)]
               (is (= 0 (:exit quiet-drift)) (:err quiet-drift))
               (is (string/includes? (:out quiet-drift) "(suppressed-outer=1)"))
-              (is (not (string/includes? (:out quiet-drift) "[outer-churn-suppressed]")))
+              (is (not (string/includes? (:out quiet-drift) "[outer_churn_suppressed]")))
               (is (= 0 (:exit quiet-verify)) (:err quiet-verify))
               (is (string/includes? (:out quiet-verify) "(suppressed-outer=1)"))
-              (is (not (string/includes? (:out quiet-verify) "[outer-churn-suppressed]")))
+              (is (not (string/includes? (:out quiet-verify) "[outer_churn_suppressed]")))
               (is (= 0 (:exit shown-drift)) (:err shown-drift))
-              (is (string/includes? (:out shown-drift) "[outer-churn-suppressed]"))
+              (is (string/includes? (:out shown-drift) "[outer_churn_suppressed]"))
               (is (= 0 (:exit shown-verify)) (:err shown-verify))
-              (is (string/includes? (:out shown-verify) "[outer-churn-suppressed]"))
-              ;; --no-suppress disables outer_churn: suppress -> raw ambient-update fails because fail_on includes ambient-update.
+              (is (string/includes? (:out shown-verify) "[outer_churn_suppressed]"))
+              ;; --no-suppress disables outer_churn: suppress -> raw ambient_update fails because fail_on includes ambient_update.
               (is (= 1 (:exit no-sup-drift)))
-              (is (string/includes? (:out no-sup-drift) "ambient-update [ambient-edit]"))
+              (is (string/includes? (:out no-sup-drift) "ambient_update [ambient_edit]"))
               (is (not (string/includes? (:out no-sup-drift) "suppressed-outer=")))
               ;; JSON always carries full audit fields regardless of human verbosity.
               (is (= 0 (:exit json-drift)))
               (is (= 1 (get-in jd [:summary :suppressed_outer_churn])))
-              (is (= "outer-churn-suppressed" (get-in jd [:results 0 :reason])))
+              (is (= "outer_churn_suppressed" (get-in jd [:results 0 :reason])))
               (is (true? (get-in jd [:results 0 :outer_churn_suppressed])))
               (is (= 1 (get-in jd [:stats :files_parsed])))))
 
@@ -1636,20 +1636,21 @@
                                             "--candidate" cand-big])]
               (is (= 0 (:exit s-help)))
               (is (string/includes? (:out s-help) "check"))
+              (is (string/includes? (:out s-help) "capture"))
               (is (= 0 (:exit sc-help)))
               (is (string/includes? (:out sc-help) "--candidate"))
               (is (string/includes? (:out sc-help) "--kernel-only"))
               (is (= 0 (:exit r-id)) (:err r-id))
               (is (= "identical" (:verdict (json/parse-string (:out r-id) true))))
               (is (= 0 (:exit r-outer)) (:err r-outer))
-              (is (= "outer-churn-only" (:verdict (json/parse-string (:out r-outer) true))))
+              (is (= "outer_churn_only" (:verdict (json/parse-string (:out r-outer) true))))
               (is (= 1 (:exit r-inner)))
               (let [inner-json (json/parse-string (:out r-inner) true)]
-                (is (= "kernel-changed" (:verdict inner-json)))
+                (is (= "kernel_changed" (:verdict inner-json)))
                 (is (true? (:should_update inner-json)))
                 (is (= ["manifest#0"] (:affected_citation_ids inner-json))))
               (is (= 0 (:exit r-human)))
-              (is (string/includes? (:out r-human) "snapshot check: outer-churn-only"))
+              (is (string/includes? (:out r-human) "snapshot check: outer_churn_only"))
               (is (= 2 (:exit r-unknown)))
               (is (= 2 (:exit r-missing-cand)))
               (is (= 2 (:exit r-bad-utf8)))
@@ -1702,7 +1703,7 @@
                           "  guide:\n"
                           "    witness:\n"
                           "      witness_id: w-guide\n"
-                          "      kind: git_span\n"
+                          "      kind: git_file\n"
                           "      repo: https://example.org/org/repo.git\n"
                           "      rev: 0123456789abcdef\n"
                           "      path: docs/guide.md\n"
@@ -1799,3 +1800,40 @@
       (finally
         (delete-tree! empty-proj)
         (delete-tree! proj)))))
+
+(deftest cli-removed-flags-and-consolidated-commands-test
+  (testing "removed flags and top-level capture command fail closed with exit 2"
+    (doseq [[argv expected-code]
+            [[["verify" "--no-drift"] "cli/invalid-args"]
+             [["snapshot" "capture" "https://example.org/a" "--out-dir" "/tmp/x"] "cli/invalid-args"]
+             [["pin" "--url" "https://example.org/a" "--out-dir" "/tmp/x"] "cli/invalid-args"]
+             [["pin" "--file" "a.json" "--scope-pointer" "/a"] "cli/invalid-args"]
+             [["capture" "https://example.org/a" "--out" "/tmp/x"] "cli/unknown-subcommand"]]]
+      (let [res (cli/run-cli argv)]
+        (is (= 2 (:exit res)) (pr-str argv))
+        (is (string/includes? (:err res) (str "error [" expected-code "]")) (pr-str argv)))))
+
+  (testing "snapshot capture --help documents --out and omits removed flags"
+    (let [cap-help (cli/run-cli ["snapshot" "capture" "--help"])]
+      (is (= 0 (:exit cap-help)))
+      (is (string/includes? (:out cap-help) "--out"))
+      (is (not (string/includes? (:out cap-help) "--out-dir")))))
+
+  (testing "pin --json-pointer resolves json_pointer container cleanly"
+    (let [dir (temp-dir "citena-pin-json-ptr-")]
+      (try
+        (let [json-file (write-file! dir "data.json" "{\"service\":{\"limit\":\"200k\",\"b\":1,\"a\":2}}\n")
+              res (cli/run-cli ["pin"
+                                "--file" json-file
+                                "--source-id" "svc"
+                                "--json-pointer" "/service/limit"
+                                "--exact" "200k"
+                                "--match-mode" "rendered_text"
+                                "--format" "json"])
+              parsed (json/parse-string (:out res) true)]
+          (is (= 0 (:exit res)) (:err res))
+          (is (= {:kind "json_pointer" :pointer "/service/limit"}
+                 (get-in parsed [:citation :container])))
+          (is (= "fresh" (get-in parsed [:resolved :verified_status]))))
+        (finally
+          (delete-tree! dir))))))

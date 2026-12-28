@@ -4,5 +4,5 @@ source_id: web-spec
 sources_dir: sources
 strict: false
 expected_exit: 1
-expected_drift_status: quote-drift
-expected_reason: missing-span
+expected_drift_status: quote_drift
+expected_reason: missing_span

@@ -4,11 +4,11 @@
   files into canonical `citena` project inputs."
   (:require
    [cheshire.core :as json]
-   [citena.drift :as drift]
    [citena.ledger :as ledger]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.utf8 :as utf8]
+   [citena.watch :as watch]
    [citena.yaml :as yaml]
    [clojure.string :as string]
    [medley.core :as medley]))
@@ -44,96 +44,66 @@
                       "Raw file content must be a UTF-8 string or byte array"
                       path)))
 
-(defn parse-structured-file
-  "Parses a raw YAML or JSON file entry based on `rel-path` extension."
+(defn parse-yaml-file
+  "Decodes `content` as strict UTF-8 and parses it as YAML 1.2."
   [rel-path content]
   (result/bind
    (decode-file-content content [rel-path])
-   (fn [text]
-     (if (string/ends-with? (string/lower-case rel-path) ".json")
-       (parse-json-string text [rel-path])
-       (parse-yaml-string text [rel-path])))))
+   #(parse-yaml-string % [rel-path])))
 
-(defn- load-schema-artifact
-  [raw-project {:keys [text-key text-present-fn parser-fn map-keys schema-key path nil-value reject-nil-from-text?]
-                :or {text-present-fn contains?
-                     nil-value nil
-                     reject-nil-from-text? false}}]
-  (let [has-text? (text-present-fn raw-project text-key)
-        raw-res (if has-text?
-                  (parser-fn (get raw-project text-key) path)
-                  (result/ok (first (remove nil? (map #(get raw-project %) map-keys)))))]
-    (result/let-ok [raw raw-res]
-      (if (and (nil? raw) (not (and reject-nil-from-text? has-text?)))
-        (result/ok nil-value)
-        (let [decoded (schema/decode schema-key raw)]
-          (result/map-error-path (schema/validate schema-key decoded) path))))))
+(defn- validate-schema-artifact
+  [raw-project {:keys [map-key schema-key path nil-value]
+                :or {nil-value nil}}]
+  (let [raw (get raw-project map-key)]
+    (if (nil? raw)
+      (result/ok nil-value)
+      (let [decoded (schema/decode schema-key raw)]
+        (result/map-error-path (schema/validate schema-key decoded) path)))))
 
 (defn load-sources
-  "Loads and validates `:citena/SourcesCatalog` from `:sources-yaml` or `:sources`."
+  "Validates `:citena/SourcesCatalog` from `:sources` on `raw-project`."
   [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :sources-yaml
-                         :parser-fn parse-yaml-string
-                         :map-keys [:sources]
-                         :schema-key :citena/SourcesCatalog
-                         :path [:sources]}))
+  (validate-schema-artifact raw-project
+                            {:map-key :sources
+                             :schema-key :citena/SourcesCatalog
+                             :path [:sources]}))
 
 (defn load-citations-manifest
-  "Loads and validates `:citena/CitationsManifest` from `:citations-yaml` or `:citations`."
+  "Validates `:citena/CitationsManifest` from `:citations` on `raw-project`."
   [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :citations-yaml
-                         :parser-fn parse-yaml-string
-                         :map-keys [:citations]
-                         :schema-key :citena/CitationsManifest
-                         :path [:citations]}))
+  (validate-schema-artifact raw-project
+                            {:map-key :citations
+                             :schema-key :citena/CitationsManifest
+                             :path [:citations]}))
 
 (defn load-ledgers
-  "Loads and validates observation ledgers from `:ledgers-yaml`, `:ledgers`, or `:ledger`."
+  "Validates observation ledgers from `:ledgers` on `raw-project`."
   [raw-project opts]
   (let [ledger-detail-schemas (:ledger-detail-schemas opts)
         registry (or (:registry opts) (schema/base-registry))
         as-of (:as-of opts)
-        raw-entries (cond
-                      (seq (:ledgers-yaml raw-project))
-                      (map-indexed (fn [i s]
-                                     (parse-yaml-string s [:ledgers i]))
-                                   (:ledgers-yaml raw-project))
-
-                      (vector? (:ledgers raw-project))
-                      (map result/ok (:ledgers raw-project))
-
-                      (some? (:ledger raw-project))
-                      [(result/ok (:ledger raw-project))]
-
-                      :else
+        raw-entries (if (vector? (:ledgers raw-project))
+                      (:ledgers raw-project)
                       [])]
     (result/collect
      (map-indexed
-      (fn [idx res]
-        (result/bind
-         res
-         (fn [raw]
-           (let [decoded (schema/decode :citena/Ledger raw {:registry registry})]
-             (result/map-error-path
-              (ledger/validate-ledger decoded
-                                      {:ledger-detail-schemas ledger-detail-schemas
-                                       :registry registry
-                                       :as-of as-of})
-              [:ledgers idx])))))
+      (fn [idx raw]
+        (let [decoded (schema/decode :citena/Ledger raw {:registry registry})]
+          (result/map-error-path
+           (ledger/validate-ledger decoded
+                                   {:ledger-detail-schemas ledger-detail-schemas
+                                    :registry registry
+                                    :as-of as-of})
+           [:ledgers idx])))
       raw-entries))))
 
 (defn load-synth-lock
-  "Loads and validates `:citena/SynthLock` from `:synth-lock-json`, `:synth-lock`, or `:synth_lock`."
+  "Validates `:citena/SynthLock` from `:synth-lock` on `raw-project`."
   [raw-project]
-  (load-schema-artifact raw-project
-                        {:text-key :synth-lock-json
-                         :text-present-fn #(some? (get %1 %2))
-                         :parser-fn parse-json-string
-                         :map-keys [:synth-lock :synth_lock]
-                         :schema-key :citena/SynthLock
-                         :path [:synth-lock]}))
+  (validate-schema-artifact raw-project
+                            {:map-key :synth-lock
+                             :schema-key :citena/SynthLock
+                             :path [:synth-lock]}))
 
 (defn- validate-watch-globs
   [entries]
@@ -141,7 +111,7 @@
                    (mapcat (fn [[entry-idx entry]]
                              (keep-indexed
                               (fn [pat-idx pat]
-                                (first (result/errors-at (drift/validate-glob-pattern pat)
+                                (first (result/errors-at (watch/validate-glob-pattern pat)
                                                          [:watch entry-idx :patterns pat-idx])))
                               (:patterns entry))))
                    (map-indexed vector entries))]
@@ -150,18 +120,15 @@
       (result/ok entries))))
 
 (defn load-watch
-  "Loads and validates `:citena/WatchDocument` and its glob patterns from
-  `:watch-yaml` or `:watch`."
+  "Validates `:citena/WatchDocument` and its glob patterns from `:watch` on
+  `raw-project`."
   [raw-project]
-  (result/let-ok [valid (load-schema-artifact raw-project
-                                              {:text-key :watch-yaml
-                                               :parser-fn parse-yaml-string
-                                               :map-keys [:watch]
-                                               :schema-key :citena/WatchDocument
-                                               :path [:watch]
-                                               :nil-value []
-                                               :reject-nil-from-text? true})]
-    (validate-watch-globs (if (map? valid) (:watch valid) valid))))
+  (result/let-ok [valid (validate-schema-artifact raw-project
+                                                  {:map-key :watch
+                                                   :schema-key :citena/WatchDocument
+                                                   :path [:watch]
+                                                   :nil-value {:schema_version 1 :watch []}})]
+    (validate-watch-globs (:watch valid))))
 
 (defn find-first-file
   "Returns `[rel-path content]` for the first matching candidate path in `raw-files`."
@@ -173,41 +140,46 @@
 
 (defn- collect-ledger-files
   [raw-files]
-  (let [top (keep (fn [rel]
-                    (when (contains? raw-files rel)
-                      [rel (get raw-files rel)]))
-                  ["ledger.yaml" "ledger.yml" "ledger.json"])
+  (let [top (when (contains? raw-files "ledger.yaml")
+              [["ledger.yaml" (get raw-files "ledger.yaml")]])
         nested (->> raw-files
                     (filter (fn [[k _]]
                               (and (string? k)
                                    (string/starts-with? k "ledgers/")
-                                   (or (string/ends-with? k ".yaml")
-                                       (string/ends-with? k ".yml")
-                                       (string/ends-with? k ".json")))))
+                                   (string/ends-with? k ".yaml"))))
                     (sort-by key))]
     (vec (concat top nested))))
 
 (defn lower-project-files
-  "Lowers standalone manifest files (`sources.*`, `citations.*`, `watch.*`,
-  `ledger.*`, `ledgers/*`) from an in-memory `raw-files` map into canonical
-  `citena` project inputs `{:sources :citations :ledgers :watch}`."
+  "Lowers standalone YAML 1.2 manifest files (`sources.yaml`, `citations.yaml`,
+  `watch.yaml`, `ledger.yaml`, `ledgers/*.yaml`) from an in-memory `raw-files`
+  map into canonical `citena` project inputs `{:sources :citations :ledgers :watch}`."
   ([raw-files]
    (lower-project-files raw-files {}))
   ([raw-files opts]
    (if-not (map? raw-files)
      (result/err :frontend/invalid-raw-files "raw-files must be a map of {relative-path content}")
-     (let [[src-path src-raw] (find-first-file raw-files ["sources.yaml" "sources.yml" "sources.json"])
-           [cit-path cit-raw] (find-first-file raw-files ["citations.yaml" "citations.yml" "citations.json"])
-           [watch-path watch-raw] (find-first-file raw-files ["watch.yaml" "watch.yml" "watch.json"])
+     (let [[src-path src-raw] (find-first-file raw-files ["sources.yaml"])
+           [cit-path cit-raw] (find-first-file raw-files ["citations.yaml"])
+           [watch-path watch-raw] (find-first-file raw-files ["watch.yaml"])
            ledger-entries (collect-ledger-files raw-files)]
        (result/let-ok [[parsed-src parsed-cit parsed-watch parsed-ledgers]
                        (result/collect
-                        [(if src-path (parse-structured-file src-path src-raw) (result/ok nil))
-                         (if cit-path (parse-structured-file cit-path cit-raw) (result/ok nil))
-                         (if watch-path (parse-structured-file watch-path watch-raw) (result/ok nil))
+                        [(if src-path (parse-yaml-file src-path src-raw) (result/ok nil))
+                         (if cit-path (parse-yaml-file cit-path cit-raw) (result/ok nil))
+                         (if watch-path
+                           (result/bind
+                            (parse-yaml-file watch-path watch-raw)
+                            (fn [v]
+                              (if (nil? v)
+                                (result/err :schema/invalid
+                                            "watch.yaml must contain a mapping with schema_version and watch"
+                                            [:watch])
+                                (result/ok v))))
+                           (result/ok nil))
                          (result/collect
                           (map (fn [[lp lraw]]
-                                 (parse-structured-file lp lraw))
+                                 (parse-yaml-file lp lraw))
                                ledger-entries))])
                        [valid-src valid-cit valid-watch valid-ledgers]
                        (result/collect
@@ -219,7 +191,7 @@
           (medley/assoc-some {}
                              :sources valid-src
                              :citations valid-cit
-                             :watch (when (seq valid-watch) valid-watch)
+                             :watch (when (seq valid-watch) {:schema_version 1 :watch valid-watch})
                              :ledgers (when (seq valid-ledgers) valid-ledgers))))))))
 
 (defrecord ManifestsFrontend [])

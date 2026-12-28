@@ -3,7 +3,7 @@ sources:
   exp-local:
     witness:
       witness_id: w-exp-local
-      kind: code_experiment
+      kind: experiment
       experiment_id: exp-1
       observed_at: "2026-12-20T00:00:00Z"
       attestation:

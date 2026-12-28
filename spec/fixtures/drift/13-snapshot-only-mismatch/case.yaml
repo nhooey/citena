@@ -4,5 +4,5 @@ source_id: cli-out
 sources_dir: sources
 strict: false
 expected_exit: 1
-expected_drift_status: quote-drift
-expected_reason: snapshot-mismatch
+expected_drift_status: quote_drift
+expected_reason: snapshot_mismatch

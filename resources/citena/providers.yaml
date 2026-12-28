@@ -2,20 +2,13 @@
 # Sparse user and project overrides merge recursively by provider ID.
 schema_version: 1
 providers:
-  git_blob:
-    witness_kind: git_blob
+  git_file:
+    witness_kind: git_file
     format: markdown
     projection:
       kind: raw
     presentation_url_template: "https://github.com/{repo}/blob/{rev}/{path}"
-    description: Canonical Git blob file at a pinned revision
-  git_span:
-    witness_kind: git_span
-    format: markdown
-    projection:
-      kind: raw
-    presentation_url_template: "https://github.com/{repo}/blob/{rev}/{path}"
-    description: Canonical Git checkout file at a pinned revision
+    description: Canonical Git file at a pinned revision
   github_issue:
     witness_kind: github_issue
     format: json
@@ -55,19 +48,6 @@ providers:
       - workflow
       - commit
     description: Canonical CI workflow run metadata JSON payload
-  code_experiment:
-    witness_kind: code_experiment
-    format: json
-    projection:
-      kind: json_pointer
-      pointer: ""
-    attestation_fields:
-      - repo
-      - rev
-      - env_lock_sha256
-      - command
-      - stdout_sha256
-    description: Execution-backed code experiment artifact with optional code_ref
   web_doc:
     witness_kind: web_doc
     format: html

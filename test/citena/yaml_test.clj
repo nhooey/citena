@@ -86,20 +86,20 @@
       (is (= "https://json-schema.org/draft/2020-12/schema"
              (get-in (:value base-res) [:schema :draft])))
       (let [merged (defaults/resolve-config {:anchor {:match_mode "rendered_text"}
-                                             :drift {:fail_on ["context-drift"]}})]
+                                             :drift {:fail_on ["context_drift"]}})]
         (is (result/ok? merged))
         (is (= "rendered_text" (get-in (:value merged) [:anchor :match_mode])))
         (is (= 0 (get-in (:value merged) [:anchor :max_aliases])))
-        (is (= ["context-drift"] (get-in (:value merged) [:drift :fail_on]))))))
+        (is (= ["context_drift"] (get-in (:value merged) [:drift :fail_on]))))))
 
   (testing "accepts string-keyed YAML overrides and fails closed on unknown or malformed config keys"
     (let [ok-res (defaults/resolve-config {"drift" {"strict" false
-                                                    "fail_on" ["ambient-update" "quote-drift"]}
+                                                    "fail_on" ["ambient_update" "quote_drift"]}
                                            "privacy" {"show_private" true}})
           unknown-sec (defaults/resolve-config {"bogus" {"x" 1}})
           unknown-field (defaults/resolve-config {"drift" {"strcit" false}})
           bad-type (defaults/resolve-config {"drift" {"strict" "yes"}})
-          bad-fail-on (defaults/resolve-config {"drift" {"fail_on" ["quote_drift"]}})
+          bad-fail-on (defaults/resolve-config {"drift" {"fail_on" ["invalid_status"]}})
           non-map (defaults/resolve-config ["not-a-map"])]
       (is (result/ok? ok-res))
       (is (false? (get-in (:value ok-res) [:drift :strict])))

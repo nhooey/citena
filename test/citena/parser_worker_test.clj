@@ -113,7 +113,7 @@
                 (is (result/ok? rust-v))
                 (is (= (get-in jvm-v [:value :drift :results 0 :status])
                        (get-in rust-v [:value :drift :results 0 :status])
-                       :ambient-update)))))
+                       :ambient_update)))))
 
           (testing "60+ sequential documents execute on a single persistent worker with zero respawns"
             (let [before-spawns (:spawns (parser-worker/worker-stats rust-md))]

@@ -7,25 +7,25 @@ routes:
       - https
     host: github.com
     path: /{owner}/{repo}/blob/{ref}/{*path}
-    provider: git_blob
-    witness_kind: git_blob
+    provider: git_file
+    witness_kind: git_file
     target:
       repo: "https://github.com/{owner}/{repo}.git"
       ref: "{ref}"
       path: "{path}"
-    description: GitHub rendered blob URL projected to canonical git_blob
+    description: GitHub rendered blob URL projected to canonical git_file
   github-raw:
     schemes:
       - https
     host: raw.githubusercontent.com
     path: /{owner}/{repo}/{ref}/{*path}
-    provider: git_blob
-    witness_kind: git_blob
+    provider: git_file
+    witness_kind: git_file
     target:
       repo: "https://github.com/{owner}/{repo}.git"
       ref: "{ref}"
       path: "{path}"
-    description: GitHub raw file URL projected to canonical git_blob
+    description: GitHub raw file URL projected to canonical git_file
   github-issue:
     schemes:
       - https

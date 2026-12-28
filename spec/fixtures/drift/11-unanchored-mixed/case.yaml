@@ -10,8 +10,8 @@ expected_results:
     reason: unchanged
     failed: false
   - status: unanchored
-    reason: no-local-snapshot
+    reason: no_local_snapshot
     failed: false
   - status: unanchored
-    reason: unanchored-witness
+    reason: unanchored_witness
     failed: false

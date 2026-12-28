@@ -18,7 +18,6 @@
    [citena.graph :as graph]
    [citena.ir :as ir]
    [citena.ledger :as ledger]
-   [citena.markdown.commonmark :as commonmark]
    [citena.parser :as parser]
    [citena.pin :as pin]
    [citena.policy :as policy]
@@ -29,24 +28,14 @@
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
    [citena.synth :as synth]
-   [medley.core :as medley])
-  (:import
-   (clojure.lang RestFn)
-   (java.lang.reflect Method)))
+   [medley.core :as medley]))
 
 (def ^:private ir-citation-only-keys
-  [:id :citation_id :quote])
+  [:id :pinned_text])
 
 (defn- resolve-parsers
   [opts]
   (parser/resolve-parsers opts))
-
-(defn- resolve-parser
-  [opts]
-  (or (:markdown-adapter opts)
-      (:parser opts)
-      (get-in opts [:parsers :markdown])
-      (commonmark/parser)))
 
 (defn- resolve-show-private
   [config opts]
@@ -71,37 +60,18 @@
   [opts]
   (or (:registry opts) (schema/base-registry)))
 
-(defn- fn-accepts-3-args?
-  [f]
-  (or (and (instance? RestFn f)
-           (<= (.getRequiredArity ^RestFn f) 3))
-      (boolean (some (fn [^Method m]
-                       (and (= "invoke" (.getName m))
-                            (== 3 (.getParameterCount m))))
-                     (.getDeclaredMethods (class f))))))
-
 (defn- adapt-source-store
-  "Adapts an in-memory map `{source-id {rel-path bytes-or-str}}`, a 2-arg
-  `(fn [source-id rel-path] bytes-or-nil)`, or a 3-arg
-  `(fn [source-id rel-path overlay] bytes-or-nil)` into the 3-arg store
-  signature expected by `citena.drift`."
+  "Adapts an in-memory nested map `{source-id {rel-path bytes-or-str}}` or a
+  1-arg request-map function `(fn [{:keys [source-id path overlay]}] bytes-or-nil)`
+  into the canonical 1-arg store function."
   [store]
   (cond
     (nil? store) nil
 
     (map? store)
-    (fn [source-id rel-path _overlay]
-      (let [by-source (get store source-id)]
-        (cond
-          (and (map? by-source) (some? rel-path)) (get by-source rel-path)
-          (contains? store [source-id rel-path]) (get store [source-id rel-path])
-          :else nil)))
-
-    (ifn? store)
-    (if (fn-accepts-3-args? store)
-      store
-      (fn [source-id rel-path _overlay]
-        (store source-id rel-path)))
+    (fn [{:keys [source-id path]}]
+      (when (some? path)
+        (get-in store [source-id path])))
 
     :else store))
 
@@ -129,17 +99,11 @@
 
 (defn- load-ir-document
   [raw-project {:keys [leaf-handlers extension-keys known-refs] :as opts}]
-  (let [parser (resolve-parser opts)
-        lower-opts {:leaf-handlers leaf-handlers
+  (let [lower-opts {:leaf-handlers leaf-handlers
                     :extension-keys extension-keys
                     :known-refs known-refs
-                    :parser parser}]
+                    :parsers (resolve-parsers opts)}]
     (cond
-      (some? (:document-yaml raw-project))
-      (result/map-error-path
-       (yaml-tree/parse-string (:document-yaml raw-project) lower-opts)
-       [:document])
-
       (some? (:ir raw-project))
       (result/map-error-path
        (result/bind
@@ -208,13 +172,11 @@
         (medley/assoc-some :verification_status (:verification_status manifest)))))
 
 (defn- build-project-graph
-  [raw-project config sources-catalog manifest ir-doc synth-lock]
-  (let [works (merge (or (:works raw-project) {})
-                     (or (:works sources-catalog) {}))
+  [_raw-project config sources-catalog manifest ir-doc synth-lock]
+  (let [works (or (:works sources-catalog) {})
         profiles (or (:profiles sources-catalog) {})
         base-profiles (get-in config [:drift :profiles])
         sources (or (:sources sources-catalog) {})
-        witnesses (or (:witnesses raw-project) {})
         ir-nodes (when ir-doc
                    (into {}
                          (map (fn [{:keys [node]}]
@@ -236,7 +198,6 @@
                 :base-profiles base-profiles
                 :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                 :sources sources
-                :witnesses witnesses
                 :nodes nodes}
          (seq locks) (assoc :synthesis_locks locks))))))
 
@@ -251,20 +212,31 @@
                   (mapcat (fn [{:keys [node]}]
                             (map-indexed
                              (fn [idx c]
-                               (let [cid (or (:citation_id c)
-                                             (:id c)
+                               (let [cid (or (:id c)
                                              (str (:id node) "#" idx))]
                                  (cond-> (assoc c :citation_id cid)
                                    (nil? (:disposition c))
-                                   (assoc :disposition (or (:disposition node) :included))
-                                   (and (nil? (:pinned_text c)) (some? (:quote c)))
-                                   (assoc :pinned_text (:quote c)))))
+                                   (assoc :disposition (or (:disposition node) :included)))))
                              (or (:citations node) [])))
                           (ir/flatten-nodes ir-doc)))]
     (vec (concat from-manifest from-ir))))
 
 (def ^:private frontend-output-keys
-  [:works :sources :witnesses :citations :ir :ledgers :watch])
+  [:sources :citations :ir :ledgers :watch])
+
+(defn- parse-raw-synth-lock
+  [raw-files raw-project]
+  (cond
+    (some? (:synth-lock raw-project))
+    (result/ok (:synth-lock raw-project))
+
+    (and (map? raw-files) (contains? raw-files "synth.lock.json"))
+    (result/bind
+     (manifests/decode-file-content (get raw-files "synth.lock.json") [:synth-lock])
+     #(manifests/parse-json-string % [:synth-lock]))
+
+    :else
+    (result/ok nil)))
 
 (defn- resolve-frontend-input
   [raw-project config opts]
@@ -272,24 +244,25 @@
         requested-fe (or (:frontend opts) (:frontend raw-project))]
     (cond
       (some? raw-files)
-      (result/map-ok
-       (frontend/lower-raw-files
-        raw-files
-        (medley/assoc-some {:config config
-                            :parsers (resolve-parsers opts)
-                            :parser (resolve-parser opts)
-                            :registry (resolve-registry opts)}
-                           :frontend requested-fe
-                           :frontends (:frontends opts)
-                           :leaf-handlers (:leaf-handlers opts)
-                           :extension-keys (:extension-keys opts)
-                           :known-refs (:known-refs opts)
-                           :ledger-detail-schemas (:ledger-detail-schemas opts)
-                           :as-of (:as-of opts)))
-       (fn [{:keys [frontend-id lowered]}]
+      (result/let-ok [{:keys [frontend-id lowered]}
+                      (frontend/lower-raw-files
+                       raw-files
+                       (medley/assoc-some {:config config
+                                           :parsers (resolve-parsers opts)
+                                           :registry (resolve-registry opts)}
+                                          :frontend requested-fe
+                                          :frontends (:frontends opts)
+                                          :leaf-handlers (:leaf-handlers opts)
+                                          :extension-keys (:extension-keys opts)
+                                          :known-refs (:known-refs opts)
+                                          :ledger-detail-schemas (:ledger-detail-schemas opts)
+                                          :as-of (:as-of opts)))
+                      parsed-lock (parse-raw-synth-lock raw-files raw-project)]
+        (result/ok
          {:frontend-id frontend-id
-          :project (merge (select-keys lowered frontend-output-keys)
-                          (select-keys raw-project [:defaults :synth-lock :synth_lock :synth-lock-json]))}))
+          :project (cond-> (merge (select-keys lowered frontend-output-keys)
+                                  (select-keys raw-project [:defaults]))
+                     (some? parsed-lock) (assoc :synth-lock parsed-lock))}))
 
       (some? requested-fe)
       (result/map-ok
@@ -297,7 +270,7 @@
        (fn [fe]
          (let [fid (frontend/frontend-id fe)
                proj (if (= :manifests fid)
-                      (dissoc raw-project :document :document-yaml :ir)
+                      (dissoc raw-project :document :ir)
                       raw-project)]
            {:frontend-id fid
             :project proj})))
@@ -314,13 +287,12 @@
   - `:defaults` — sparse project-level config overrides merged over shipped defaults.
   - `:raw-files` — in-memory `{relative-path utf8-string-or-bytes}` lowered through `citena.frontend`.
   - `:frontend` — optional `citena.frontend/Frontend` instance or registered keyword id.
-  - `:sources` / `:sources-yaml` — `sources.yaml` catalog.
-  - `:citations` / `:citations-yaml` — standalone `citations.yaml` manifest.
-  - `:document` / `:document-yaml` / `:ir` — Hybrid B tree or canonical IR document.
-  - `:ledger` / `:ledgers` / `:ledgers-yaml` — observation ledger(s).
-  - `:synth-lock` / `:synth-lock-json` — committed `synth.lock.json` lockfile.
-  - `:watch` — watch-gap rule entries.
-  - `:works` / `:witnesses` — optional top-level graph entries.
+  - `:sources` — parsed `sources.yaml` catalog map.
+  - `:citations` — parsed standalone `citations.yaml` manifest map.
+  - `:document` / `:ir` — parsed Hybrid B tree or canonical IR document map.
+  - `:ledgers` — vector of parsed observation ledger maps.
+  - `:synth-lock` — parsed `synth.lock.json` lockfile map.
+  - `:watch` — parsed `watch.yaml` document map (`{:schema_version 1 :watch [...]}`).
 
   Returns a `citena.result` envelope."
   ([raw-project]
@@ -404,9 +376,8 @@
                                            :ir (:ir project)
                                            :ledgers (when (seq (:ledgers project)) (:ledgers project))
                                            :synth-lock (:synth-lock project)
-                                           :watch (when (seq (:watch project)) (:watch project))
-                                           :works (when (seq (:works project)) (:works project))
-                                           :witnesses (when (seq (:witnesses project)) (:witnesses project)))
+                                           :watch (when (seq (:watch project))
+                                                    {:schema_version 1 :watch (:watch project)}))
                         project)
                       project)
                     opts))))
@@ -419,7 +390,7 @@
 (defn- eval-project-drift
   [proj opts {:keys [citations source-store strict? watch-gaps? show-private no-suppress?]}]
   (let [config (:config proj)
-        fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote-drift]))
+        fail-on (or (:fail-on opts) (get-in config [:drift :fail_on] [:quote_drift]))
         eff-watch-gaps? (if (some? watch-gaps?)
                           watch-gaps?
                           (if (contains? opts :watch-gaps?)
@@ -452,11 +423,11 @@
    :outputs {}
    :summary {:total 0
              :fresh 0
-             :stale-inputs 0
-             :stale-prompt 0
-             :stale-config 0
-             :missing-lock 0
-             :corrupt-output 0}})
+             :stale_inputs 0
+             :stale_prompt 0
+             :stale_config 0
+             :missing_lock 0
+             :corrupt_output 0}})
 
 (defn- empty-project-context
   [proj ledger-results]
@@ -519,7 +490,7 @@
              selected (->> (map vector (:all-citations proj) (:results drift-report))
                            (filter (fn [[cit item]]
                                      (and (or include-all?
-                                              (= :quote-drift (:status item)))
+                                              (= :quote_drift (:status item)))
                                           (or (nil? target-source)
                                               (= target-source (:source_id cit)))
                                           (or (nil? target-citation)
@@ -543,7 +514,9 @@
                          (result/ok (empty-proposal cit item nil (:reason item)))
                          (let [overlay (:value overlay-res)
                                raw-source (when store
-                                            (store (:source_id overlay) (:path overlay) overlay))
+                                            (store {:source-id (:source_id overlay)
+                                                    :path (:path overlay)
+                                                    :overlay overlay}))
                                span (:span overlay)
                                has-pattern? (boolean (or (seq (:pinned_text cit))
                                                          (seq (:exact span))
@@ -551,7 +524,7 @@
                                                               (seq (:end span)))))]
                            (cond
                              (nil? raw-source)
-                             (result/ok (empty-proposal cit item overlay :missing-file))
+                             (result/ok (empty-proposal cit item overlay :missing_file))
 
                              (not has-pattern?)
                              (result/ok (empty-proposal cit item overlay (:reason item)))
@@ -626,7 +599,9 @@
                         (if (result/err? overlay-res)
                           (result/ok excerpts)
                           (let [overlay (:value overlay-res)
-                                raw (store (:source_id overlay) (:path overlay) overlay)]
+                                raw (store {:source-id (:source_id overlay)
+                                            :path (:path overlay)
+                                            :overlay overlay})]
                             (if (or (nil? raw)
                                     (and (nil? (:span overlay))
                                          (nil? (:output_scope overlay))))
@@ -671,7 +646,6 @@
    (if (nil? (:ir proj))
      (result/err :api/missing-ir "Project has no :ir or :document to compose")
      (let [config (:config proj)
-           parser (resolve-parser opts)
            parsers (resolve-parsers opts)
            store (adapt-source-store (:source-store opts))
            show-private (resolve-show-private config opts)]
@@ -689,7 +663,7 @@
                                         :synth-outputs {}
                                         :require-synth? false
                                         :show-private show-private
-                                        :parser parser}]
+                                        :parsers parsers}]
                        pass1 (compose/assemble (:ir proj) base-opts)
                        synth-res (synth/verify-lock (:synth_nodes pass1)
                                                     (:synth-lock proj)
@@ -747,7 +721,7 @@
                                                                true)
                                            :projectors (or (:projectors opts) [])
                                            :show-private show-private
-                                           :parser (resolve-parser opts)}
+                                           :parsers (resolve-parsers opts)}
                                           :rationale-path (:rationale-path opts)
                                           :provenance-path (:provenance-path opts))
              has-ir? (some? (:ir proj))]
@@ -819,7 +793,7 @@
         (and strict? (pos? (:inconclusive summary 0))))))
 
 (def ^:private drift-failure-status-order
-  [:quote-drift :context-drift :ambient-update :unanchored :fresh])
+  [:quote_drift :context_drift :ambient_update :unanchored :fresh])
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
@@ -828,7 +802,7 @@
   `:as-of` injection and universal `citena.privacy` redaction.
 
   Options:
-  - `:strict?` — escalate `context-drift`, `:watch` gaps, `inconclusive` ledger rows, and `:warning` policy findings (including unused witnesses) to failure.
+  - `:strict?` — escalate `context_drift`, `:watch` gaps, `inconclusive` ledger rows, and `:warning` policy findings (including unused witnesses) to failure.
   - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, synth, unused-witness, ledger, and policy checks active.
   - `:public-only?` — enable the built-in `require_public` policy gate rejecting `local_file` and non-public (`private: true`, `copyrighted: true`, or non-`public` `:visibility`) witnesses with `:policy/non-public-witness` findings.
   - `:policy-checks` — optional sequence of pure check functions `(fn [graph drift-report ledger-report opts] -> [{:code :severity :message :path}])`."

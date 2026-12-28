@@ -101,8 +101,8 @@ nodes:
       (is (= :manifests (frontend/frontend-id (:manifests reg))))))
 
   (testing ":yaml-tree frontend lowers raw-files equivalently to direct api/load-project"
-    (let [direct-build (api/build {:sources-yaml sample-sources-yaml
-                                   :document-yaml sample-document-yaml})
+    (let [direct-build (api/build {:sources (:value (yaml/parse-string sample-sources-yaml))
+                                   :document (:value (yaml/parse-string sample-document-yaml))})
           fe-build (api/build {:raw-files {"sources.yaml" sample-sources-yaml
                                            "document.yaml" sample-document-yaml}}
                               {:frontend :yaml-tree})]

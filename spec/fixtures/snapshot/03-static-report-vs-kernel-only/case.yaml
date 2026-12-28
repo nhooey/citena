@@ -4,7 +4,7 @@ source_id: web-static
 sources_dir: sources
 candidate: candidate.html
 expected_exit: 1
-expected_verdict: outer-churn-only
+expected_verdict: outer_churn_only
 expected_raw_changed: true
 expected_kernel_changed: false
 expected_should_update: true

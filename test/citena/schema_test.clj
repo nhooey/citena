@@ -40,7 +40,7 @@
 
 (deftest witness-variants-and-closed-maps-test
   (let [variants [{:witness_id "w-git"
-                   :kind :git_span
+                   :kind :git_file
                    :work_id "wk-1"
                    :repo "https://example.org/org/repo.git"
                    :rev "0123456789abcdef"
@@ -96,14 +96,12 @@
                                   :match_mode :raw_markdown}
                            :hashes {:file_sha256 sha-a
                                     :quote_sha256 sha-d}}
-        code-form-container {:kind :code_form
-                             :language "clojure"
-                             :node_type "list_lit"
-                             :symbol_path ["citena.schema" "validate"]}]
-    (testing "accepts structural, code_form, and whole-file anchors"
+        json-pointer-container {:kind :json_pointer
+                                :pointer "/capabilities/hooks"}]
+    (testing "accepts structural, json_pointer, and whole-file anchors"
       (is (result/ok? (schema/validate :citena/Anchor structural-anchor)))
       (is (result/ok? (schema/validate :citena/Anchor whole-file-anchor)))
-      (is (result/ok? (schema/validate :citena/Container code-form-container))))
+      (is (result/ok? (schema/validate :citena/Container json-pointer-container))))
 
     (testing "rejects line_range on anchors and containers"
       (is (result/err? (schema/validate :citena/Anchor
@@ -231,7 +229,7 @@
         (is (= "urn:citena:schema:defs" (get defs-doc "$id")))
         (doseq [expected-def ["citena.Citation" "citena.Reasons" "citena.ReleaseRange"
                               "citena.ObservationEntry" "citena.OutputScope"
-                              "citena.ColumnsOutputScope" "citena.JsonPointerOutputScope"
+                              "citena.ColumnsOutputScope" "citena.JsonPointerContainer"
                               "citena.BorderSectionOutputScope" "citena.AnchorHashes"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
@@ -295,19 +293,19 @@
       (is (not (contains? leaf-doc "$defs"))))))
 
 (deftest watch-schema-and-decode-test
-  (testing "accepts closed WatchDocument sequence and wrapper forms and rejects unknown/misspelled keys"
+  (testing "requires closed WatchDocument wrapper {:schema_version 1 :watch [...]} and rejects bare vectors or unknown/misspelled keys"
     (let [entry {"source_id" "policy"
                  "patterns" ["docs/**/*.md"]
                  "pinned_paths" ["docs/a.md"]
                  "pinned_hashes" {"docs/a.md" sha-a}}
           seq-decoded (schema/decode :citena/WatchDocument [entry])
           map-decoded (schema/decode :citena/WatchDocument {"schema_version" 1 "watch" [entry]})
-          extra-sibling (schema/decode :citena/WatchDocument {"watch" [entry] "extra" true})
-          misspelled (schema/decode :citena/WatchDocument [{"source" "policy" "pattern" ["docs/*.md"]}])
-          empty-patterns (schema/decode :citena/WatchDocument [{"source_id" "policy" "patterns" []}])]
-      (is (result/ok? (schema/validate :citena/WatchDocument seq-decoded)))
+          extra-sibling (schema/decode :citena/WatchDocument {"schema_version" 1 "watch" [entry] "extra" true})
+          misspelled (schema/decode :citena/WatchDocument {"schema_version" 1 "watch" [{"source" "policy" "pattern" ["docs/*.md"]}]})
+          empty-patterns (schema/decode :citena/WatchDocument {"schema_version" 1 "watch" [{"source_id" "policy" "patterns" []}]})]
+      (is (result/err? (schema/validate :citena/WatchDocument seq-decoded)))
       (is (result/ok? (schema/validate :citena/WatchDocument map-decoded)))
-      (is (= {"docs/a.md" sha-a} (get-in seq-decoded [0 :pinned_hashes])))
+      (is (= {"docs/a.md" sha-a} (get-in map-decoded [:watch 0 :pinned_hashes])))
       (is (result/err? (schema/validate :citena/WatchDocument extra-sibling)))
       (is (result/err? (schema/validate :citena/WatchDocument misspelled)))
       (is (result/err? (schema/validate :citena/WatchDocument empty-patterns)))))
@@ -381,23 +379,23 @@
 
   (testing "DriftStatus, DriftReason, DriftSummary, and Mode include PR 1 extensions"
     (is (result/ok? (schema/validate :citena/DriftStatus :unanchored)))
-    (doseq [r [:no-local-snapshot :unanchored-witness :snapshot-mismatch]]
+    (doseq [r [:no_local_snapshot :unanchored_witness :snapshot_mismatch]]
       (is (result/ok? (schema/validate :citena/DriftReason r))))
     (is (result/ok? (schema/validate :citena/Mode :absence)))
     (is (result/err? (schema/validate :citena/Mode :unknown_mode)))
     (is (result/ok? (schema/validate :citena/DriftSummary
                                      {:total 1 :fresh 0 :suppressed_outer_churn 0
-                                      :ambient-update 0 :context-drift 0
-                                      :quote-drift 0 :unanchored 1 :failed 0 :rejected_alerts 0
+                                      :ambient_update 0 :context_drift 0
+                                      :quote_drift 0 :unanchored 1 :failed 0 :rejected_alerts 0
                                       :watch_gaps 0})))
     (is (result/err? (schema/validate :citena/DriftSummary
                                       {:total 1 :fresh 1 :suppressed_outer_churn 0
-                                       :ambient-update 0 :context-drift 0
-                                       :quote-drift 0 :failed 0 :rejected_alerts 0
+                                       :ambient_update 0 :context_drift 0
+                                       :quote_drift 0 :failed 0 :rejected_alerts 0
                                        :watch_gaps 0})))))
 
 (deftest output-scope-schema-and-decode-test
-  (testing "accepts valid columns, json_pointer, and border_section output scopes and decodes YAML strings"
+  (testing "accepts valid columns and border_section output scopes and decodes YAML strings"
     (let [raw-cols {"kind" "columns"
                     "delimiter" "whitespace"
                     "header_row" true
@@ -408,18 +406,12 @@
           raw-csv {"kind" "columns"
                    "delimiter" ","
                    "columns" [1 2]}
-          raw-ptr {"kind" "json_pointer"
-                   "pointer" "/capabilities/hooks~1v2"}
-          raw-root-ptr {"kind" "json_pointer"
-                        "pointer" ""}
           raw-border {"kind" "border_section"
                       "start" "Flags:"
                       "end" "Examples:"
                       "occurrence" 1}
           dec-cols (schema/decode :citena/OutputScope raw-cols)
           dec-csv (schema/decode :citena/OutputScope raw-csv)
-          dec-ptr (schema/decode :citena/OutputScope raw-ptr)
-          dec-root-ptr (schema/decode :citena/OutputScope raw-root-ptr)
           dec-border (schema/decode :citena/OutputScope raw-border)]
       (is (result/ok? (schema/validate :citena/OutputScope dec-cols)))
       (is (= :columns (:kind dec-cols)))
@@ -427,11 +419,9 @@
       (is (= :tab (:join dec-cols)))
       (is (result/ok? (schema/validate :citena/OutputScope dec-csv)))
       (is (= "," (:delimiter dec-csv)))
-      (is (result/ok? (schema/validate :citena/OutputScope dec-ptr)))
-      (is (result/ok? (schema/validate :citena/OutputScope dec-root-ptr)))
       (is (result/ok? (schema/validate :citena/OutputScope dec-border)))))
 
-  (testing "rejects malformed output_scope variants, bad delimiters, bad pointers, and incomplete row filters"
+  (testing "rejects malformed output_scope variants, json_pointer output_scope, bad delimiters, and incomplete row filters"
     (is (result/err? (schema/validate :citena/OutputScope
                                       {:kind :columns :delimiter "::" :columns [1]})))
     (is (= :schema/incomplete-row-filter
@@ -443,9 +433,7 @@
                                 {:kind :columns :delimiter :whitespace :columns ["feature"]})
                :errors first :code)))
     (is (result/err? (schema/validate :citena/OutputScope
-                                      {:kind :json_pointer :pointer "missing-leading-slash"})))
-    (is (result/err? (schema/validate :citena/OutputScope
-                                      {:kind :json_pointer :pointer "/bad~2escape"})))
+                                      {:kind :json_pointer :pointer "/a"})))
     (is (result/err? (schema/validate :citena/OutputScope
                                       {:kind :border_section :start "" :end "end"})))
     (is (result/err? (schema/validate :citena/OutputScope
@@ -541,14 +529,14 @@
               valid-cli {:witness_id "w-1"
                          :kind "local_cli"
                          :command ["tool" "list"]
-                         :output_scope {:kind "json_pointer" :pointer "/version"}
+                         :attestation {:tier "local_claimed" :observed_at "2026-04-01T00:00:00Z"}
                          :domain_tag "custom"}]
-          ;; Standalone union extension accepts extended witness, rejects unlisted root key, and keeps nested output_scope closed.
+          ;; Standalone union extension accepts extended witness, rejects unlisted root key, and keeps nested attestation closed.
           (is (empty? (validate-draft-2020-12 s-json (json/generate-string valid-cli))))
           (is (seq (validate-draft-2020-12 s-json (json/generate-string (assoc valid-cli :bogus true)))))
           (is (seq (validate-draft-2020-12
                     s-json
-                    (json/generate-string (assoc-in valid-cli [:output_scope :extra_scope_key] true)))))
+                    (json/generate-string (assoc-in valid-cli [:attestation :extra_att_key] true)))))
           ;; Shared union keeps citena.Witness and branches closed while opening citena.Witness.open for allOf.
           (is (contains? (get sh-schema "$defs") "citena.Witness.open"))
           (is (contains? (get sh-schema "$defs") "citena.LocalCliWitness.open"))
@@ -719,8 +707,8 @@
         ir-schema (get exported "ir.schema.json")
         drift-schema (get exported "drift-report.schema.json")
         defs-map (get (json/parse-string (get exported "defs.schema.json")) "$defs")
-        valid-summary {:total 0 :fresh 0 :suppressed_outer_churn 0 :ambient-update 0 :context-drift 0
-                       :quote-drift 0 :unanchored 0 :failed 0 :rejected_alerts 0 :watch_gaps 0}
+        valid-summary {:total 0 :fresh 0 :suppressed_outer_churn 0 :ambient_update 0 :context_drift 0
+                       :quote_drift 0 :unanchored 0 :failed 0 :rejected_alerts 0 :watch_gaps 0}
         valid-stats {:sources_loaded 0 :files_parsed 0 :containers_evaluated 0
                      :short_circuited_file 0 :short_circuited_container 0
                      :full_span_evaluations 0}]
@@ -866,7 +854,7 @@
                          :stats valid-stats
                          :results [{:source_id "s"
                                     :status "fresh"
-                                    :reason "outer-churn-suppressed"
+                                    :reason "outer_churn_suppressed"
                                     :outer_churn_suppressed true
                                     :evaluated_to "container"
                                     :short_circuited true

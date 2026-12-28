@@ -36,8 +36,8 @@
   1)
 
 (def ^:private snapshot-sha-witness-kinds
-  #{:git_blob :github_issue :github_pr :github_pr_comment
-    :ci_run :code_experiment :web_doc :local_cli})
+  #{:git_file :github_issue :github_pr :github_pr_comment
+    :ci_run :experiment :web_doc :local_cli})
 
 (def ^:private etag-witness-kinds
   #{:github_issue :github_pr :github_pr_comment :web_doc})
@@ -365,7 +365,7 @@
      `out-dir` via `citena.shell.fs/write-bytes-atomically!`."
   [url out-dir opts]
   (if (or (nil? out-dir) (string/blank? (str out-dir)))
-    (result/err :capture/missing-out-dir "Capture requires --out-dir <dir>" [:out-dir])
+    (result/err :capture/missing-out "Capture requires --out <dir>" [:out])
     (result/let-ok [cfg (if (some? (:project-defaults opts))
                           (defaults/resolve-config (:project-defaults opts))
                           (defaults/shipped-defaults))

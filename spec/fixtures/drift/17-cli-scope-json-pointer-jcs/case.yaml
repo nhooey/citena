@@ -4,6 +4,6 @@ source_id: cli-json
 sources_dir: sources
 strict: true
 expected_exit: 0
-expected_drift_status: ambient-update
-expected_reason: ambient-edit
+expected_drift_status: ambient_update
+expected_reason: ambient_edit
 expected_rewrap_only: false

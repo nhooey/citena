@@ -20,7 +20,7 @@
                         :suffix " after"
                         :match_mode :raw_markdown}}
         public-w {:witness_id "w-git"
-                  :kind :git_span
+                  :kind :git_file
                   :repo "https://example.org/org/repo.git"
                   :rev "0123456789abcdef"
                   :path "docs/guide.md"

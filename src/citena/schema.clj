@@ -2,17 +2,12 @@
   "Authoritative closed Malli schemas, extensible domain registry seam, and
   offline Draft 2020-12 JSON Schema exporter for citena."
   (:require
-   [cheshire.core :as json]
-   [citena.defaults :as defaults]
    [citena.html :as html]
    [citena.result :as result]
-   [clojure.java.io :as io]
-   [clojure.string :as string]
-   [clojure.walk :as walk]
+   [citena.schema.bundle :as schema-bundle]
+   [citena.schema.json-schema :as schema-json]
    [malli.core :as m]
    [malli.error :as me]
-   [malli.json-schema :as json-schema]
-   [malli.registry :as mr]
    [malli.transform :as mt]))
 
 (def rfc6901-pointer-re
@@ -44,8 +39,8 @@
   [:enum :public :private :copyrighted])
 
 (def ^:private witness-kind-enum
-  [:enum :git_span :git_blob :github_issue :github_pr :github_pr_comment
-   :ci_run :code_experiment :web_doc :local_file :local_cli :experiment :bibliographic])
+  [:enum :git_file :github_issue :github_pr :github_pr_comment
+   :ci_run :web_doc :local_file :local_cli :experiment :bibliographic])
 
 (def ^:private policy-entries
   [[:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
@@ -96,7 +91,7 @@
 (defn- closed-witness
   [kind fields]
   (into [:map {:closed true}
-         [:witness_id non-empty-string]
+         [:witness_id {:optional true} non-empty-string]
          [:kind [:= kind]]]
         (concat fields witness-metadata-entries)))
 
@@ -258,7 +253,7 @@
    [:map {:closed true}
     [:source_id non-empty-string]
     [:status [:enum :fresh :stale :missing]]
-    [:reason [:enum :unchanged :rev-mismatch :hash-mismatch :source-drifted :missing-source :missing-file]]
+    [:reason [:enum :unchanged :rev_mismatch :hash_mismatch :source_drifted :missing_source :missing_file]]
     [:pinned_rev {:optional true} [:ref :citena/GitRev]]
     [:observed_rev {:optional true} [:ref :citena/GitRev]]
     [:pinned_file_sha256 {:optional true} [:ref :citena/Sha256]]
@@ -306,15 +301,8 @@
     [:schema_version {:optional true} [:= 1]]
     [:routes [:map-of non-empty-string [:ref :citena/RouteRule]]]]
 
-   :citena/GitSpanWitness
-   (closed-witness :git_span
-                   [[:repo non-empty-string]
-                    [:rev [:ref :citena/GitRev]]
-                    [:path non-empty-string]
-                    [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
-
-   :citena/GitBlobWitness
-   (closed-witness :git_blob
+   :citena/GitFileWitness
+   (closed-witness :git_file
                    [[:repo non-empty-string]
                     [:rev [:ref :citena/GitRev]]
                     [:path non-empty-string]
@@ -365,20 +353,6 @@
                     [:attestation {:optional true} [:ref :citena/Attestation]]
                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
 
-   :citena/CodeExperimentWitness
-   (closed-witness :code_experiment
-                   [[:experiment_id non-empty-string]
-                    [:observed_at [:ref :citena/Iso8601]]
-                    [:command {:optional true} [:vector {:min 1} non-empty-string]]
-                    [:protocol {:optional true} non-empty-string]
-                    [:harness {:optional true} non-empty-string]
-                    [:model {:optional true} non-empty-string]
-                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
-                    [:artifact_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]
-                    [:details {:optional true} [:map]]
-                    [:attestation {:optional true} [:ref :citena/Attestation]]
-                    [:code_ref {:optional true} [:ref :citena/CodeRef]]])
-
    :citena/WebDocWitness
    (closed-witness :web_doc
                    [[:url non-empty-string]
@@ -402,12 +376,6 @@
     [:row_key {:optional true} non-empty-string]
     [:join {:optional true} [:enum :space :tab]]]
 
-   :citena/JsonPointerOutputScope
-   [:map {:closed true}
-    [:kind [:= :json_pointer]]
-    [:pointer [:re {:error/message "must be an empty string or RFC 6901 JSON Pointer starting with /"}
-               rfc6901-pointer-re]]]
-
    :citena/BorderSectionOutputScope
    [:map {:closed true}
     [:kind [:= :border_section]]
@@ -420,7 +388,6 @@
    :citena/OutputScope
    [:multi {:dispatch :kind}
     [:columns [:ref :citena/ColumnsOutputScope]]
-    [:json_pointer [:ref :citena/JsonPointerOutputScope]]
     [:border_section [:ref :citena/BorderSectionOutputScope]]]
 
    :citena/LocalCliWitness
@@ -432,7 +399,6 @@
                     [:exit_code {:optional true} :int]
                     [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
-                    [:output_scope {:optional true} [:ref :citena/OutputScope]]
                     [:attestation {:optional true} [:ref :citena/Attestation]]
                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
 
@@ -440,9 +406,11 @@
    (closed-witness :experiment
                    [[:experiment_id non-empty-string]
                     [:observed_at [:ref :citena/Iso8601]]
+                    [:command {:optional true} [:vector {:min 1} non-empty-string]]
                     [:protocol {:optional true} non-empty-string]
                     [:harness {:optional true} non-empty-string]
                     [:model {:optional true} non-empty-string]
+                    [:snapshot_sha256 {:optional true} [:ref :citena/Sha256]]
                     [:artifact_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]
                     [:details {:optional true} [:map]]
                     [:attestation {:optional true} [:ref :citena/Attestation]]
@@ -461,13 +429,11 @@
 
    :citena/Witness
    [:multi {:dispatch :kind}
-    [:git_span [:ref :citena/GitSpanWitness]]
-    [:git_blob [:ref :citena/GitBlobWitness]]
+    [:git_file [:ref :citena/GitFileWitness]]
     [:github_issue [:ref :citena/GithubIssueWitness]]
     [:github_pr [:ref :citena/GithubPrWitness]]
     [:github_pr_comment [:ref :citena/GithubPrCommentWitness]]
     [:ci_run [:ref :citena/CiRunWitness]]
-    [:code_experiment [:ref :citena/CodeExperimentWitness]]
     [:web_doc [:ref :citena/WebDocWitness]]
     [:local_file [:ref :citena/LocalFileWitness]]
     [:local_cli [:ref :citena/LocalCliWitness]]
@@ -485,14 +451,6 @@
    :citena/BlockquoteContainer (indexed-container :blockquote)
    :citena/FencedCodeContainer (indexed-container :fenced_code [[:lang {:optional true} :string]])
    :citena/TableContainer (indexed-container :table)
-
-   :citena/CodeFormContainer
-   [:map {:closed true}
-    [:kind [:= :code_form]]
-    [:language non-empty-string]
-    [:node_type non-empty-string]
-    [:symbol_path [:vector {:min 1} non-empty-string]]
-    [:occurrence {:optional true} positive-int]]
 
    :citena/HtmlElementContainer
    [:map {:closed true}
@@ -516,7 +474,6 @@
     [:blockquote [:ref :citena/BlockquoteContainer]]
     [:fenced_code [:ref :citena/FencedCodeContainer]]
     [:table [:ref :citena/TableContainer]]
-    [:code_form [:ref :citena/CodeFormContainer]]
     [:html_element [:ref :citena/HtmlElementContainer]]
     [:json_pointer [:ref :citena/JsonPointerContainer]]]
 
@@ -595,13 +552,13 @@
     [:reasons {:optional true} [:ref :citena/Reasons]]
     [:details {:optional true} [:map]]]
 
-   :citena/DriftStatus [:enum :fresh :ambient-update :context-drift :quote-drift :unanchored]
-   :citena/DriftReason [:enum :unchanged :ambient-edit :outer-churn-suppressed
-                        :rewrap-only :semantic-edit
-                        :quote-changed :missing-file :missing-container
-                        :ambiguous-container :missing-span :ambiguous-span
-                        :border-mismatch :source-missing :invalid-anchor
-                        :no-local-snapshot :unanchored-witness :snapshot-mismatch]
+   :citena/DriftStatus [:enum :fresh :ambient_update :context_drift :quote_drift :unanchored]
+   :citena/DriftReason [:enum :unchanged :ambient_edit :outer_churn_suppressed
+                        :rewrap_only :semantic_edit
+                        :quote_changed :missing_file :missing_container
+                        :ambiguous_container :missing_span :ambiguous_span
+                        :border_mismatch :source_missing :invalid_anchor
+                        :no_local_snapshot :unanchored_witness :snapshot_mismatch]
 
    :citena/DriftDiff
    [:map {:closed true}
@@ -676,15 +633,13 @@
     [:pinned_hashes {:optional true} [:map-of non-empty-string [:ref :citena/Sha256]]]]
 
    :citena/WatchDocument
-   [:or
-    [:vector [:ref :citena/WatchEntry]]
-    [:map {:closed true}
-     [:schema_version {:optional true} [:= 1]]
-     [:watch [:vector [:ref :citena/WatchEntry]]]]]
+   [:map {:closed true}
+    [:schema_version [:= 1]]
+    [:watch [:vector [:ref :citena/WatchEntry]]]]
 
    :citena/DriftSummary
-   (conj (count-map [:total :fresh :suppressed_outer_churn :ambient-update
-                     :context-drift :quote-drift :unanchored :failed
+   (conj (count-map [:total :fresh :suppressed_outer_churn :ambient_update
+                     :context_drift :quote_drift :unanchored :failed
                      :rejected_alerts :watch_gaps])
          [:stale_code_refs {:optional true} non-negative-int])
 
@@ -698,7 +653,7 @@
     [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
 
    :citena/SnapshotVerdict
-   [:enum :identical :outer-churn-only :kernel-changed]
+   [:enum :identical :outer_churn_only :kernel_changed]
 
    :citena/SnapshotCheckReport
    [:map {:closed true}
@@ -732,10 +687,9 @@
 
    :citena/IrCitation
    (into [:map {:closed true}
-          [:id {:optional true} non-empty-string]
-          [:citation_id {:optional true} non-empty-string]]
+          [:id {:optional true} non-empty-string]]
          (concat citation-head-entries
-                 [[:quote {:optional true} :string]]
+                 [[:pinned_text {:optional true} :string]]
                  citation-tail-entries))
 
    :citena/IrSectionNode
@@ -814,7 +768,7 @@
     [:nodes [:vector [:ref :citena/IrNode]]]]
 
    :citena/SynthStatus
-   [:enum :fresh :stale-inputs :stale-prompt :stale-config :missing-lock :corrupt-output]
+   [:enum :fresh :stale_inputs :stale_prompt :stale_config :missing_lock :corrupt_output]
 
    :citena/SynthLockEntry
    [:map {:closed true}
@@ -949,10 +903,6 @@
   [extensions]
   (merge core-definitions extensions))
 
-(defn- malli-registry
-  [definitions]
-  (mr/composite-registry (m/default-schemas) definitions))
-
 (defn schema-for
   "Compiles the Malli schema for registry keyword `schema-or-key` (resolved via
   `[:ref schema-or-key]`) or an inline Malli schema vector against
@@ -960,8 +910,7 @@
   ([schema-or-key]
    (schema-for schema-or-key core-definitions))
   ([schema-or-key definitions]
-   (let [form (if (keyword? schema-or-key) [:ref schema-or-key] schema-or-key)]
-     (m/schema form {:registry (malli-registry definitions)}))))
+   (schema-json/compile-schema schema-or-key definitions)))
 
 (defn- keywordize-keys-deep
   [x]
@@ -1118,7 +1067,7 @@
     []))
 
 (defn- check-entry-invariants
-  [path entry {:keys [hashes-mode check-witness-scope? check-policy?]}]
+  [path entry {:keys [hashes-mode check-witness-attestation? check-policy?]}]
   (concat
    (case hashes-mode
      :always-container (check-container-hash-pair path (:container entry) (:hashes entry))
@@ -1129,10 +1078,7 @@
      nil)
    (when (contains? entry :output_scope)
      (check-output-scope (conj path :output_scope) (:output_scope entry)))
-   (when (and check-witness-scope? (contains? (:witness entry) :output_scope))
-     (check-output-scope (conj path :witness :output_scope)
-                         (get-in entry [:witness :output_scope])))
-   (when (and check-witness-scope? (contains? (:witness entry) :attestation))
+   (when (and check-witness-attestation? (contains? (:witness entry) :attestation))
      (check-attestation (conj path :witness :attestation)
                         (get-in entry [:witness :attestation])))
    (when (and check-policy? (contains? entry :check_policy))
@@ -1170,12 +1116,9 @@
     (:citena/CiSignedAttestation :citena/Attestation)
     (check-attestation [] value)
 
-    (:citena/LocalCliWitness :citena/CiRunWitness :citena/CodeExperimentWitness :citena/ExperimentWitness :citena/Witness)
-    (vec (concat
-          (when (contains? value :output_scope)
-            (check-output-scope [:output_scope] (:output_scope value)))
-          (when (contains? value :attestation)
-            (check-attestation [:attestation] (:attestation value)))))
+    (:citena/LocalCliWitness :citena/CiRunWitness :citena/ExperimentWitness :citena/Witness)
+    (vec (when (contains? value :attestation)
+           (check-attestation [:attestation] (:attestation value))))
 
     :citena/Anchor
     (vec (concat (when (and (not (contains? value :span))
@@ -1187,7 +1130,7 @@
 
     :citena/SourceEntry
     (vec (check-entry-invariants [] value {:hashes-mode :container
-                                           :check-witness-scope? true
+                                           :check-witness-attestation? true
                                            :check-policy? true}))
 
     :citena/SourcesCatalog
@@ -1198,7 +1141,7 @@
           (mapcat (fn [[source-id entry]]
                     (check-entry-invariants [:sources source-id] entry
                                             {:hashes-mode :container
-                                             :check-witness-scope? true
+                                             :check-witness-attestation? true
                                              :check-policy? true}))
                   (:sources value))))
 
@@ -1243,581 +1186,16 @@
            (result/errors inv-errs)
            (result/ok value)))))))
 
-(defn- ref-key->def-name
-  [k]
-  (if (keyword? k)
-    (if-let [ns-part (namespace k)]
-      (str ns-part "." (name k))
-      (name k))
-    (str k)))
-
-(defn- normalize-ref-string
-  [s defs-path]
-  (-> s
-      (string/replace #"^#/definitions/" defs-path)
-      (string/replace #"^#/$defs/" defs-path)))
-
-(defn- collect-and-normalize-defs
-  [schema-map defs-path]
-  (let [collected (atom {})
-        rewrite (fn rewrite [node]
-                  (cond
-                    (map? node)
-                    (let [nested (merge (get node :$defs)
-                                        (get node :definitions)
-                                        (get node "$defs")
-                                        (get node "definitions"))
-                          _ (when (map? nested)
-                              (doseq [[k v] nested]
-                                (let [dk (ref-key->def-name k)]
-                                  (when-not (contains? @collected dk)
-                                    (swap! collected assoc dk (rewrite v))))))
-                          cleaned (dissoc node :$defs :definitions "$defs" "definitions")]
-                      (reduce-kv (fn [acc k v]
-                                   (let [nk (if (keyword? k) (name k) k)
-                                         nv (cond
-                                              (and (= nk "$ref") (string? v))
-                                              (normalize-ref-string v defs-path)
-
-                                              (and (= nk "const") (keyword? v))
-                                              (name v)
-
-                                              :else (rewrite v))]
-                                     (assoc acc nk nv)))
-                                 {}
-                                 cleaned))
-
-                    (vector? node) (mapv rewrite node)
-                    (instance? java.util.regex.Pattern node) (.pattern ^java.util.regex.Pattern node)
-                    (keyword? node) (name node)
-                    :else node))
-        root (rewrite schema-map)]
-    (cond-> root
-      (seq @collected) (assoc "$defs" @collected))))
-
-(defn- sort-keys-deep
-  [node]
-  (walk/postwalk
-   (fn [x]
-     (if (map? x)
-       (into (sorted-map-by (fn [a b] (compare (str a) (str b)))) x)
-       x))
-   node))
-
-(defn- assert-no-remote-id!
-  [node path]
-  (cond
-    (map? node)
-    (doseq [[k v] node]
-      (when (and (= (if (keyword? k) (name k) (str k)) "$id")
-                 (string? v)
-                 (re-find #"^https?://" v))
-        (throw (ex-info "Exported JSON Schema must not contain a remote $id URL"
-                        {:path (conj path k)
-                         :$id v})))
-      (assert-no-remote-id! v (conj path k)))
-
-    (sequential? node)
-    (doseq [[idx v] (map-indexed vector node)]
-      (assert-no-remote-id! v (conj path idx)))))
-
-(def ^:private schema-dependent-required
-  {"citena.AnchorHashes"
-   {"container_exact_sha256" ["container_norm_sha256"]
-    "container_norm_sha256" ["container_exact_sha256"]}
-   "citena.ColumnsOutputScope"
-   {"key_column" ["row_key"]
-    "row_key" ["key_column"]}})
-
-(defn- json-nodes
-  [node]
-  (tree-seq #(or (map? %) (sequential? %))
-            #(if (map? %) (vals %) %)
-            node))
-
-(defn- references-ref?
-  [node ref-uri]
-  (boolean (some #(and (map? %) (= ref-uri (get % "$ref")))
-                 (json-nodes node))))
-
-(defn- apply-dependent-required-to-defs
-  [defs]
-  (reduce-kv (fn [acc def-name dep-req]
-               (if (contains? acc def-name)
-                 (assoc-in acc [def-name "dependentRequired"] dep-req)
-                 acc))
-             defs
-             schema-dependent-required))
-
-(defn- add-schema-dependent-required
-  [schema-key doc]
-  (let [root-name (ref-key->def-name schema-key)
-        with-root (if-let [dep-req (get schema-dependent-required root-name)]
-                    (assoc doc "dependentRequired" dep-req)
-                    doc)]
-    (if (map? (get with-root "$defs"))
-      (update with-root "$defs" apply-dependent-required-to-defs)
-      with-root)))
-
-(defn- transform-root-schema
-  [schema-key definitions draft defs-path]
-  (let [compiled (schema-for schema-key definitions)
-        raw (json-schema/transform compiled {::json-schema/definitions-path defs-path})
-        normalized (collect-and-normalize-defs raw defs-path)
-        ;; Unwrap non-recursive self-ref root so the top-level document carries
-        ;; the object schema directly alongside `$defs` and `$schema`.
-        top-ref (get normalized "$ref")
-        defs (get normalized "$defs")
-        unwrapped (if (and top-ref
-                           (= 1 (count (dissoc normalized "$defs")))
-                           (string/starts-with? top-ref defs-path))
-                    (let [def-name (subs top-ref (count defs-path))
-                          target (get defs def-name)
-                          remaining-defs (dissoc defs def-name)]
-                      (if (and (map? target)
-                               (not (references-ref? defs top-ref)))
-                        (cond-> target
-                          (seq remaining-defs) (assoc "$defs" remaining-defs))
-                        normalized))
-                    normalized)
-        with-constraints (add-schema-dependent-required schema-key unwrapped)
-        with-draft (assoc with-constraints "$schema" draft)
-        sorted (sort-keys-deep with-draft)]
-    (assert-no-remote-id! sorted [])
-    sorted))
-
-(defn- collect-all-defs
-  "Builds the complete sorted map of Draft 2020-12 `$defs` entries for every
-  schema key in `definitions`."
-  [definitions defs-path]
-  (let [collected
-        (reduce (fn [acc schema-key]
-                  (let [compiled (schema-for schema-key definitions)
-                        raw (json-schema/transform compiled {::json-schema/definitions-path defs-path})
-                        normalized (collect-and-normalize-defs raw defs-path)
-                        def-name (ref-key->def-name schema-key)
-                        defs (get normalized "$defs")]
-                    (cond
-                      (and (map? defs) (contains? defs def-name))
-                      (merge acc defs)
-
-                      (map? defs)
-                      (assoc (merge acc defs) def-name (dissoc normalized "$defs"))
-
-                      :else
-                      (assoc acc def-name normalized))))
-                {}
-                (sort-by ref-key->def-name (keys definitions)))]
-    (apply-dependent-required-to-defs collected)))
-
-(defn- export-defs-schema-doc
-  [definitions draft defs-path]
-  (let [all-defs (collect-all-defs definitions defs-path)
-        doc {"$schema" draft
-             "$id" "urn:citena:schema:defs"
-             "title" "citena shared schema definitions"
-             "$defs" all-defs}
-        sorted (sort-keys-deep doc)]
-    (assert-no-remote-id! sorted [])
-    sorted))
-
 (defn export-json-schemas
   "Exports canonical offline Draft 2020-12 JSON Schemas as a sorted map of
   `{\"<name>.schema.json\" \"<pretty JSON with trailing newline>\"}`."
   ([]
    (export-json-schemas {}))
-  ([{:keys [registry exports]
-     :or {registry core-definitions}}]
-   (let [schema-cfg (defaults/section :schema)
-         draft (:draft schema-cfg)
-         defs-path (:definitions_path schema-cfg)
-         default-roots (assoc default-export-roots "defs" :citena/Defs)
-         pairs (or exports
-                   (keep (fn [base-name]
-                           (when-let [schema-key (get default-roots base-name)]
-                             [base-name schema-key]))
-                         (:exported_schemas schema-cfg)))]
-     (into (sorted-map)
-           (map (fn [[base-name schema-key]]
-                  (let [schema-doc (if (= :citena/Defs schema-key)
-                                     (export-defs-schema-doc registry draft defs-path)
-                                     (transform-root-schema schema-key registry draft defs-path))]
-                    [(str base-name ".schema.json")
-                     (str (json/generate-string schema-doc {:pretty true}) "\n")])))
-           pairs))))
-
-(def ^:private citena-urn-re
-  #"^urn:citena:schema:([A-Za-z0-9._-]+)(?:#/\$defs/([A-Za-z0-9._-]+))?$")
-
-(defn- stringify-json-keys
-  [node]
-  (cond
-    (map? node)
-    (-> node
-        (update-keys (fn [k]
-                       (cond
-                         (string? k) k
-                         (keyword? k) (if (namespace k)
-                                        (str (namespace k) "/" (name k))
-                                        (name k))
-                         :else (str k))))
-        (update-vals stringify-json-keys))
-
-    (sequential? node) (mapv stringify-json-keys node)
-    :else node))
-
-(def ^:private offline-urn-id-re
-  #"^urn:[A-Za-z0-9][A-Za-z0-9-]{0,31}:[^\s#]+$")
-
-(def ^:private schema-map-dict-keys
-  #{"properties" "patternProperties" "$defs" "dependentSchemas"})
-
-(def ^:private non-schema-value-keys
-  #{"dependentRequired" "const" "enum" "examples" "default" "required"})
-
-(defn- valid-offline-id?
-  [s]
-  (and (string? s)
-       (boolean (re-matches offline-urn-id-re s))
-       (not (string/includes? s "/nix/store"))))
-
-(defn- collect-local-def-refs
-  "Returns a set of def-names referenced via `#/$defs/<name>` inside `node`."
-  [node defs-path]
-  (into #{}
-        (keep (fn [x]
-                (when (map? x)
-                  (when-let [r (get x "$ref")]
-                    (when (and (string? r) (string/starts-with? r defs-path))
-                      (subs r (count defs-path)))))))
-        (json-nodes node)))
-
-(defn- build-export-def-index
-  [registry draft defs-path all-defs]
-  (let [manifest-entries
-        (into {}
-              (map (fn [[base-name schema-key]]
-                     (let [doc (transform-root-schema schema-key registry draft defs-path)
-                           root-def (ref-key->def-name schema-key)
-                           def-names (conj (set (keys (get doc "$defs"))) root-def)]
-                       [base-name {:root-def root-def
-                                   :defs def-names}])))
-              default-export-roots)]
-    (assoc manifest-entries "defs" {:root-def nil
-                                    :defs (set (keys all-defs))})))
-
-(defn- resolve-citena-urn
-  [urn export-index path]
-  (if-let [[_ schema-name def-name] (re-matches citena-urn-re urn)]
-    (if-let [{:keys [root-def defs]} (get export-index schema-name)]
-      (cond
-        (some? def-name)
-        (if (contains? defs def-name)
-          (result/ok def-name)
-          (result/err :schema/unknown-urn
-                      (str "Unknown definition " def-name " in citena schema " schema-name ": " urn)
-                      path))
-
-        (some? root-def)
-        (result/ok root-def)
-
-        :else
-        (result/err :schema/unknown-urn
-                    (str "Schema catalog URN requires a #/$defs/<Def> fragment: " urn)
-                    path))
-      (result/err :schema/unknown-urn
-                  (str "Unknown citena schema name in URN: " urn)
-                  path))
-    (result/err :schema/unknown-urn
-                (str "Malformed or unknown citena schema URN: " urn)
-                path)))
-
-(defn- scan-consumer-schema
-  "Walks `node` validating `$id`, `$ref`, `$defs`, and legacy `definitions` on
-  schema objects (without misclassifying user property names under
-  `properties`/`$defs`), and collecting resolved URN targets partitioned by
-  whether each URN appears directly inside an `allOf` array."
-  [node export-index]
-  (let [errors (atom [])
-        direct-targets (atom #{})
-        allof-targets (atom #{})
-        urn->def (atom {})
-        err! (fn [code msg p]
-               (swap! errors conj (result/error code msg p)))
-        scan
-        (fn scan [x path in-allof-item?]
-          (cond
-            (map? x)
-            (do
-              (when (contains? x "definitions")
-                (err! :schema/legacy-definitions
-                      "Legacy Draft-07 'definitions' keyword is forbidden; use Draft 2020-12 '$defs'"
-                      (conj path "definitions")))
-              (when (and (contains? x "$defs") (not (map? (get x "$defs"))))
-                (err! :schema/invalid-input
-                      "Consumer schema '$defs' must be a JSON object map"
-                      (conj path "$defs")))
-              (when (contains? x "$id")
-                (let [id-val (get x "$id")]
-                  (cond
-                    (not (string? id-val))
-                    (err! :schema/invalid-input "Consumer schema $id must be a string" (conj path "$id"))
-
-                    (not (valid-offline-id? id-val))
-                    (err! :schema/remote-id
-                          (str "Consumer schema $id must be an offline urn: identifier without remote or filesystem paths: "
-                               id-val)
-                          (conj path "$id")))))
-              (when (contains? x "$ref")
-                (let [ref-val (get x "$ref")]
-                  (cond
-                    (not (string? ref-val))
-                    (err! :schema/invalid-input "Consumer schema $ref must be a string" (conj path "$ref"))
-
-                    (string/starts-with? ref-val "#/definitions/")
-                    (err! :schema/legacy-definitions
-                          (str "Legacy #/definitions/ $ref is forbidden; use #/$defs/: " ref-val)
-                          (conj path "$ref"))
-
-                    (string/starts-with? ref-val "#")
-                    nil
-
-                    (string/starts-with? ref-val "urn:citena:")
-                    (let [res (resolve-citena-urn ref-val export-index (conj path "$ref"))]
-                      (if (result/err? res)
-                        (swap! errors into (:errors res))
-                        (let [def-name (:value res)]
-                          (swap! urn->def assoc ref-val def-name)
-                          (swap! (if in-allof-item? allof-targets direct-targets) conj def-name))))
-
-                    (string/starts-with? ref-val "urn:")
-                    (err! :schema/unknown-urn
-                          (str "Unrecognized external URN $ref: " ref-val)
-                          (conj path "$ref"))
-
-                    :else
-                    (err! :schema/remote-ref
-                          (str "Consumer schema $ref must be a local # fragment or urn:citena:schema: URN: "
-                               ref-val)
-                          (conj path "$ref")))))
-              (doseq [[k v] x]
-                (cond
-                  (contains? non-schema-value-keys k)
-                  nil
-
-                  (and (contains? schema-map-dict-keys k) (map? v))
-                  (doseq [[prop-k subschema] v]
-                    (scan subschema (conj path k prop-k) false))
-
-                  (and (= "allOf" k) (sequential? v))
-                  (doseq [[idx item] (map-indexed vector v)]
-                    (scan item (conj path "allOf" idx) true))
-
-                  :else
-                  (scan v (conj path k) false))))
-
-            (sequential? x)
-            (doseq [[idx item] (map-indexed vector x)]
-              (scan item (conj path idx) false))))]
-    (scan node [] false)
-    {:errors @errors
-     :direct-targets @direct-targets
-     :allof-targets @allof-targets
-     :urn->def @urn->def}))
-
-(defn- bfs-closure
-  "Deterministically computes the reachable node set from `seeds` via sorted
-  BFS where `(neighbors-fn node)` yields candidate neighbor nodes."
-  [seeds neighbors-fn]
-  (loop [pending (vec (sort seeds))
-         seen #{}]
-    (if-let [item (first pending)]
-      (if (contains? seen item)
-        (recur (subvec pending 1) seen)
-        (let [next-items (sort (remove seen (neighbors-fn item)))]
-          (recur (into (subvec pending 1) next-items)
-                 (conj seen item))))
-      seen)))
-
-(defn- transitive-citena-defs
-  [roots all-defs defs-path]
-  (let [reachable (bfs-closure roots
-                               #(filter (partial contains? all-defs)
-                                        (collect-local-def-refs (get all-defs %) defs-path)))]
-    (into {} (map (fn [d] [d (get all-defs d)])) reachable)))
-
-(defn- union-branch-refs
-  "Returns local `#/$defs/<name>` targets appearing directly inside `oneOf` or
-  `anyOf` branches of `schema-node` (including nested inline unions)."
-  [schema-node defs-path]
-  (if-not (map? schema-node)
-    #{}
-    (let [direct-ref (when-let [r (get schema-node "$ref")]
-                       (when (and (string? r) (string/starts-with? r defs-path))
-                         #{(subs r (count defs-path))}))]
-      (reduce (fn [acc k]
-                (if-let [branches (get schema-node k)]
-                  (if (sequential? branches)
-                    (reduce (fn [a b] (into a (union-branch-refs b defs-path))) acc branches)
-                    acc)
-                  acc))
-              (or direct-ref #{})
-              ["oneOf" "anyOf"]))))
-
-(defn- non-branch-refs
-  "Returns local `#/$defs/<name>` targets referenced from non-union-branch
-  positions (such as `properties` or `items`) inside `schema-node`."
-  [schema-node defs-path]
-  (if-not (map? schema-node)
-    #{}
-    (reduce-kv (fn [acc k v]
-                 (if (or (= "oneOf" k) (= "anyOf" k))
-                   (if (sequential? v)
-                     (reduce (fn [a b]
-                               (if (and (map? b) (contains? b "$ref"))
-                                 a
-                                 (into a (non-branch-refs b defs-path))))
-                             acc
-                             v)
-                     acc)
-                   (into acc (collect-local-def-refs v defs-path))))
-               #{}
-               (dissoc schema-node "$ref"))))
-
-(defn- collect-closed-needed-defs
-  [direct-targets allof-targets base-defs defs-path]
-  (let [in-base? #(contains? base-defs %)
-        allof-open-set (bfs-closure allof-targets
-                                    #(filter in-base? (union-branch-refs (get base-defs %) defs-path)))
-        closed-seeds (reduce (fn [acc d]
-                               (into acc (filter in-base? (non-branch-refs (get base-defs d) defs-path))))
-                             (set direct-targets)
-                             allof-open-set)]
-    (bfs-closure closed-seeds
-                 #(filter in-base? (collect-local-def-refs (get base-defs %) defs-path)))))
-
-(declare open-allof-node)
-
-(defn- open-def-entry
-  [state def-name base-defs closed-needed defs-path visiting]
-  (if-let [existing (get-in state [:opened-name def-name])]
-    [state existing]
-    (let [raw-def (get base-defs def-name)
-          [state' opened-def]
-          (open-allof-node state raw-def base-defs closed-needed defs-path (conj visiting def-name))]
-      (if (= raw-def opened-def)
-        [(assoc-in state' [:opened-name def-name] def-name) def-name]
-        (let [final-name (if (contains? closed-needed def-name)
-                           (str def-name ".open")
-                           def-name)]
-          [(-> state'
-               (assoc-in [:defs final-name] opened-def)
-               (assoc-in [:opened-name def-name] final-name))
-           final-name])))))
-
-(defn- open-allof-node
-  "Recursively strips `additionalProperties: false` from an `allOf`-targeted
-  object schema and opens direct `oneOf`/`anyOf` `#/$defs/` object branches,
-  splitting into `<Def>.open` whenever a targeted definition is also required
-  by a closed reference."
-  [state schema-node base-defs closed-needed defs-path visiting]
-  (if-not (map? schema-node)
-    [state schema-node]
-    (let [[state1 opened-node]
-          (reduce (fn [[st node] union-k]
-                    (if (sequential? (get node union-k))
-                      (let [[st' new-branches]
-                            (reduce
-                             (fn [[s acc] branch]
-                               (let [r (when (map? branch) (get branch "$ref"))]
-                                 (if (and (string? r) (string/starts-with? r defs-path))
-                                   (let [bname (subs r (count defs-path))]
-                                     (if (and (contains? base-defs bname)
-                                              (not (contains? visiting bname)))
-                                       (let [[s2 final-bname]
-                                             (open-def-entry s bname base-defs closed-needed defs-path visiting)]
-                                         [s2 (conj acc (assoc branch "$ref" (str defs-path final-bname)))])
-                                       [s (conj acc branch)]))
-                                   (let [[s2 opened-branch]
-                                         (open-allof-node s branch base-defs closed-needed defs-path visiting)]
-                                     [s2 (conj acc opened-branch)]))))
-                             [st []]
-                             (get node union-k))]
-                        [st' (assoc node union-k new-branches)])
-                      [st node]))
-                  [state schema-node]
-                  ["oneOf" "anyOf"])
-          stripped (if (= false (get opened-node "additionalProperties"))
-                     (dissoc opened-node "additionalProperties")
-                     opened-node)]
-      [state1 stripped])))
-
-(defn- prepare-bundled-defs
-  [direct-targets allof-targets all-defs defs-path closure-mode]
-  (let [all-roots (into direct-targets allof-targets)
-        base-defs (transitive-citena-defs all-roots all-defs defs-path)]
-    (if (not= :unevaluated-properties closure-mode)
-      {:defs base-defs
-       :allof-def-name (into {} (map (fn [d] [d d])) allof-targets)}
-      (let [closed-needed (collect-closed-needed-defs direct-targets allof-targets base-defs defs-path)
-            final-state
-            (reduce (fn [st target-name]
-                      (let [[st' final-name]
-                            (open-def-entry st target-name base-defs closed-needed defs-path #{})]
-                        (assoc-in st' [:allof-def-name target-name] final-name)))
-                    {:defs base-defs
-                     :opened-name {}
-                     :allof-def-name {}}
-                    (sort allof-targets))]
-        {:defs (:defs final-state)
-         :allof-def-name (:allof-def-name final-state)}))))
-
-(defn- rewrite-bundled-schema
-  [node urn->def allof-def-name defs-path open-allof?]
-  (let [rewrite
-        (fn rewrite [x in-allof-item?]
-          (cond
-            (map? x)
-            (let [has-citena-allof?
-                  (and open-allof?
-                       (sequential? (get x "allOf"))
-                       (boolean (some (fn [item]
-                                        (and (map? item)
-                                             (contains? urn->def (get item "$ref"))))
-                                      (get x "allOf"))))
-                  rebuilt
-                  (reduce-kv (fn [acc k v]
-                               (cond
-                                 (contains? non-schema-value-keys k)
-                                 (assoc acc k v)
-
-                                 (and (contains? schema-map-dict-keys k) (map? v))
-                                 (assoc acc k (update-vals v #(rewrite % false)))
-
-                                 (and (= "$ref" k) (string? v) (contains? urn->def v))
-                                 (let [base-def (get urn->def v)
-                                       final-def (if in-allof-item?
-                                                   (get allof-def-name base-def base-def)
-                                                   base-def)]
-                                   (assoc acc k (str defs-path final-def)))
-
-                                 (and (= "allOf" k) (sequential? v))
-                                 (assoc acc k (mapv #(rewrite % true) v))
-
-                                 :else
-                                 (assoc acc k (rewrite v false))))
-                             {}
-                             x)]
-              (if (and has-citena-allof?
-                       (not (contains? rebuilt "unevaluatedProperties"))
-                       (not (contains? rebuilt "additionalProperties")))
-                (assoc rebuilt "unevaluatedProperties" false)
-                rebuilt))
-
-            (vector? x) (mapv #(rewrite % false) x)
-            (sequential? x) (mapv #(rewrite % false) x)
-            :else x))]
-    (rewrite node false)))
+  ([opts]
+   (schema-json/export-json-schemas
+    (merge {:registry core-definitions
+            :default-roots default-export-roots}
+           opts))))
 
 (defn bundle-schema
   "Resolves offline `urn:citena:schema:<name>#/$defs/<Def>` (and manifest root
@@ -1835,61 +1213,13 @@
   Returns a `citena.result` holding `{:schema map :json pretty-json-string}`."
   ([consumer-schema]
    (bundle-schema consumer-schema {}))
-  ([consumer-schema {:keys [registry closure-mode]
-                     :or {registry core-definitions
-                          closure-mode :additional-properties}}]
-   (cond
-     (not (map? consumer-schema))
-     (result/err :schema/invalid-input
-                 "Consumer schema must be a JSON object map"
-                 [])
-
-     (not (contains? #{:additional-properties :unevaluated-properties} closure-mode))
-     (result/err :schema/invalid-closure-mode
-                 (str "Unsupported closure-mode (expected :additional-properties or :unevaluated-properties): "
-                      (pr-str closure-mode))
-                 [:closure-mode])
-
-     :else
-     (let [schema-cfg (defaults/section :schema)
-           draft (:draft schema-cfg)
-           defs-path (:definitions_path schema-cfg)
-           normalized (stringify-json-keys consumer-schema)
-           declared-draft (get normalized "$schema")]
-       (if (and (some? declared-draft) (not= draft declared-draft))
-         (result/err :schema/unsupported-draft
-                     (str "Unsupported $schema dialect (expected " draft "): " (pr-str declared-draft))
-                     ["$schema"])
-         (let [all-defs (collect-all-defs registry defs-path)
-               export-index (build-export-def-index registry draft defs-path all-defs)
-               {:keys [errors direct-targets allof-targets urn->def]}
-               (scan-consumer-schema normalized export-index)]
-           (if (seq errors)
-             (result/errors errors)
-             (let [open-allof? (= :unevaluated-properties closure-mode)
-                   {:keys [defs allof-def-name]}
-                   (prepare-bundled-defs direct-targets allof-targets all-defs defs-path closure-mode)
-                   existing-defs (or (get normalized "$defs") {})
-                   collision-errs
-                   (into []
-                         (keep (fn [def-name]
-                                 (when (contains? existing-defs def-name)
-                                   (result/error :schema/def-collision
-                                                 (str "Consumer $defs already defines colliding definition: " def-name)
-                                                 ["$defs" def-name]))))
-                         (sort (keys defs)))]
-               (if (seq collision-errs)
-                 (result/errors collision-errs)
-                 (let [rewritten (rewrite-bundled-schema normalized urn->def allof-def-name defs-path open-allof?)
-                       rewritten-defs (or (get rewritten "$defs") {})
-                       merged-defs (merge rewritten-defs defs)
-                       with-defs (cond-> (assoc rewritten "$schema" draft)
-                                   (seq merged-defs) (assoc "$defs" merged-defs))
-                       sorted (sort-keys-deep with-defs)
-                       rendered (str (json/generate-string sorted {:pretty true}) "\n")]
-                   (assert-no-remote-id! sorted [])
-                   (result/ok {:schema sorted
-                               :json rendered})))))))))))
+  ([consumer-schema opts]
+   (schema-bundle/bundle-schema
+    consumer-schema
+    (merge {:registry core-definitions
+            :closure-mode :additional-properties
+            :default-roots default-export-roots}
+           opts))))
 
 (defn write-json-schemas!
   "Thin effectful shell writing exported Draft 2020-12 JSON Schemas into
@@ -1897,12 +1227,11 @@
   ([out-dir]
    (write-json-schemas! out-dir {}))
   ([out-dir opts]
-   (let [dir (io/file out-dir)
-         schemas (export-json-schemas opts)]
-     (.mkdirs dir)
-     (doseq [[filename content] schemas]
-       (spit (io/file dir filename) content))
-     (vec (keys schemas)))))
+   (schema-json/write-json-schemas!
+    out-dir
+    (merge {:registry core-definitions
+            :default-roots default-export-roots}
+           opts))))
 
 (defn -main
   "CLI helper supporting `export <out-dir>` for schema generation and parity

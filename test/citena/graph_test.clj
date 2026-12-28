@@ -33,7 +33,7 @@
                      :authors ["Other Author"]
                      :year 2024}}
    :sources {"src-git" {:witness {:witness_id "w-git"
-                                  :kind :git_span
+                                  :kind :git_file
                                   :work_id "wk-spec"
                                   :repo "https://example.org/org/repo.git"
                                   :rev "0123456789abcdef"
@@ -133,13 +133,14 @@
            (get-in (:value res) [:resolved_citations "node-root" 0 :anchor :container])))
     (is (nil? (get-in (:value res) [:resolved_citations "node-root" 1 :work_id]))))
 
-  (testing "accepts standalone witnesses with no Work wrapper at all"
-    (let [standalone {:sources {"s1" {:witness {:witness_id "w1"
-                                                :kind :local_cli
+  (testing "accepts standalone witnesses with no Work wrapper at all and defaults omitted witness_id to source_id"
+    (let [standalone {:sources {"s1" {:witness {:kind :local_cli
                                                 :command ["echo" "ok"]}}}
                       :nodes {"n1" {:verification_status :verified
-                                    :citations [{:source_id "s1" :mode :cite}]}}}]
-      (is (result/ok? (graph/validate-graph standalone))))))
+                                    :citations [{:source_id "s1" :mode :cite}]}}}
+          res (graph/validate-graph standalone)]
+      (is (result/ok? res) (pr-str res))
+      (is (= "s1" (get-in (:value res) [:resolved_citations "n1" 0 :witness :witness_id]))))))
 
 (deftest validate-graph-dangling-and-cycle-errors-test
   (testing "rejects dangling work_id, source_id, witness_id, and traces_to"
@@ -175,7 +176,7 @@
 (deftest overlay-anchor-invariant-test
   (testing "rejects post-overlay missing container hashes when inheriting container from sources.yaml"
     (let [g {:sources {"s-container" {:witness {:witness_id "w-1"
-                                                :kind :git_span
+                                                :kind :git_file
                                                 :repo "https://example.org/r.git"
                                                 :rev "0123456789abcdef"
                                                 :path "a.md"}
@@ -192,7 +193,7 @@
 
   (testing "rejects post-overlay unexpected container hashes on whole-file source"
     (let [g {:sources {"s-file" {:witness {:witness_id "w-1"
-                                           :kind :git_span
+                                           :kind :git_file
                                            :repo "https://example.org/r.git"
                                            :rev "0123456789abcdef"
                                            :path "a.txt"}}}
@@ -223,7 +224,7 @@
 
   (testing "drops invalidated inherited hashes when overriding container, span, or path"
     (let [base-src {"s-full" {:witness {:witness_id "w-1"
-                                        :kind :git_span
+                                        :kind :git_file
                                         :repo "https://example.org/r.git"
                                         :rev "0123456789abcdef"
                                         :path "a.md"}
@@ -298,12 +299,10 @@
     (is (= :graph/duplicate-witness-id (-> res :errors first :code)))))
 
 (deftest validate-graph-locks-shape-test
-  (let [res (graph/validate-graph {:synthesis_locks ["not-a-map"]
-                                   :locks "also-not-a-map"})
+  (let [res (graph/validate-graph {:synthesis_locks ["not-a-map"]})
         codes (set (map :code (:errors res)))]
     (is (result/err? res))
-    (is (contains? codes :graph/invalid-synthesis-locks))
-    (is (contains? codes :graph/invalid-locks))))
+    (is (contains? codes :graph/invalid-synthesis-locks))))
 
 (deftest author-clusters-query-test
   (let [clusters (graph/author-clusters (sample-graph))
@@ -645,15 +644,15 @@
 
 (deftest output-scope-overlay-propagation-test
   (let [base-scope {:kind :columns :delimiter :whitespace :columns [1 2]}
-        override-scope {:kind :json_pointer :pointer "/version"}
+        override-scope {:kind :border_section :start "Flags:\n" :end "\nEndFlags"}
         sources {"src-cli" {:path "snapshots/cli.txt"
+                            :output_scope base-scope
                             :witness {:witness_id "w-cli"
                                       :kind :local_cli
-                                      :command ["tool" "info"]
-                                      :output_scope base-scope}
+                                      :command ["tool" "info"]}
                             :hashes {:file_sha256 sha-a
                                      :quote_sha256 sha-b}}}]
-    (testing "inherits witness output_scope and allows whole-projection anchor without span"
+    (testing "inherits source output_scope and allows whole-projection anchor without span"
       (let [res (graph/resolve-citation {:sources sources}
                                         {:source_id "src-cli" :mode :cite})]
         (is (result/ok? res) (pr-str res))
@@ -723,7 +722,7 @@
                                    :verification_status :verified
                                    :citations [{:source_id "cli-volatile"
                                                 :mode :cite
-                                                :output_scope {:kind :json_pointer :pointer "/a"}
+                                                :output_scope {:kind :border_section :start "a" :end "b"}
                                                 :hashes {:file_sha256 sha-a
                                                          :quote_sha256 sha-d}}]}
                           "n-whole-override" {:id "n-whole-override"

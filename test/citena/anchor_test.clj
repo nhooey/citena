@@ -4,7 +4,7 @@
    [citena.anchor :as anchor]
    [citena.cli-scope :as cli-scope]
    [citena.hash :as hash]
-   [citena.markdown :as markdown]
+   [citena.json-parser :as json-parser]
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -125,15 +125,13 @@
                         sample-doc
                         {:container {:kind :line_range :start 1 :end 2}
                          :span {:exact "Guide" :match_mode :raw_markdown}})
-        code-form-res (anchor/resolve-anchor
-                       sample-doc
-                       {:container {:kind :code_form
-                                    :language "clojure"
-                                    :node_type "list_lit"
-                                    :symbol_path ["greet"]}
-                        :span {:exact "greet" :match_mode :raw_markdown}})]
+        unknown-res (anchor/resolve-anchor
+                     sample-doc
+                     {:container {:kind :unknown_container
+                                  :selector "greet"}
+                      :span {:exact "greet" :match_mode :raw_markdown}})]
     (is (= :anchor/unsupported-container (-> line-range-res :errors first :code)))
-    (is (= :anchor/unsupported-container (-> code-form-res :errors first :code)))))
+    (is (= :anchor/unsupported-container (-> unknown-res :errors first :code)))))
 
 (deftest duplicate-heading-and-fenced-code-lang-selection-test
   (let [doc "# Sec\n\nOne.\n\n# Sec\n\nTwo.\n\n```python\nprint(1)\n```\n\n```clojure\n(+ 1 2)\n```\n"
@@ -163,7 +161,7 @@
                  "```python\nprint(2)\n```\n\n"
                  "```clojure\n(* 2 3)\n```\n\n"
                  "| a | b |\n| - | - |\n| 1 | 2 |\n")
-        containers (:value (markdown/parse-containers (commonmark/parser) doc))]
+        containers (:value (commonmark/parse-containers (commonmark/parser) doc))]
     (is (seq containers))
     (doseq [c containers]
       (let [res (anchor/resolve-anchor doc {:container (:address c)
@@ -252,65 +250,71 @@
              (-> (cli-scope/project-bytes "a b\n1 2\n" {:kind :columns :delimiter :whitespace :columns [1] :key_column 1 :row_key "nope"})
                  :errors first :code))))))
 
-(deftest cli-output-scope-json-pointer-and-border-section-test
-  (testing "RFC 6901 ~0/~1 unescaping, array indexing, scalars, and RFC 8785 JCS canonicalization"
+(deftest json-pointer-container-and-border-section-test
+  (testing "RFC 6901 ~0/~1 unescaping, array indexing, scalars, and RFC 8785 JCS canonicalization via json_pointer container"
     (let [json-a "{\"a/b\":{\"c~d\":[{\"z\":2,\"a\":1}],\"~1\":\"tilde-one\",\"flag\":true,\"empty\":null,\"num\":42.0},\"noisy\":\"123\"}"
           json-b "{\"noisy\":\"999\",\"a/b\":{\"num\":42,\"empty\":null,\"flag\":true,\"~1\":\"tilde-one\",\"c~d\":[{\"a\":1,\"z\":2}]}}"
-          scope-obj {:kind :json_pointer :pointer "/a~1b/c~0d/0"}
-          scope-tilde {:kind :json_pointer :pointer "/a~1b/~01"}
-          scope-null {:kind :json_pointer :pointer "/a~1b/empty"}
-          scope-num {:kind :json_pointer :pointer "/a~1b/num"}
-          scope-bool {:kind :json_pointer :pointer "/a~1b/flag"}
-          res-a (anchor/resolve-anchor json-a {:output_scope scope-obj})
-          res-b (anchor/resolve-anchor json-b {:output_scope scope-obj})
-          res-tilde (anchor/resolve-anchor json-a {:output_scope scope-tilde})
-          res-null (anchor/resolve-anchor json-a {:output_scope scope-null})
-          res-num (anchor/resolve-anchor json-a {:output_scope scope-num})
-          res-bool (anchor/resolve-anchor json-a {:output_scope scope-bool})]
+          cont-obj {:kind :json_pointer :pointer "/a~1b/c~0d/0"}
+          cont-tilde {:kind :json_pointer :pointer "/a~1b/~01"}
+          cont-null {:kind :json_pointer :pointer "/a~1b/empty"}
+          cont-num {:kind :json_pointer :pointer "/a~1b/num"}
+          cont-bool {:kind :json_pointer :pointer "/a~1b/flag"}
+          res-a (anchor/resolve-anchor json-a {:container cont-obj :span {:exact "{\"a\":1,\"z\":2}" :match_mode :raw_markdown}})
+          res-b (anchor/resolve-anchor json-b {:container cont-obj :span {:exact "{\"a\":1,\"z\":2}" :match_mode :raw_markdown}})
+          res-tilde (json-parser/project-json-pointer json-a cont-tilde)
+          res-null (json-parser/project-json-pointer json-a cont-null)
+          res-num (json-parser/project-json-pointer json-a cont-num)
+          res-bool (json-parser/project-json-pointer json-a cont-bool)]
       (is (result/ok? res-a))
       (is (result/ok? res-b))
       (is (= "{\"a\":1,\"z\":2}" (:quote (:value res-a))))
+      (is (= (get-in res-a [:value :hashes :container_exact_sha256])
+             (get-in res-b [:value :hashes :container_exact_sha256])))
       (is (= (get-in res-a [:value :hashes :quote_sha256])
              (get-in res-b [:value :hashes :quote_sha256])))
       (is (result/ok? res-tilde))
-      (is (= "\"tilde-one\"" (:quote (:value res-tilde))))
-      (is (= "null" (:quote (:value res-null))))
-      (is (= "42" (:quote (:value res-num))))
-      (is (= "true" (:quote (:value res-bool))))))
+      (is (= "\"tilde-one\"" (:value res-tilde)))
+      (is (= "null" (:value res-null)))
+      (is (= "42" (:value res-num)))
+      (is (= "true" (:value res-bool)))))
 
-  (testing "fails closed on empty/blank JSON, trailing garbage, invalid JSON, invalid RFC 6901 pointer, and missing paths"
-    (is (= :scope/invalid-json
-           (-> (cli-scope/project-bytes "" {:kind :json_pointer :pointer ""})
+  (testing "cli-scope rejects json_pointer output_scope (json_pointer lives solely in Container)"
+    (is (= :scope/invalid-scope
+           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "/a"})
+               :errors first :code))))
+
+  (testing "json-parser fails closed on empty/blank JSON, trailing garbage, invalid JSON, invalid RFC 6901 pointer, and missing paths"
+    (is (= :json/invalid-json
+           (-> (json-parser/project-json-pointer "" {:kind :json_pointer :pointer ""})
                :errors first :code)))
-    (is (= :scope/invalid-json
-           (-> (cli-scope/project-bytes "   \n" {:kind :json_pointer :pointer ""})
+    (is (= :json/invalid-json
+           (-> (json-parser/project-json-pointer "   \n" {:kind :json_pointer :pointer ""})
                :errors first :code)))
-    (is (= :scope/invalid-json
-           (-> (cli-scope/project-bytes "{\"a\":1} trailing" {:kind :json_pointer :pointer "/a"})
+    (is (= :json/invalid-json
+           (-> (json-parser/project-json-pointer "{\"a\":1} trailing" {:kind :json_pointer :pointer "/a"})
                :errors first :code)))
-    (is (= :scope/invalid-json
-           (-> (cli-scope/project-bytes "{\"a\":1} {\"b\":2}" {:kind :json_pointer :pointer "/a"})
+    (is (= :json/invalid-json
+           (-> (json-parser/project-json-pointer "{\"a\":1} {\"b\":2}" {:kind :json_pointer :pointer "/a"})
                :errors first :code)))
-    (is (= :scope/invalid-json
-           (-> (cli-scope/project-bytes "{not-json" {:kind :json_pointer :pointer "/a"})
+    (is (= :json/invalid-json
+           (-> (json-parser/project-json-pointer "{not-json" {:kind :json_pointer :pointer "/a"})
                :errors first :code)))
     (is (= "null"
-           (get-in (cli-scope/project-bytes "null\n" {:kind :json_pointer :pointer ""})
-                   [:value :text])))
-    (is (= :scope/invalid-json-pointer
-           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "a"})
+           (:value (json-parser/project-json-pointer "null\n" {:kind :json_pointer :pointer ""}))))
+    (is (= :anchor/invalid-container
+           (-> (json-parser/project-json-pointer "{\"a\":1}" {:kind :json_pointer :pointer "a"})
                :errors first :code)))
-    (is (= :scope/invalid-json-pointer
-           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "/a~2b"})
+    (is (= :anchor/invalid-container
+           (-> (json-parser/project-json-pointer "{\"a\":1}" {:kind :json_pointer :pointer "/a~2b"})
                :errors first :code)))
-    (is (= :scope/json-pointer-not-found
-           (-> (cli-scope/project-bytes "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/01"})
+    (is (= :anchor/missing-container
+           (-> (json-parser/project-json-pointer "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/01"})
                :errors first :code)))
-    (is (= :scope/json-pointer-not-found
-           (-> (cli-scope/project-bytes "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/5"})
+    (is (= :anchor/missing-container
+           (-> (json-parser/project-json-pointer "{\"a\":[10]}" {:kind :json_pointer :pointer "/a/5"})
                :errors first :code)))
-    (is (= :scope/json-pointer-not-found
-           (-> (cli-scope/project-bytes "{\"a\":1}" {:kind :json_pointer :pointer "/missing"})
+    (is (= :anchor/missing-container
+           (-> (json-parser/project-json-pointer "{\"a\":1}" {:kind :json_pointer :pointer "/missing"})
                :errors first :code))))
 
   (testing "border_section extracts literal bounded sections with CRLF normalization and occurrence disambiguation"
@@ -365,15 +369,15 @@
                                   (json/generate-string k2') ":" (json/generate-string v2) ","
                                   (json/generate-string k1) ":" v1
                                   "}}")
-                      scope {:kind :json_pointer :pointer "/target"}
-                      r1 (anchor/resolve-anchor json-1 {:output_scope scope})
-                      r2 (anchor/resolve-anchor json-2 {:output_scope scope})]
+                      cont {:kind :json_pointer :pointer "/target"}
+                      r1 (json-parser/extract-container json-1 cont)
+                      r2 (json-parser/extract-container json-2 cont)]
                   (and (result/ok? r1)
                        (result/ok? r2)
-                       (= (get-in r1 [:value :quote])
-                          (get-in r2 [:value :quote]))
-                       (= (get-in r1 [:value :hashes :quote_sha256])
-                          (get-in r2 [:value :hashes :quote_sha256]))))))
+                       (= (get-in r1 [:value :text])
+                          (get-in r2 [:value :text]))
+                       (= (hash/sha256-string (get-in r1 [:value :text]))
+                          (hash/sha256-string (get-in r2 [:value :text])))))))
 
 (deftest html-element-anchor-and-span-candidates-test
   (let [html-doc (str "<html><body><article id=\"guide\">"

@@ -55,13 +55,13 @@
                 (:synth_results resolved-ctx)
                 (map (fn [sn]
                        {:node_id (or (:node_id sn) (:id sn))
-                        :status :missing-lock
+                        :status :missing_lock
                         :model (:model sn)})
                      (:synth_nodes resolved-ctx)))]
     (->> raw
          (map (fn [entry]
                 (medley/assoc-some {:node_id (or (:node_id entry) (:id entry))
-                                    :status (or (:status entry) :missing-lock)}
+                                    :status (or (:status entry) :missing_lock)}
                                    :input_hash (:input_hash entry)
                                    :prompt_hash (:prompt_hash entry)
                                    :config_hash (:config_hash entry)

@@ -11,7 +11,6 @@
    [citena.api :as api]
    [citena.cli :as cli]
    [citena.hash :as hash]
-   [citena.markdown :as md]
    [citena.markdown.commonmark :as cm]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -135,7 +134,7 @@
   [^File source-file case-spec]
   (let [parser (cm/parser)
         raw (materialize-source-bytes source-file case-spec)
-        res (md/parse-containers parser raw)]
+        res (cm/parse-containers parser raw)]
     (assert (result/ok? res) (str "Failed parsing " (.getPath source-file)))
     (mapv (fn [c]
             (string/join "\t"
@@ -235,7 +234,7 @@
         "verify"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
               base-opts (cond-> {:strict? (boolean (:strict case-spec))
-                                 :skip-drift? (boolean (:no_drift case-spec))
+                                 :skip-drift? (boolean (:graph_only case-spec))
                                  :show-private (boolean (:show_private case-spec))
                                  :source-store source-store
                                  :source-inventory source-inventory}
@@ -264,8 +263,8 @@
                     (str label " no-suppress suppressed_outer_churn")))
               (when (contains? case-spec :no_suppress_expected_ambient_update)
                 (is (= (:no_suppress_expected_ambient_update case-spec)
-                       (get-in ns-res [:value :drift :summary :ambient-update]))
-                    (str label " no-suppress ambient-update"))))))
+                       (get-in ns-res [:value :drift :summary :ambient_update]))
+                    (str label " no-suppress ambient_update"))))))
 
         "build"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
@@ -484,8 +483,8 @@
         (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-cap-" (into-array FileAttribute [])))
               stub-path (.getPath (io/file dir (:stub_script case-spec)))]
           (try
-            (let [res (cli/run-cli ["capture" (:url case-spec)
-                                    "--out-dir" (.getPath out-dir)
+            (let [res (cli/run-cli ["snapshot" "capture" (:url case-spec)
+                                    "--out" (.getPath out-dir)
                                     "--source-id" (:source_id case-spec)
                                     "--capture-cmd" (str (:provider case-spec) "=" stub-path)
                                     "--format" "json"])
@@ -547,7 +546,7 @@
       "verify"
       (let [base-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json"]
                               source-args
-                              (when (:no_drift case-spec) ["--no-drift"])
+                              (when (:graph_only case-spec) ["--graph-only"])
                               (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
                               (when (:strict case-spec) ["--strict"])
                               (when (:full_audit case-spec) ["--full-audit"]))
@@ -676,9 +675,9 @@
                           (:no_suppress_expected_suppressed_outer_churn case-spec)
                           (get-in ns-json [:drift :summary :suppressed_outer_churn])))
             (when (contains? case-spec :no_suppress_expected_ambient_update)
-              (assert-eq! (str "CLI verify --no-suppress ambient-update mismatch in " label)
+              (assert-eq! (str "CLI verify --no-suppress ambient_update mismatch in " label)
                           (:no_suppress_expected_ambient_update case-spec)
-                          (get-in ns-json [:drift :summary :ambient-update]))))))
+                          (get-in ns-json [:drift :summary :ambient_update]))))))
 
       "build"
       (let [out-dir (.toFile (Files/createTempDirectory "citena-conf-out-" (into-array FileAttribute [])))]
@@ -815,7 +814,6 @@
                                           (when-let [kc (:key_column os)] ["--scope-key-column" (str kc)])
                                           (when-let [rk (:row_key os)] ["--scope-row-key" (str rk)])
                                           (when-let [j (:join os)] ["--scope-join" (str j)]))
-                                  "json_pointer" ["--scope-pointer" (:pointer os)]
                                   "border_section" ["--scope-start" (:start os) "--scope-end" (:end os)]
                                   []))
                               (when-let [ex (:exact case-spec)] ["--exact" ex])
@@ -960,8 +958,8 @@
       (let [out-dir (.toFile (Files/createTempDirectory "citena-cli-conf-cap-" (into-array FileAttribute [])))
             stub-path (.getPath (io/file dir (:stub_script case-spec)))]
         (try
-          (let [res (exec-bin [bin-path "capture" (:url case-spec)
-                               "--out-dir" (.getPath out-dir)
+          (let [res (exec-bin [bin-path "snapshot" "capture" (:url case-spec)
+                               "--out" (.getPath out-dir)
                                "--source-id" (:source_id case-spec)
                                "--capture-cmd" (str (:provider case-spec) "=" stub-path)
                                "--format" "json"])

@@ -12,11 +12,7 @@
   }, {
     "type" : "cheshire.prettyprint.CustomPrettyPrinter"
   }, {
-    "type" : "citena.markdown.MarkdownParser"
-  }, {
     "type" : "citena.markdown.commonmark.CommonMarkAdapter"
-  }, {
-    "type" : "citena.shell.sources$open_source_store$fn__9762$fn__9763$fn__9772$fn__9781$store_fn__9782"
   }, {
     "type" : "clojure.asm.ClassVisitor"
   }, {

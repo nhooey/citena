@@ -521,7 +521,7 @@
 
 (def execution-witness-kinds
   "Execution-backed witness kinds subject to `policy.min_attestation` gates."
-  #{:ci_run :code_experiment :experiment :local_cli})
+  #{:ci_run :experiment :local_cli})
 
 (defn non-public-witness-reason
   "Returns a diagnostic reason string when `witness` is forbidden under

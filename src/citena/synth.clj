@@ -72,7 +72,7 @@
 (defn- classify-entry
   [computed entry]
   (if (nil? entry)
-    {:status :missing-lock
+    {:status :missing_lock
      :stale_fields []}
     (let [output-ok? (= (:output_hash entry)
                         (hash/sha256-string (or (:output entry) "")))
@@ -81,10 +81,10 @@
                          (not= (:prompt_hash entry) (:prompt_hash computed)) (conj :prompt_hash)
                          (not= (:config_hash entry) (:config_hash computed)) (conj :config_hash))
           status (cond
-                   (not output-ok?) :corrupt-output
-                   (not= (:input_hash entry) (:input_hash computed)) :stale-inputs
-                   (not= (:prompt_hash entry) (:prompt_hash computed)) :stale-prompt
-                   (not= (:config_hash entry) (:config_hash computed)) :stale-config
+                   (not output-ok?) :corrupt_output
+                   (not= (:input_hash entry) (:input_hash computed)) :stale_inputs
+                   (not= (:prompt_hash entry) (:prompt_hash computed)) :stale_prompt
+                   (not= (:config_hash entry) (:config_hash computed)) :stale_config
                    :else :fresh)]
       {:status status
        :stale_fields (cond-> stale-fields
@@ -101,11 +101,11 @@
   (let [freqs (frequencies (map :status results))]
     {:total (count results)
      :fresh (get freqs :fresh 0)
-     :stale-inputs (get freqs :stale-inputs 0)
-     :stale-prompt (get freqs :stale-prompt 0)
-     :stale-config (get freqs :stale-config 0)
-     :missing-lock (get freqs :missing-lock 0)
-     :corrupt-output (get freqs :corrupt-output 0)}))
+     :stale_inputs (get freqs :stale_inputs 0)
+     :stale_prompt (get freqs :stale_prompt 0)
+     :stale_config (get freqs :stale_config 0)
+     :missing_lock (get freqs :missing_lock 0)
+     :corrupt_output (get freqs :corrupt_output 0)}))
 
 (defn- inspect-nodes
   [synth-nodes entries sources witnesses]

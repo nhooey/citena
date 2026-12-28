@@ -5,5 +5,5 @@ sources_dir: sources
 strict: false
 expected_exit: 0
 strict_expected_exit: 1
-expected_drift_status: context-drift
-expected_reason: semantic-edit
+expected_drift_status: context_drift
+expected_reason: semantic_edit

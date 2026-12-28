@@ -93,7 +93,7 @@
     (is (result/err? (schema/validate :citena/Container {:kind :json_pointer :pointer "missing-slash"})))
     (is (result/err? (schema/validate :citena/Container {:kind :json_pointer :pointer "/a" :extra true}))))
 
-  (testing "JSON pointer container drift: outer churn/reordering -> ambient-update; inner change -> context-drift / quote-drift"
+  (testing "JSON pointer container drift: outer churn/reordering -> ambient_update; inner change -> context_drift / quote_drift"
     (let [v1 "{\"meta\":{\"ts\":1},\"payload\":{\"status\":\"ready\",\"count\":3}}"
           v2-ambient "{\n  \"payload\": {\n    \"count\": 3,\n    \"status\": \"ready\"\n  },\n  \"meta\": {\n    \"ts\": 2\n  }\n}\n"
           v3-context "{\"meta\":{\"ts\":2},\"payload\":{\"status\":\"ready\",\"count\":4}}"
@@ -106,9 +106,9 @@
           sources {"api-doc" {:witness {:witness_id "w-1" :kind :local_file :path "api.txt"}
                               :path "api.txt"}}]
       (is (= :fresh (:status (drift/evaluate-citation cit sources (constantly v1)))))
-      (is (= :ambient-update (:status (drift/evaluate-citation cit sources (constantly v2-ambient)))))
-      (is (= :context-drift (:status (drift/evaluate-citation cit sources (constantly v3-context)))))
-      (is (= :quote-drift (:status (drift/evaluate-citation cit sources (constantly v4-quote))))))))
+      (is (= :ambient_update (:status (drift/evaluate-citation cit sources (constantly v2-ambient)))))
+      (is (= :context_drift (:status (drift/evaluate-citation cit sources (constantly v3-context)))))
+      (is (= :quote_drift (:status (drift/evaluate-citation cit sources (constantly v4-quote))))))))
 
 (deftest api-parsers-override-seam-test
   (let [calls (atom 0)

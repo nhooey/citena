@@ -8,6 +8,7 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.rationale :as rationale]
    [citena.result :as result]
+   [citena.utf8 :as utf8]
    [clojure.string :as string]
    [medley.core :as medley])
   (:import
@@ -70,11 +71,13 @@
 
 (defn rebase-headings
   "Rebases all top-level Markdown heading levels in `md` by `delta` using
-  `citena.markdown/extract-headings` AST byte spans (never regex substitution),
-  leaving `#` lines inside fenced code blocks completely untouched.
+  `citena.markdown.commonmark/extract-headings` AST byte spans (never regex
+  substitution), leaving `#` lines inside fenced code blocks completely
+  untouched.
 
   Options:
-  - `:parser` — `MarkdownParser` instance (default `(commonmark/parser)`).
+  - `:parsers` — format-indexed `citena.parser/ContentParser` map (uses
+    `:markdown` when it is a `CommonMarkAdapter`, otherwise `(commonmark/parser)`).
   - `:overflow` — `:clamp` (default, clamps to H1..H6) or `:error` (returns
     `:compose/heading-level-overflow` when any target level falls outside 1..6).
   - `:normalize-atx?` — when true, converts Setext headings to ATX even at
@@ -82,54 +85,60 @@
     ATX)."
   ([md delta]
    (rebase-headings md delta {}))
-  ([md delta {:keys [parser overflow normalize-atx?]
-              :or {parser (commonmark/parser)
-                   overflow :clamp
+  ([md delta {:keys [parsers overflow normalize-atx?]
+              :or {overflow :clamp
                    normalize-atx? false}}]
-   (cond
-     (not (string? md))
-     (result/err :compose/invalid-markdown "Markdown content must be a string")
+   (let [md-adapter (let [p (get parsers :markdown)]
+                      (if (instance? citena.markdown.commonmark.CommonMarkAdapter p)
+                        p
+                        (commonmark/parser)))]
+     (cond
+       (not (string? md))
+       (result/err :compose/invalid-markdown "Markdown content must be a string")
 
-     (not (#{:clamp :error} overflow))
-     (result/err :compose/invalid-overflow-mode
-                 "heading :overflow mode must be :clamp or :error")
+       (not (#{:clamp :error} overflow))
+       (result/err :compose/invalid-overflow-mode
+                   "heading :overflow mode must be :clamp or :error")
 
-     :else
-     (result/let-ok [^bytes raw-bytes (markdown/->utf8-bytes md)
-                     headings (markdown/extract-headings parser raw-bytes)]
-       (if (empty? headings)
-         (result/ok md)
-         (let [checked (mapv (fn [h]
-                               (let [raw-lvl (+ (long (:level h)) (long delta))
-                                     clamped (max 1 (min 6 raw-lvl))]
-                                 {:heading h
-                                  :raw-level raw-lvl
-                                  :target-level clamped}))
-                             headings)
-               overflow-errs (when (= :error overflow)
-                               (into []
-                                     (keep (fn [{:keys [heading raw-level]}]
-                                             (when (or (< raw-level 1) (> raw-level 6))
-                                               (result/error :compose/heading-level-overflow
-                                                             (str "Heading \"" (:text heading)
-                                                                  "\" rebased to invalid level " raw-level)
-                                                             []))))
-                                     checked))]
-           (if (seq overflow-errs)
-             (result/errors overflow-errs)
-             (let [edits (mapv (fn [{:keys [heading target-level]}]
-                                 (heading-edit raw-bytes heading target-level normalize-atx?))
-                               checked)
-                   updated (markdown/replace-byte-ranges raw-bytes edits)]
-               (result/ok (String. updated StandardCharsets/UTF_8))))))))))
+       :else
+       (result/let-ok [^bytes raw-bytes (utf8/->utf8-bytes md)
+                       headings (commonmark/extract-headings md-adapter raw-bytes)]
+         (if (empty? headings)
+           (result/ok md)
+           (let [checked (mapv (fn [h]
+                                 (let [raw-lvl (+ (long (:level h)) (long delta))
+                                       clamped (max 1 (min 6 raw-lvl))]
+                                   {:heading h
+                                    :raw-level raw-lvl
+                                    :target-level clamped}))
+                               headings)
+                 overflow-errs (when (= :error overflow)
+                                 (into []
+                                       (keep (fn [{:keys [heading raw-level]}]
+                                               (when (or (< raw-level 1) (> raw-level 6))
+                                                 (result/error :compose/heading-level-overflow
+                                                               (str "Heading \"" (:text heading)
+                                                                    "\" rebased to invalid level " raw-level)
+                                                               []))))
+                                       checked))]
+             (if (seq overflow-errs)
+               (result/errors overflow-errs)
+               (let [edits (mapv (fn [{:keys [heading target-level]}]
+                                   (heading-edit raw-bytes heading target-level normalize-atx?))
+                                 checked)
+                     updated (markdown/replace-byte-ranges raw-bytes edits)]
+                 (result/ok (String. updated StandardCharsets/UTF_8)))))))))))
 
 (defn- rebase-to-target-level
   [md target-level opts]
   (if (or (nil? md) (string/blank? md))
     (result/ok "")
-    (let [parser (or (:parser opts) (commonmark/parser))]
+    (let [p (get-in opts [:parsers :markdown])
+          md-adapter (if (instance? citena.markdown.commonmark.CommonMarkAdapter p)
+                       p
+                       (commonmark/parser))]
       (result/bind
-       (markdown/extract-headings parser md)
+       (commonmark/extract-headings md-adapter md)
        (fn [headings]
          (if (empty? headings)
            (result/ok md)
@@ -144,7 +153,6 @@
   [excerpts slot-id citation]
   (let [candidate-keys (remove nil? [slot-id
                                      (:id citation)
-                                     (:citation_id citation)
                                      (:source_id citation)])]
     (or (some (fn [k]
                 (when (contains? excerpts k)
@@ -212,7 +220,7 @@
                                         node-path []}}]
   (if (or (nil? body) (string/blank? body))
     (result/ok (or body ""))
-    (result/let-ok [^bytes raw-bytes (markdown/->utf8-bytes body)
+    (result/let-ok [^bytes raw-bytes (utf8/->utf8-bytes body)
                     slots (ir/scan-quote-slots body {:parser parser})]
       (if (empty? slots)
         (result/ok body)
@@ -541,7 +549,7 @@
   - `:synth-outputs` — map of `{node-id-or-lock-id locked-markdown-string}`.
   - `:require-synth?` — fail on missing synthesis outputs when true (default `false`).
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
-  - `:parser` — `MarkdownParser` instance (default `(commonmark/parser)`)."
+  - `:parsers` — format-indexed `citena.parser/ContentParser` map."
   ([ir-doc]
    (assemble ir-doc {}))
   ([ir-doc {:keys [excerpts leaf-handlers extension-keys known-refs ctx include-agent-reasons? base-level

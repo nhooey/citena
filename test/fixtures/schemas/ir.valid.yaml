@@ -27,8 +27,11 @@ nodes:
             mode: cite
             verification_status: verified
             output_scope:
-              kind: json_pointer
-              pointer: /features/hooks
+              kind: columns
+              delimiter: whitespace
+              columns:
+                - 1
+                - 2
             hashes:
               file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
               quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

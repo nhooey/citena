@@ -31,14 +31,14 @@
 
 (def snapshot-witness-kinds
   "Witness kinds representing mounted point-in-time snapshots."
-  #{:web_doc :local_cli :git_blob :github_issue :github_pr :github_pr_comment
-    :ci_run :code_experiment})
+  #{:web_doc :local_cli :git_file :github_issue :github_pr :github_pr_comment
+    :ci_run :experiment})
 
 (def ^:private snapshot-witness-kind-values
   #{:web_doc "web_doc" :local_cli "local_cli"
-    :git_blob "git_blob" :github_issue "github_issue"
+    :git_file "git_file" :github_issue "github_issue"
     :github_pr "github_pr" :github_pr_comment "github_pr_comment"
-    :ci_run "ci_run" :code_experiment "code_experiment"})
+    :ci_run "ci_run" :experiment "experiment"})
 
 (def ^:private private-visibilities
   #{:private "private" :copyrighted "copyrighted"})

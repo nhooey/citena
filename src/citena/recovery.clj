@@ -10,7 +10,6 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
-   [citena.markdown :as markdown]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
@@ -168,7 +167,7 @@
   without mutating any files.
 
   Options:
-  - `:parser` — `citena.markdown/MarkdownParser` (default `commonmark/parser`)
+  - `:parsers` — format-indexed `citena.parser/ContentParser` map
   - `:max-candidates` — cap on returned candidates (default from `defaults.yaml`)
   - `:match-threshold` — Bitap threshold in `[0.0, 1.0]` (default `0.5`)
   - `:match-distance` — Bitap distance window (default `1000`)
@@ -221,7 +220,7 @@
                          (anchor/validate-match-mode match-mode true)
 
                          :else (result/ok nil))
-                     ^bytes raw-bytes (markdown/->utf8-bytes doc-input)
+                     ^bytes raw-bytes (utf8/->utf8-bytes doc-input)
                      scoped (if (some? output_scope)
                               (result/bind (parser/lookup-parser parsers :cli)
                                            #(parser/extract-container % raw-bytes output_scope opts))
@@ -256,7 +255,7 @@
 
                             :else
                             (result/map-ok
-                             (markdown/decode-utf8 effective-bytes)
+                             (utf8/decode-utf8 effective-bytes)
                              (fn [decoded] {:text decoded :rule-counts []})))]
              (result/map-ok
               text-res

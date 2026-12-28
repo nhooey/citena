@@ -9,7 +9,7 @@ sources:
   pub-src:
     witness:
       witness_id: w-pub
-      kind: git_span
+      kind: git_file
       work_id: wk-pub
       repo: https://example.org/org/spec.git
       rev: 0123456789abcdef

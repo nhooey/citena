@@ -41,11 +41,11 @@
       (is (= 16777216 (:max_stdout_bytes cap)))))
 
   (testing "project manifests declaring capture commands fail closed with :capture/untrusted-command"
-    (doseq [bad-cfg [{:capture {:commands {:git_blob ["/bin/echo"]}}}
+    (doseq [bad-cfg [{:capture {:commands {:git_file ["/bin/echo"]}}}
                      {:capture {:cmd ["/bin/echo"]}}
                      {:capture {:env_allowlist ["GITHUB_TOKEN"]}}
-                     {:capture_cmds {:git_blob ["/bin/echo"]}}
-                     {:capture_commands {:git_blob ["/bin/echo"]}}]]
+                     {:capture_cmds {:git_file ["/bin/echo"]}}
+                     {:capture_commands {:git_file ["/bin/echo"]}}]]
       (let [res (defaults/validate-override bad-cfg)]
         (is (result/err? res))
         (is (= :capture/untrusted-command (-> res :errors first :code)))))))
@@ -65,7 +65,7 @@
                            "{\"payload_utf8\":\"# Guide\\n\\nCanonical pinned paragraph.\\n\","
                            "\"format\":\"markdown\","
                            "\"suggested_rel_path\":\"vendor/docs/guide.md\","
-                           "\"witness\":{\"witness_id\":\"w-git-guide\",\"kind\":\"git_blob\","
+                           "\"witness\":{\"witness_id\":\"w-git-guide\",\"kind\":\"git_file\","
                            "\"repo\":\"https://github.com/org/repo.git\","
                            "\"rev\":\"0123456789abcdef\","
                            "\"path\":\"docs/guide.md\"}}\n"
@@ -94,7 +94,7 @@
           (let [res (capture-cmd/capture-url!
                      "https://github.com/org/repo/blob/main/docs/guide.md"
                      out-dir
-                     {:capture-cmds {"git_blob" [stub-git]}
+                     {:capture-cmds {"git_file" [stub-git]}
                       :env-allowlist ["CITENA_TEST_TOKEN"]
                       :env-map {"PATH" (System/getenv "PATH")
                                 "UNRELATED_SECRET" "top-secret-leak"
@@ -108,7 +108,7 @@
                   expected-sha (hash/sha256-bytes (.getBytes "# Guide\n\nCanonical pinned paragraph.\n"
                                                              StandardCharsets/UTF_8))]
               (is (= 1 (:protocol_version req)))
-              (is (= "git_blob" (:provider req)))
+              (is (= "git_file" (:provider req)))
               (is (= "github-blob" (:route_id req)))
               (is (= "https://github.com/org/repo/blob/main/docs/guide.md" (:presentation_url req)))
               ;; Env scrubbing: unrelated secret stripped, explicitly allowlisted auth var forwarded.
@@ -142,7 +142,7 @@
                                 "cat <<'JSON'\n"
                                 "{\"payload_utf8\":\"bad\",\"format\":\"markdown\","
                                 "\"suggested_rel_path\":\"../escape.md\","
-                                "\"witness\":{\"witness_id\":\"w-esc\",\"kind\":\"git_blob\","
+                                "\"witness\":{\"witness_id\":\"w-esc\",\"kind\":\"git_file\","
                                 "\"repo\":\"https://github.com/org/repo.git\",\"rev\":\"0123456789abcdef\",\"path\":\"x.md\"}}\n"
                                 "JSON\n"))
               invalid-json-stub (write-executable!
@@ -157,25 +157,25 @@
               esc-res (capture-cmd/capture-url!
                        "https://github.com/org/repo/blob/main/x.md"
                        clean-out
-                       {:capture-cmds {"git_blob" [escape-stub]}})
+                       {:capture-cmds {"git_file" [escape-stub]}})
               bad-json-res (capture-cmd/capture-url!
                             "https://github.com/org/repo/blob/main/x.md"
                             clean-out
-                            {:capture-cmds {"git_blob" [invalid-json-stub]}})
+                            {:capture-cmds {"git_file" [invalid-json-stub]}})
               overflow-res (capture-cmd/capture-url!
                             "https://github.com/org/repo/blob/main/x.md"
                             clean-out
-                            {:capture-cmds {"git_blob" [overflow-stub]}
+                            {:capture-cmds {"git_file" [overflow-stub]}
                              :max-stdout-bytes 512})
               timeout-res (capture-cmd/capture-url!
                            "https://github.com/org/repo/blob/main/x.md"
                            clean-out
-                           {:capture-cmds {"git_blob" [timeout-stub]}
+                           {:capture-cmds {"git_file" [timeout-stub]}
                             :timeout-ms 150})
               oversized-res (capture-cmd/capture-url!
                              "https://github.com/org/repo/blob/main/x.md"
                              clean-out
-                             {:capture-cmds {"git_blob" [(str (bfs/path tmp "stub-git.sh"))]}
+                             {:capture-cmds {"git_file" [(str (bfs/path tmp "stub-git.sh"))]}
                               :max-file-bytes 8})]
           (is (result/err? esc-res))
           (is (= :capture/invalid-json (-> bad-json-res :errors first :code)))
@@ -204,23 +204,23 @@
                        "{\"payload_utf8\":\"# Architecture\\n\\nCaptured canonical paragraph for pinning.\\n\","
                        "\"format\":\"markdown\","
                        "\"suggested_rel_path\":\"docs/arch.md\","
-                       "\"witness\":{\"witness_id\":\"w-arch\",\"kind\":\"git_blob\","
+                       "\"witness\":{\"witness_id\":\"w-arch\",\"kind\":\"git_file\","
                        "\"repo\":\"https://github.com/org/repo.git\","
                        "\"rev\":\"0123456789abcdef\","
                        "\"path\":\"docs/arch.md\"}}\n"
                        "JSON\n"))
             user-cfg (str (bfs/path tmp "user-config.yaml"))]
-        (spit user-cfg (str "capture:\n  commands:\n    git_blob:\n      - " stub "\n"))
+        (spit user-cfg (str "capture:\n  commands:\n    git_file:\n      - " stub "\n"))
 
-        (testing "citena capture emits schema-validated YAML and JSON SourceEntry and writes snapshot"
-          (let [cap-yaml (cli/run-cli ["capture"
+        (testing "citena snapshot capture emits schema-validated YAML and JSON SourceEntry and writes snapshot"
+          (let [cap-yaml (cli/run-cli ["snapshot" "capture"
                                        "https://github.com/org/repo/blob/main/docs/arch.md"
-                                       "--out-dir" out-dir
+                                       "--out" out-dir
                                        "--source-id" "arch-src"
                                        "--user-config" user-cfg])
-                cap-json (cli/run-cli ["capture"
+                cap-json (cli/run-cli ["snapshot" "capture"
                                        "https://github.com/org/repo/blob/main/docs/arch.md"
-                                       "--out-dir" out-dir
+                                       "--out" out-dir
                                        "--source-id" "arch-src"
                                        "--user-config" user-cfg
                                        "--format" "json"])
@@ -237,7 +237,7 @@
         (testing "citena pin --url captures snapshot and delegates into pure offline pin verified :fresh"
           (let [pin-res (cli/run-cli ["pin"
                                       "--url" "https://github.com/org/repo/blob/main/docs/arch.md"
-                                      "--out-dir" out-dir
+                                      "--out" out-dir
                                       "--source-id" "arch-src"
                                       "--user-config" user-cfg
                                       "--container-kind" "paragraph"
@@ -261,12 +261,12 @@
 
         (testing "project manifest declaring capture commands fails closed with CLI exit 2"
           (spit (str (bfs/path proj-dir "citena.yaml"))
-                "capture:\n  commands:\n    git_blob:\n      - /bin/echo\n")
-          (let [bad (cli/run-cli ["capture"
+                "capture:\n  commands:\n    git_file:\n      - /bin/echo\n")
+          (let [bad (cli/run-cli ["snapshot" "capture"
                                   "https://github.com/org/repo/blob/main/docs/arch.md"
-                                  "--out-dir" (str (bfs/path tmp "should-not-exist"))
+                                  "--out" (str (bfs/path tmp "should-not-exist"))
                                   "--project" proj-dir
-                                  "--capture-cmd" (str "git_blob=" stub)])]
+                                  "--capture-cmd" (str "git_file=" stub)])]
             (is (= 2 (:exit bad)))
             (is (string/includes? (:err bad) "capture/untrusted-command"))
             (is (not (bfs/exists? (str (bfs/path tmp "should-not-exist")))))))
@@ -289,14 +289,14 @@
                        "    path: docs/arch.md\n"
                        "    witness:\n"
                        "      witness_id: w-arch\n"
-                       "      kind: git_blob\n"
+                       "      kind: git_file\n"
                        "      repo: https://github.com/org/repo.git\n"
                        "      rev: 0123456789abcdef\n"
                        "      path: docs/arch.md\n"
                        "      snapshot_sha256: \"" snap-sha "\"\n"))
             (spit (str (bfs/path proj-dir "citations.yaml"))
                   (:value (yaml/emit-string {:schema_version 1 :citations [pinned]})))
-            (doseq [args [["verify" "--project" proj-dir "--no-drift"]
+            (doseq [args [["verify" "--project" proj-dir "--graph-only"]
                           ["drift" "--project" proj-dir "--source" (str "arch-src=" out-dir)]
                           ["recover" "--project" proj-dir "--source" (str "arch-src=" out-dir)]
                           ["pin" "--file" (str (bfs/path out-dir "docs/arch.md")) "--preview"]]]

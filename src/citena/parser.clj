@@ -13,7 +13,8 @@
    [citena.json-parser :as json-parser]
    [citena.markdown :as markdown]
    [citena.markdown.commonmark :as commonmark]
-   [citena.result :as result])
+   [citena.result :as result]
+   [citena.utf8 :as utf8])
   (:import
    (citena.cli_scope CliScopeParser)
    (citena.html HtmlParser)
@@ -34,6 +35,24 @@
   (render-plain-text [parser raw-bytes selector opts]
     "Renders deterministic plain text for `selector` (or the whole document when
     `selector` is nil) wrapped in a `citena.result` envelope."))
+
+(defprotocol CachedContentParser
+  "Optional pre-parse document caching capability for `ContentParser` backends."
+  (parse-document [parser raw-bytes opts]
+    "Parses `raw-bytes` into an immutable reusable document representation
+    wrapped in a `citena.result` envelope.")
+  (extract-container-from-doc [parser parsed-doc selector opts]
+    "Resolves `selector` against an already-parsed document returned by
+    `parse-document`, wrapped in a `citena.result` envelope.")
+  (render-plain-text-from-doc [parser parsed-doc selector opts]
+    "Renders plain text for `selector` (or the whole document when `selector`
+    is nil) from an already-parsed document, wrapped in a `citena.result`
+    envelope."))
+
+(defn supports-document-cache?
+  "Returns true when `parser` implements `CachedContentParser`."
+  [parser]
+  (boolean (and (some? parser) (satisfies? CachedContentParser parser))))
 
 (def container-kind->format
   "Maps canonical container or output_scope `:kind` keywords to parser format keys."
@@ -82,53 +101,27 @@
   (let [opt-limits (select-keys (or opts {}) [:max-file-bytes :max-ast-nodes])]
     (merge default-limits opt-limits)))
 
-(defn- markdown-list-containers
-  [md-parser raw-bytes]
-  (result/map-ok
-   (markdown/parse-containers md-parser raw-bytes)
-   #(mapv assoc-normalization-mode %)))
-
-(defn- markdown-extract-container
-  [md-parser raw-bytes selector]
-  (result/let-ok [containers (markdown-list-containers md-parser raw-bytes)
-                  node (markdown/locate-container containers selector)]
-    (result/ok (assoc-normalization-mode node))))
-
-(defn- markdown-render-plain-text
-  [md-parser raw-bytes selector]
-  (if (some? selector)
-    (result/map-ok (markdown-extract-container md-parser raw-bytes selector) :rendered-text)
-    (markdown/render-plain-text md-parser raw-bytes)))
-
-(defrecord MarkdownParserAdapter [md-parser]
-  ContentParser
-  (list-containers [_ raw-bytes _opts]
-    (markdown-list-containers md-parser raw-bytes))
-  (extract-container [_ raw-bytes selector _opts]
-    (markdown-extract-container md-parser raw-bytes selector))
-  (render-plain-text [_ raw-bytes selector _opts]
-    (markdown-render-plain-text md-parser raw-bytes selector)))
+(defn- commonmark-with-opts
+  [adapter opts]
+  (let [eff-limits (merge-limits (:limits adapter) opts)]
+    (if (= eff-limits (:limits adapter))
+      adapter
+      (assoc adapter :limits eff-limits))))
 
 (extend-protocol ContentParser
   CommonMarkAdapter
   (list-containers [this raw-bytes opts]
-    (let [eff-limits (merge-limits (:limits this) opts)
-          adapter (if (= eff-limits (:limits this))
-                    this
-                    (assoc this :limits eff-limits))]
-      (markdown-list-containers adapter raw-bytes)))
+    (result/map-ok
+     (commonmark/parse-containers (commonmark-with-opts this opts) raw-bytes)
+     #(mapv assoc-normalization-mode %)))
   (extract-container [this raw-bytes selector opts]
-    (let [eff-limits (merge-limits (:limits this) opts)
-          adapter (if (= eff-limits (:limits this))
-                    this
-                    (assoc this :limits eff-limits))]
-      (markdown-extract-container adapter raw-bytes selector)))
+    (result/let-ok [containers (list-containers this raw-bytes opts)
+                    node (markdown/locate-container containers selector)]
+      (result/ok (assoc-normalization-mode node))))
   (render-plain-text [this raw-bytes selector opts]
-    (let [eff-limits (merge-limits (:limits this) opts)
-          adapter (if (= eff-limits (:limits this))
-                    this
-                    (assoc this :limits eff-limits))]
-      (markdown-render-plain-text adapter raw-bytes selector)))
+    (if (some? selector)
+      (result/map-ok (extract-container this raw-bytes selector opts) :rendered-text)
+      (commonmark/render-plain-text (commonmark-with-opts this opts) raw-bytes)))
 
   HtmlParser
   (list-containers [this raw-bytes opts]
@@ -181,18 +174,38 @@
     (if (some? selector)
       (result/map-ok (cli-scope/project-bytes raw-bytes selector) :text)
       (let [eff-opts (merge-limits (:limits this) opts)]
-        (result/map-ok (markdown/decode-input raw-bytes (select-keys eff-opts [:max-file-bytes]))
+        (result/map-ok (utf8/decode-input raw-bytes (select-keys eff-opts [:max-file-bytes]))
                        :text)))))
 
-(defn adapt-markdown-parser
-  "Adapts a `citena.markdown/MarkdownParser` (or existing `ContentParser`) into
-  a `ContentParser`."
-  [p]
-  (cond
-    (nil? p) (commonmark/parser)
-    (satisfies? ContentParser p) p
-    (satisfies? markdown/MarkdownParser p) (->MarkdownParserAdapter p)
-    :else p))
+(extend-protocol CachedContentParser
+  CommonMarkAdapter
+  (parse-document [this raw-bytes opts]
+    (result/map-ok
+     (commonmark/parse-document (commonmark-with-opts this opts) raw-bytes)
+     (fn [doc]
+       (update doc :containers #(mapv assoc-normalization-mode %)))))
+  (extract-container-from-doc [_ parsed-doc selector _opts]
+    (result/map-ok
+     (markdown/locate-container (:containers parsed-doc) selector)
+     assoc-normalization-mode))
+  (render-plain-text-from-doc [_ parsed-doc selector _opts]
+    (if (some? selector)
+      (result/map-ok
+       (markdown/locate-container (:containers parsed-doc) selector)
+       :rendered-text)
+      (result/ok (:rendered-text parsed-doc))))
+
+  HtmlParser
+  (parse-document [this raw-bytes opts]
+    (html/parse-document raw-bytes (merge-limits (:limits this) opts)))
+  (extract-container-from-doc [_ parsed-doc selector _opts]
+    (result/map-ok
+     (html/resolve-container-from-doc parsed-doc selector)
+     assoc-normalization-mode))
+  (render-plain-text-from-doc [_ parsed-doc selector _opts]
+    (if (some? selector)
+      (result/map-ok (html/resolve-container-from-doc parsed-doc selector) :rendered-text)
+      (result/ok (html/render-document-text-from-doc parsed-doc)))))
 
 (defn default-parsers
   "Returns the immutable built-in format-indexed `ContentParser` registry
@@ -208,18 +221,13 @@
 
 (defn resolve-parsers
   "Resolves the effective immutable format-indexed parser registry from `opts`,
-  merging caller `:parsers` (and legacy `:parser` / `:markdown-adapter` for
-  `:markdown`) over `default-parsers`."
+  merging caller `:parsers` over `default-parsers`."
   ([]
    (default-parsers {}))
   ([opts]
    (let [base (default-parsers opts)
-         overrides (:parsers opts)
-         legacy-md (or (:markdown-adapter opts) (:parser opts))
-         merged (cond-> (if (map? overrides) (merge base overrides) base)
-                  (and (some? legacy-md) (not (contains? overrides :markdown)))
-                  (assoc :markdown (adapt-markdown-parser legacy-md)))]
-     merged)))
+         overrides (:parsers opts)]
+     (if (map? overrides) (merge base overrides) base))))
 
 (defn lookup-parser
   "Looks up a `ContentParser` in `parsers` by format keyword or container

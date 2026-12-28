@@ -5,5 +5,5 @@ routes:
       - ftp
     host: github.com
     path: /{owner}/{repo}
-    provider: git_blob
+    provider: git_file
     unknown_field: disallowed

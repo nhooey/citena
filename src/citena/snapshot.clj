@@ -10,13 +10,13 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
-   [citena.markdown :as markdown]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.source-cache :as source-cache]
+   [citena.utf8 :as utf8]
    [medley.core :as medley]))
 
 (defn- citation-effective-path
@@ -50,7 +50,7 @@
 
 (defn- maybe-attach-context-diff
   [item overlay candidate-bytes baseline-bytes source-id target-path cache-opts show-private]
-  (if (or (not= :context-drift (:status item))
+  (if (or (not= :context_drift (:status item))
           (some? (:diff item)))
     item
     (let [anchor-spec {:output_scope (:output_scope overlay)
@@ -76,10 +76,12 @@
 (defn- load-mounted-baseline-bytes
   [source-store source-id target-path source-entry max-file-bytes]
   (when (and source-store (some? target-path))
-    (when-let [raw (source-store source-id target-path source-entry)]
-      (let [b-res (markdown/->utf8-bytes raw)]
+    (when-let [raw (source-cache/fetch-source source-store {:source-id source-id
+                                                            :path target-path
+                                                            :overlay source-entry})]
+      (let [b-res (utf8/->utf8-bytes raw)]
         (when (result/ok? b-res)
-          (let [d-res (markdown/decode-utf8 (:value b-res) {:max-file-bytes max-file-bytes})]
+          (let [d-res (utf8/decode-utf8 (:value b-res) {:max-file-bytes max-file-bytes})]
             (when (result/ok? d-res)
               (:value b-res))))))))
 
@@ -125,11 +127,11 @@
                      (source-cache/record-stat cache1 :short_circuited_file))
       (let [declared-container (:container source-entry)
             effective-container (policy/effective-container declared-container source-effective-policy)
-            output-scope (or (:output_scope source-entry) (:output_scope witness))
+            output-scope (:output_scope source-entry)
             has-container? (some? effective-container)
             has-level2? (or has-container? (some? output-scope))]
         (if-not has-level2?
-          (finish-report :kernel-changed true true true
+          (finish-report :kernel_changed true true true
                          "Source declares no Level 2 container or output_scope boundary for kernel comparison"
                          cache1)
           (let [extraction-pol (policy/extraction-policy declared-container source-effective-policy)
@@ -157,20 +159,20 @@
                                   (level2-kernel-digest (:value cand-l2-res) has-container?))]
             (cond
               (nil? base-kernel-sha)
-              (finish-report :kernel-changed true true true
+              (finish-report :kernel_changed true true true
                              "No mounted baseline snapshot kernel available for comparison"
                              cache2
                              :observed-kernel cand-kernel-sha)
 
               (result/err? cand-l2-res)
-              (finish-report :kernel-changed true true true
+              (finish-report :kernel_changed true true true
                              (or (-> cand-l2-res :errors first :message)
                                  "Candidate failed Level 2 kernel extraction")
                              cache2
                              :baseline-kernel base-kernel-sha)
 
               (= base-kernel-sha cand-kernel-sha)
-              (finish-report :outer-churn-only true false
+              (finish-report :outer_churn_only true false
                              (and (not kernel-only?) (= :report source-outer-churn))
                              "Outer bytes changed while source Level 2 kernel digest remained identical"
                              (source-cache/record-stat cache2 :short_circuited_container)
@@ -178,7 +180,7 @@
                              :observed-kernel cand-kernel-sha)
 
               :else
-              (finish-report :kernel-changed true true true
+              (finish-report :kernel_changed true true true
                              "Source Level 2 kernel digest changed"
                              cache2
                              :baseline-kernel base-kernel-sha
@@ -192,10 +194,10 @@
 
   Returns a `citena.result` holding a validated `:citena/SnapshotCheckReport`:
   - `:identical` (`raw_changed: false`, `kernel_changed: false`, `should_update: false`)
-  - `:outer-churn-only` (`raw_changed: true`, `kernel_changed: false`,
+  - `:outer_churn_only` (`raw_changed: true`, `kernel_changed: false`,
     `should_update: false` when effective `outer_churn` is `:suppress` or
     `:kernel-only? true`, else `true`)
-  - `:kernel-changed` (`raw_changed: true`, `kernel_changed: true`, `should_update: true`)"
+  - `:kernel_changed` (`raw_changed: true`, `kernel_changed: true`, `should_update: true`)"
   ([project-spec candidate-input]
    (check-snapshot project-spec candidate-input {}))
   ([{:keys [sources citations profiles base-profiles all-profiles]} candidate-input opts]
@@ -231,7 +233,7 @@
                            :citation nil
                            :max-ignore-span-chars max-ignore-span-chars})
                          {:keys [^bytes raw-bytes]}
-                         (markdown/decode-input candidate-input {:max-file-bytes max-file-bytes})
+                         (utf8/decode-input candidate-input {:max-file-bytes max-file-bytes})
                          :let [candidate-bytes raw-bytes
                                observed-file-sha (hash/sha256-bytes candidate-bytes)
                                source-default-path (or (:path source-entry) (:path witness))
@@ -265,7 +267,7 @@
                                            :max-ignore-span-chars max-ignore-span-chars}
                                mounted-baseline-bytes (load-mounted-baseline-bytes
                                                        source-store source-id target-path source-entry max-file-bytes)
-                               cand-store (fn [sid p _overlay]
+                               cand-store (fn [{sid :source-id p :path}]
                                             (when (and (= sid source-id) (= p target-path))
                                               candidate-bytes))
                                zero-cit-base {:source-id source-id
@@ -339,7 +341,7 @@
                                                   (let [anchored? (or (some? (:span ov))
                                                                       (some? (:hashes ov)))
                                                         has-verified-l2? (policy/hash-verified-level2-boundary? ov)
-                                                        drifted? (contains? #{:context-drift :quote-drift} (:status item))
+                                                        drifted? (contains? #{:context_drift :quote_drift} (:status item))
                                                         unverified-l2-changed? (and raw-changed? anchored? (not has-verified-l2?))]
                                                     (when (or drifted? unverified-l2-changed?)
                                                       (or (:citation_id item)
@@ -352,7 +354,7 @@
                                          [verdict kernel-changed? should-update? msg]
                                          (cond
                                            (seq affected-ids)
-                                           [:kernel-changed true true
+                                           [:kernel_changed true true
                                             (str (count affected-ids) " citation(s) affected by candidate kernel change")]
 
                                            (not raw-changed?)
@@ -360,7 +362,7 @@
                                             "Candidate matches all pinned file digests"]
 
                                            :else
-                                           [:outer-churn-only false
+                                           [:outer_churn_only false
                                             (and (not kernel-only?) any-report-outer?)
                                             "Outer bytes changed while all scoped Level 2 kernels remained identical"])
                                          built (medley/assoc-some {:schema_version 1

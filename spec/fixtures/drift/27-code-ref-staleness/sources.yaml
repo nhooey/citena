@@ -4,7 +4,7 @@ sources:
     path: probe.clj
     witness:
       witness_id: w-probe
-      kind: git_blob
+      kind: git_file
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: probe.clj
@@ -13,7 +13,7 @@ sources:
     path: exp.txt
     witness:
       witness_id: w-exp
-      kind: code_experiment
+      kind: experiment
       experiment_id: exp-1
       observed_at: '2026-04-01T12:00:00Z'
       snapshot_sha256: sha256:73d735a983ee3a3fd5f337eebc4c9f65edf1cccdafd8efe9ce5fd89258d0e701

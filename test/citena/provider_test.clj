@@ -70,8 +70,8 @@
         pr-comment-json (json/generate-string
                          {:id 1001
                           :body md-body})
-        git-blob-entry {:witness {:witness_id "w-blob"
-                                  :kind :git_blob
+        git-file-entry {:witness {:witness_id "w-blob"
+                                  :kind :git_file
                                   :repo "example/repo"
                                   :rev "0123456789abcdef"
                                   :path "docs/proposal.md"
@@ -90,8 +90,8 @@
                                 :kind :ci_run
                                 :repo "example/repo"
                                 :run_id 500}}]
-    (testing "github_issue, github_pr_comment, and git_blob project to identical 3-level Markdown envelopes without scraping presentation_url"
-      (let [blob-proj (provider/project-source git-blob-entry md-body)
+    (testing "github_issue, github_pr_comment, and git_file project to identical 3-level Markdown envelopes without scraping presentation_url"
+      (let [blob-proj (provider/project-source git-file-entry md-body)
             issue-proj (provider/project-source issue-entry issue-json)
             comment-proj (provider/project-source comment-entry pr-comment-json)
             selector {:container {:kind :paragraph :heading_path ["Proposal"] :index 0}
@@ -178,25 +178,25 @@
         (is (true? (:passed? (:value ok-res))))
         (is (= :fresh (get-in ok-res [:value :drift :results 0 :status])))
         (is (result/ok? drift-res))
-        (is (= :quote-drift (get-in drift-res [:value :results 0 :status])))
+        (is (= :quote_drift (get-in drift-res [:value :results 0 :status])))
         (is (true? (get-in drift-res [:value :results 0 :redacted])))
         (is (not (string/includes? (pr-str (:value drift-res)) "internal.example.com")))
         (is (not (string/includes? (pr-str (:value drift-res)) "Secret invariant CHANGED")))))))
 
 (deftest graph-code-ref-referential-integrity-test
-  (let [git-blob-src {:witness {:witness_id "w-probe"
-                                :kind :git_blob
+  (let [git-file-src {:witness {:witness_id "w-probe"
+                                :kind :git_file
                                 :repo "https://example.org/r.git"
                                 :rev "0123456789abcdef"
                                 :path "scripts/probe.clj"}}
         web-src {:witness {:witness_id "w-web"
                            :kind :web_doc
                            :url "https://example.org/doc"}}]
-    (testing "accepts code_ref pointing to git_blob or git_span"
+    (testing "accepts code_ref pointing to git_file"
       (let [res (graph/validate-graph
-                 {:sources {"src-probe" git-blob-src
+                 {:sources {"src-probe" git-file-src
                             "src-exp" {:witness {:witness_id "w-exp"
-                                                 :kind :code_experiment
+                                                 :kind :experiment
                                                  :experiment_id "exp-1"
                                                  :observed_at "2026-04-01T00:00:00Z"
                                                  :code_ref {:source_id "src-probe"
@@ -207,7 +207,7 @@
     (testing "rejects dangling code_ref source_id"
       (let [res (graph/validate-graph
                  {:sources {"src-exp" {:witness {:witness_id "w-exp"
-                                                 :kind :code_experiment
+                                                 :kind :experiment
                                                  :experiment_id "exp-1"
                                                  :observed_at "2026-04-01T00:00:00Z"
                                                  :code_ref {:source_id "src-missing"}}}}}
@@ -219,7 +219,7 @@
       (let [res (graph/validate-graph
                  {:sources {"src-web" web-src
                             "src-exp" {:witness {:witness_id "w-exp"
-                                                 :kind :code_experiment
+                                                 :kind :experiment
                                                  :experiment_id "exp-1"
                                                  :observed_at "2026-04-01T00:00:00Z"
                                                  :code_ref {:source_id "src-web"}}}}}
@@ -230,7 +230,7 @@
     (testing "drift/classification-table remains strictly 16 entries and unchanged"
       (is (= 16 (count drift/classification-table)))
       (is (= :fresh (:status (drift/classify-hashes true true true true))))
-      (is (= :ambient-update (:status (drift/classify-hashes false true true true))))
-      (is (= :context-drift (:status (drift/classify-hashes true false true true))))
-      (is (= :quote-drift (:status (drift/classify-hashes true true true false))))
+      (is (= :ambient_update (:status (drift/classify-hashes false true true true))))
+      (is (= :context_drift (:status (drift/classify-hashes true false true true))))
+      (is (= :quote_drift (:status (drift/classify-hashes true true true false))))
       (is (not= sha-a sha-b)))))

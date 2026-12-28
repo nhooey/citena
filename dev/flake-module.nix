@@ -7,6 +7,7 @@
   imports = [
     inputs.clojure-repl-nix.flakeModules.default
     inputs.devshell.flakeModule
+    inputs.nix-perf.flakeModules.default
     inputs.treefmt-nix.flakeModule
   ];
 
@@ -97,6 +98,74 @@
         enable = true;
         aliases = "-M:test:dev";
         clojurePackage = pinnedClojure;
+        junit = {
+          enable = true;
+          projectName = "citena";
+        };
+      };
+
+      nixPerf = {
+        enable = true;
+        projectName = "citena";
+        devShell.name = "default";
+
+        bench.variants = {
+          enable = true;
+          packages = {
+            citena-custom-jdk = {
+              attr = "citena-custom-jdk";
+              bin = "citena";
+            };
+            citena-jvm = {
+              attr = "citena-jvm";
+              bin = "citena";
+            };
+            citena-jvm-tiered1 = {
+              attr = "citena-jvm-tiered1";
+              bin = "citena";
+            };
+            citena-leyden = {
+              attr = "citena-leyden";
+              bin = "citena";
+            };
+          }
+          // lib.optionalAttrs supportsGraal {
+            citena-graal = {
+              attr = "citena-graal";
+              bin = "citena";
+            };
+          };
+          extraRunners.clojure-m.command = [
+            "clojure"
+            "-M"
+            "-m"
+            "citena.cli"
+          ];
+          workloads = {
+            build.args = [
+              "build"
+              "--project"
+              "spec/fixtures/compose/01-hybrid-b-and-rebase"
+              "--out"
+              "{outDir}"
+            ];
+            help.args = [ "--help" ];
+            verify.args = [
+              "verify"
+              "--project"
+              "spec/fixtures/drift/01-fresh"
+              "--source"
+              "policy=spec/fixtures/drift/01-fresh/sources"
+              "--format"
+              "json"
+            ];
+          };
+        };
+
+        gitPerf = {
+          enable = true;
+          junit.command = "tests-junit";
+        };
       };
 
       checks = {
@@ -254,12 +323,6 @@
             command = "clojure -M:test";
             help = "Run Kaocha tests with profiling timings";
             name = "tests";
-          }
-          {
-            category = "dev";
-            command = ''exec "$PRJ_ROOT/tools/tests-junit" "$@"'';
-            help = "Run Kaocha tests and write JUnit XML under XDG_CACHE_HOME";
-            name = "tests-junit";
           }
           {
             category = "dev";

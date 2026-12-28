@@ -1,14 +1,11 @@
 ---
-state: approved
+state: implemented
 needs:
   - startup-and-build-benchmarking
 touches:
-  - flake.nix
-  - flake.lock
-  - nix/git-perf.nix
-  - tools/record-stats.clj
-  - tools/stats-report.sh
-  - tests.edn
+  - dev/flake.nix
+  - dev/flake.lock
+  - dev/flake-module.nix
 ---
 
 # Historical build and test stats
@@ -19,17 +16,16 @@ Test timings and build or startup benchmarks are ephemeral terminal output with 
 
 ## Desired state
 
-- `nix/git-perf.nix` packages **`kaihowl/git-perf`** cleanly from a pinned `git-perf-src` flake input (`flake = false`) using `pkgs.rustPlatform.buildRustPackage` and exposes it inside `devshells.default.packages` (never assuming `pkgs.git-perf` in `nixpkgs`).
-- Historical tracking pairs `git-perf` (`git notes` under `refs/notes/perf-v3`, zero external server and zero commit-hash rewrites) with **`lambdaisland/kaocha`** (`:kaocha.plugin/profiling` + `lambdaisland/kaocha-junit-xml`):
-  - **Test suite and per-test statistics:** Kaocha writes JUnit XML with `:profiling` durations into a per-run directory under `${XDG_CACHE_HOME:-$HOME/.cache}/citena/stats/<run-id>/junit.xml` (never inside Nix `$out`), and `git perf import junit` imports suite and individual test-case durations directly into the current commit's `git-perf` note.
-  - **Build, closure, and startup statistics:** a thin standalone Babashka adapter (`tools/record-stats.clj`) reads `<run-dir>/hyperfine.json`, `<run-dir>/nfb.json`, and `nix path-info -S` outputs and forwards canonical metric names (`cli.<variant>.verify_ms`, `cli.<variant>.help_ms`, `build.<attr>.duration_s`, `closure.<variant>.bytes`) straight into `git perf add` with zero bespoke storage or statistical code.
-  - **Regression auditing and trend reports:** `git perf audit` flags statistically significant regressions against historical commit baselines, and `git perf report` renders self-contained HTML trend charts into `<run-dir>/perf-report.html`.
-- `devshells.default` exposes a sorted `stats` command category (`stats-record`, `stats-audit`, `stats-report`, `stats-sync` for opt-in fetch/push of `refs/notes/perf-v3`).
+- `github:nhooey/nix-perf` (`nixPerf.gitPerf.enable = true`) provides **`kaihowl/git-perf`** (preferring `pkgs.git-perf` when present in `nixpkgs`) and wires `perf-record`, `perf-audit`, `perf-report`, and `perf-sync` into `devshells.default` without duplicating local packaging or wrapper scripts.
+- Historical tracking pairs `git-perf` (`git notes` under `refs/notes/perf-v3`, zero external server and zero commit-hash rewrites) with **`lambdaisland/kaocha`** (`:kaocha.plugin/profiling` + `lambdaisland/kaocha-junit-xml`) via `github:nhooey/clojure-repl-nix` (`clojureRepl.junit = { enable = true; projectName = "citena"; };`):
+  - **Test suite and per-test statistics:** `tests-junit` runs Kaocha with `kaocha.plugin/junit-xml` writing into `${XDG_CACHE_HOME:-$HOME/.cache}/citena/junit/<run>/junit.xml` (or `--out <path>`, never inside Nix `$out`), and `perf-record` invokes `tests-junit --out <path>`, normalizes the XML, and imports suite and individual test-case durations via `git perf import junit`.
+  - **Build, closure, and startup statistics:** `perf-record` reads `<run-dir>/hyperfine-*.json`, `<run-dir>/nfb.json`, and `<run-dir>/closures.json` via `jq` and forwards canonical metric names (`cli.<variant>.<workload>_ms`, `build.<attr>.duration_s`, `closure.<variant>.bytes`) straight into `git perf add` with zero bespoke storage or statistical code.
+  - **Regression auditing and trend reports:** `perf-audit` runs `git perf audit` to flag statistically significant regressions against historical commit baselines, and `perf-report` runs `git perf report` to render self-contained HTML trend charts into `${XDG_CACHE_HOME:-$HOME/.cache}/citena/stats/<run-id>/perf-report.html`.
+- `devshells.default` exposes a sorted `perf` command category (`perf-record`, `perf-audit`, `perf-report`, `perf-sync` for opt-in fetch/push of `refs/notes/perf-v3`) alongside `tests-junit` under `dev`.
 - `nix flake check` keeps `$out` strictly deterministic (printing Kaocha `:profiling` summaries only to stdout for `nix log`, never writing JUnit XML or timestamps to `$out`).
 
 ## Transition
 
-- Add the pinned `git-perf-src` (`github:kaihowl/git-perf`, `flake = false`) input to `flake.nix` and create `nix/git-perf.nix` using `pkgs.rustPlatform.buildRustPackage`.
-- Configure `tests.edn` with `:kaocha.plugin/profiling` (always on for stdout timing) and a CLI flag / profile toggle enabling `:kaocha.plugin/junit-xml` targeting the caller's per-run output path.
-- Write `tools/record-stats.clj` and `tools/stats-report.sh` and wire `stats-record`, `stats-audit`, `stats-report`, and `stats-sync` under `category = "stats"` in `flake.nix`.
-- Verify end-to-end recording, `git perf audit`, and `git perf report` locally without modifying tracked files or Nix `$out` determinism.
+- Enable `clojureRepl.junit = { enable = true; projectName = "citena"; };` in `dev/flake-module.nix` (updating `clojure-repl-nix` in `dev/flake.lock`).
+- Enable `nixPerf.gitPerf = { enable = true; junit.command = "tests-junit"; };` in `dev/flake-module.nix` using `github:nhooey/nix-perf`.
+- Verify `tests-junit`, `perf-record`, `perf-audit`, and `perf-report` end-to-end inside `nix develop` without modifying tracked files or Nix `$out` determinism.

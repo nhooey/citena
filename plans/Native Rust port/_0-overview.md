@@ -22,7 +22,7 @@ Neither a native Rust implementation nor `tree-sitter` code-form anchoring exist
 ## Rabbit holes
 
 > [!WARNING]
-> Do not start the Rust rewrite before `spec/fixtures/` stabilizes across real pilot compositions in `agent-skills-citena` and `agent-harness-specs`, and use empirical startup/closure measurements from [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) to decide when the port pays for itself.
+> Do not start the Rust rewrite before `spec/fixtures/` stabilizes across real pilot compositions in `agent-skills-citena` and `agent-harness-specs`, and use empirical startup/closure measurements from `bench-variants` (see [ADR 0005](../../docs/adr/0005-runtime-packaging-and-benchmarking.md)) to decide when the port pays for itself.
 
 - Do not use archived `serde_yaml` or unsound `serde_yml`; use maintained pure-Rust `serde-saphyr` or `yaml_serde` configured for YAML 1.2 Core Schema.
 - Do not introduce language-specific drift heuristics or JSON canonicalization differences that diverge from `spec/SPEC.md` and RFC 8785 JCS (`serde_json_canonicalizer`).

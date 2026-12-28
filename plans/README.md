@@ -7,18 +7,16 @@ Each plan organizes work by domain rather than by task kind, keeping observed re
 
 | Plan | Ownership boundary |
 | --- | --- |
-| [Runtime packaging and benchmarking](Runtime%20packaging%20and%20benchmarking/_0-overview.md) | Non-blocking multi-runtime Nix package matrix (`citena-jvm`, `citena-jvm-tiered1`, `citena-custom-jdk`, `citena-leyden`, and optional `citena-graal` excluding `x86_64-darwin`), `hyperfine` and `nix-fast-build` benchmarking, Nix evaluation flamegraphs, and commit-linked historical build and test statistics via `kaocha-junit-xml` and `kaihowl/git-perf`. |
 | [Native Rust port](Native%20Rust%20port/_0-overview.md) | Recorded ideal-state compromise replacing the Clojure runtime with a `<10 ms` zero-JRE Rust library and CLI passing the exact same `spec/fixtures/` conformance suite, plus Phase 2 `tree-sitter` code-form anchoring. |
 
-Closed Phase 1 plans (`Clojure core engine`, `Registry ergonomics and schema composition`, `Adaptive drift checks and volatility policies`, and `Extensible providers, parsers, and policy seams`) are preserved in `git log`, with their normative specification in [`spec/SPEC.md`](../spec/SPEC.md) and settled rationale promoted to [`docs/adr/`](../docs/adr/README.md).
+Closed Phase 1 plans (`Clojure core engine`, `Registry ergonomics and schema composition`, `Adaptive drift checks and volatility policies`, `Extensible providers, parsers, and policy seams`, and `Runtime packaging and benchmarking`) are preserved in `git log`, with their normative specification in [`spec/SPEC.md`](../spec/SPEC.md) and settled rationale promoted to [`docs/adr/`](../docs/adr/README.md).
 
 ## Portfolio dependency map
 
-The two remaining open plans branch independently off the implemented Phase 1 Clojure core engine, registry ergonomics, adaptive drift, and extensible seams foundation:
+The sole remaining open plan builds independently off the implemented Phase 1 Clojure core engine, registry ergonomics, adaptive drift, extensible seams, and runtime packaging/benchmarking foundation:
 
 ```mermaid
 flowchart LR
-  bench["Runtime packaging and benchmarking (variants, hyperfine, git-perf)"]
   rust["Native Rust port (native binary, FFI, tree-sitter)"]
 ```
 

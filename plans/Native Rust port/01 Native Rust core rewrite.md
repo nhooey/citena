@@ -11,7 +11,7 @@ touches:
 
 ## Observed state
 
-Phase 1 delivers the `citena` engine as a Clojure (JVM) library and `clj-nix` CLI (`packages.<system>.citena` aliased to `citena-jvm`, plus optional Leyden/GraalVM variants in [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md)) to accelerate schema and IR iteration across `citena`, `agent-skills-citena`, and `agent-harness-specs`.
+Phase 1 delivers the `citena` engine as a Clojure (JVM) library and `clj-nix` CLI (`packages.<system>.citena` aliased to `citena-jvm`, alongside the Leyden and GraalVM variants documented in [ADR 0005](../../docs/adr/0005-runtime-packaging-and-benchmarking.md)) to accelerate schema and IR iteration across `citena`, `agent-skills-citena`, and `agent-harness-specs`.
 
 ## The ideal
 
@@ -30,7 +30,7 @@ Phase 1 builds `citena` in Clojure (JVM) behind authoritative offline Draft 2020
 ## Done when
 
 - The Rust implementation passes 100% of `spec/fixtures/` and replaces the Clojure binary in `packages.<system>.citena` and `checks.<system>` without changing downstream manifests in `agent-skills-citena` or `agent-harness-specs`.
-- All Phase 1 compromise pointer comments (if any) are removed and this node closes as `implemented` (or `dropped` if the Clojure runtime variants in [Runtime packaging and benchmarking](../Runtime%20packaging%20and%20benchmarking/_0-overview.md) prove permanently sufficient).
+- All Phase 1 compromise pointer comments (if any) are removed and this node closes as `implemented` (or `dropped` if the Clojure runtime variants in [ADR 0005](../../docs/adr/0005-runtime-packaging-and-benchmarking.md) prove permanently sufficient).
 
 ## Transition
 

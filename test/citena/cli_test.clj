@@ -1661,3 +1661,141 @@
       (finally
         (delete-tree! dir)
         (delete-tree! outside)))))
+
+(deftest cli-version-flag-test
+  (let [expected (str "citena " (cli/citena-version) "\n")]
+    (testing "top-level --version and -V print citena <version> and exit 0"
+      (is (re-matches #"[0-9]+\.[0-9]+\.[0-9]+.*" (cli/citena-version)))
+      (doseq [argv [["--version"] ["-V"]]]
+        (let [res (cli/run-cli argv)]
+          (is (= 0 (:exit res)) (pr-str argv))
+          (is (= expected (:out res)) (pr-str argv))
+          (is (= "" (:err res)) (pr-str argv)))))
+
+    (testing "misplaced flags with --version fail closed with exit 2"
+      (doseq [argv [["--version" "--bogus"]
+                    ["--version" "verify"]
+                    ["-V" "pairs"]]]
+        (let [res (cli/run-cli argv)]
+          (is (= 2 (:exit res)) (pr-str argv))
+          (is (string/includes? (:err res) "error [cli/invalid-args]") (pr-str argv)))))))
+
+(deftest cli-pairs-human-table-redaction-and-truncation-test
+  (let [empty-proj (temp-dir "citena-pairs-empty-")
+        proj (temp-dir "citena-pairs-human-")
+        ;; 59 ASCII chars + supplementary-plane emoji (UTF-16 surrogate pair, 2 code units)
+        ;; forces truncation right on the surrogate pair boundary (max 60 code units).
+        long-quote (str (apply str (repeat 59 "a")) "\uD83D\uDE80 trailing text\nsecond line")]
+    (try
+      (testing "empty project renders only the summary line"
+        (write-file! empty-proj "document.yaml"
+                     "schema_version: 1\nid: empty\nnodes:\n  - id: n1\n    kind: prose\n    body: Plain text.\n")
+        (let [res (cli/run-cli ["pairs" "--project" empty-proj "--format" "human"])]
+          (is (= 0 (:exit res)))
+          (is (= "pairs: 0 claim-source pair(s)\n" (:out res)))
+          (is (= "" (:err res)))))
+
+      (testing "non-empty project renders aligned, deterministic, redacted table with surrogate-safe quote previews"
+        (write-file! proj "sources.yaml"
+                     (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  guide:\n"
+                          "    witness:\n"
+                          "      witness_id: w-guide\n"
+                          "      kind: git_span\n"
+                          "      repo: https://example.org/org/repo.git\n"
+                          "      rev: 0123456789abcdef\n"
+                          "      path: docs/guide.md\n"
+                          "    span:\n"
+                          "      exact: |\n"
+                          "        " (string/replace long-quote "\n" "\n        ") "\n"
+                          "      match_mode: raw_markdown\n"
+                          "  web-spec:\n"
+                          "    witness:\n"
+                          "      witness_id: w-web\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/spec/v1\n"
+                          "      presentation_url: https://example.org/spec\n"
+                          "    span:\n"
+                          "      exact: \"Line one\\nLine two\"\n"
+                          "      match_mode: rendered_text\n"
+                          "  priv-local:\n"
+                          "    witness:\n"
+                          "      witness_id: w-priv-local\n"
+                          "      kind: local_file\n"
+                          "      path: /secret/internal-notes.md\n"
+                          "    span:\n"
+                          "      exact: \"Top secret verbatim quote\"\n"
+                          "      match_mode: raw_markdown\n"
+                          "  priv-web:\n"
+                          "    witness:\n"
+                          "      witness_id: w-priv-web\n"
+                          "      kind: web_doc\n"
+                          "      url: https://private.internal/confidential\n"
+                          "      visibility: private\n"))
+        (write-file! proj "document.yaml"
+                     (str "schema_version: 1\n"
+                          "id: pairs-demo\n"
+                          "nodes:\n"
+                          "  - id: c1\n"
+                          "    kind: prose\n"
+                          "    citations:\n"
+                          "      - id: g1\n"
+                          "        source_id: guide\n"
+                          "        mode: transclude\n"
+                          "      - id: w1\n"
+                          "        source_id: web-spec\n"
+                          "        mode: cite\n"
+                          "    body: \"Rule {{ref:g1}} {{ref:w1}}.\"\n"
+                          "  - id: c2\n"
+                          "    kind: prose\n"
+                          "    citations:\n"
+                          "      - id: p1\n"
+                          "        source_id: priv-local\n"
+                          "        mode: cite\n"
+                          "      - id: pw1\n"
+                          "        source_id: priv-web\n"
+                          "        mode: cite\n"
+                          "    body: \"Private {{ref:p1}} {{ref:pw1}}.\"\n"))
+
+        (let [human-redacted (cli/run-cli ["pairs" "--project" proj "--format" "human"])
+              human-redacted-2 (cli/run-cli ["pairs" "--project" proj "--format" "human"])
+              human-shown (cli/run-cli ["pairs" "--project" proj "--format" "human" "--show-private"])
+              json-res (cli/run-cli ["pairs" "--project" proj "--format" "json"])
+              lines (string/split-lines (:out human-redacted))]
+          (is (= 0 (:exit human-redacted)) (:err human-redacted))
+          (is (= (:out human-redacted) (:out human-redacted-2)))
+          (is (= "pairs: 4 claim-source pair(s)" (first lines)))
+          ;; Header + separator + 4 data rows = 7 total lines.
+          (is (= 7 (count lines)))
+          (is (re-find #"^claim_id\s+source_id\s+mode\s+target\s+quote$" (nth lines 1)))
+          (is (re-find #"^-+\s+-+\s+-+\s+-+\s+-+$" (nth lines 2)))
+          ;; Public rows: surrogate-safe truncation (59 'a's + "...", never half a surrogate) and presentation_url.
+          (is (string/includes? (nth lines 3) "c1"))
+          (is (string/includes? (nth lines 3) "guide"))
+          (is (string/includes? (nth lines 3) "transclude"))
+          (is (string/includes? (nth lines 3) "docs/guide.md"))
+          (is (string/includes? (nth lines 3) (str (apply str (repeat 59 "a")) "...")))
+          (is (not (some #(Character/isHighSurrogate ^char %) (nth lines 3))))
+          (is (string/includes? (nth lines 4) "https://example.org/spec"))
+          (is (string/includes? (nth lines 4) "Line one Line two"))
+          ;; Private rows redacted by default.
+          (is (not (string/includes? (:out human-redacted) "/secret/internal-notes.md")))
+          (is (not (string/includes? (:out human-redacted) "Top secret verbatim quote")))
+          (is (not (string/includes? (:out human-redacted) "https://private.internal/confidential")))
+          (is (string/includes? (nth lines 5) "[redacted-local-file]"))
+          (is (string/includes? (nth lines 5) "[redacted-excerpt]"))
+          (is (string/includes? (nth lines 6) "[redacted-local-file]"))
+          ;; --show-private reveals private target and quote.
+          (is (= 0 (:exit human-shown)))
+          (is (string/includes? (:out human-shown) "/secret/internal-notes.md"))
+          (is (string/includes? (:out human-shown) "Top secret verbatim quote"))
+          (is (string/includes? (:out human-shown) "https://private.internal/confidential"))
+          ;; JSON format stays unchanged and valid.
+          (is (= 0 (:exit json-res)))
+          (let [parsed (json/parse-string (:out json-res) true)]
+            (is (= 4 (count (:pairs parsed))))
+            (is (not (string/includes? (:out json-res) "/secret/internal-notes.md"))))))
+      (finally
+        (delete-tree! empty-proj)
+        (delete-tree! proj)))))

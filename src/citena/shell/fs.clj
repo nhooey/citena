@@ -139,7 +139,7 @@
           (validate-output-target dir-real raw-lock)
           :rel)))
       (result/ok (or (:lock_path (defaults/section :synthesis))
-                     "synth.lock.json")))))
+                     "synth.lock.yaml")))))
 
 (def ^:private project-manifest-specs
   [{:opt-key :sources
@@ -163,7 +163,7 @@
         "document.yaml")))
 
 (defn read-project-dir
-  "Reads YAML 1.2 project manifests (plus machine-generated `synth.lock.json`)
+  "Reads YAML 1.2 project manifests (plus machine-generated `synth.lock.yaml`)
   from `project-dir` (or explicit flag overrides) into a `{:raw-files ...}`
   project map routed through `citena.frontend` and `citena.api/load-project`."
   [project-dir {:keys [config ledgers lock] :as opts}]
@@ -191,7 +191,7 @@
                                [spec (load-optional-raw (get opts (:opt-key spec)) dir (:fallbacks spec))])
                              project-manifest-specs)
         lock-res (result/bind lock-rel-res
-                              #(load-optional-raw lock dir [(or % "synth.lock.json")]))
+                              #(load-optional-raw lock dir [(or % "synth.lock.yaml")]))
         ledger-paths (cond
                        (seq ledgers) (vec ledgers)
                        :else (let [top (when-let [p (existing-file dir ["ledger.yaml"])] [p])
@@ -227,10 +227,10 @@
                                               [(format "ledgers/%04d.yaml" idx) content]))
                                ledger-texts)
             raw-files (cond-> (merge manifest-files ledger-files)
-                        (some? lck) (assoc "synth.lock.json" (:content lck)))]
+                        (some? lck) (assoc "synth.lock.yaml" (:content lck)))]
         (result/ok
          (cond-> {:project-dir dir
-                  :lock-path (or lock (str (bfs/path dir (or lock-rel "synth.lock.json"))))
+                  :lock-path (or lock (str (bfs/path dir (or lock-rel "synth.lock.yaml"))))
                   :raw-files raw-files}
            (some? cfg-info) (assoc :defaults (:value cfg-info)
                                    :config-path (:path cfg-info))))))))

@@ -230,10 +230,18 @@
     (some? (:synth-lock raw-project))
     (result/ok (:synth-lock raw-project))
 
-    (and (map? raw-files) (contains? raw-files "synth.lock.json"))
+    (and (map? raw-files) (contains? raw-files "synth.lock.yaml"))
     (result/bind
-     (manifests/decode-file-content (get raw-files "synth.lock.json") [:synth-lock])
-     #(manifests/parse-json-string % [:synth-lock]))
+     (manifests/decode-file-content (get raw-files "synth.lock.yaml") [:synth-lock])
+     (fn [text]
+       (result/bind
+        (manifests/parse-yaml-string text [:synth-lock])
+        (fn [v]
+          (if (nil? v)
+            (result/err :schema/invalid
+                        "synth.lock.yaml must contain a mapping with schema_version and entries"
+                        [:synth-lock])
+            (result/ok v))))))
 
     :else
     (result/ok nil)))
@@ -291,7 +299,7 @@
   - `:citations` — parsed standalone `citations.yaml` manifest map.
   - `:document` / `:ir` — parsed Hybrid B tree or canonical IR document map.
   - `:ledgers` — vector of parsed observation ledger maps.
-  - `:synth-lock` — parsed `synth.lock.json` lockfile map.
+  - `:synth-lock` — parsed `synth.lock.yaml` lockfile map.
   - `:watch` — parsed `watch.yaml` document map (`{:schema_version 1 :watch [...]}`).
 
   Returns a `citena.result` envelope."
@@ -688,7 +696,7 @@
 
 (defn compose
   "Deterministically composes the project's IR tree with `:leaf-handlers`,
-  `:node-classifier`, offline `synth.lock.json` verification, and evaluated
+  `:node-classifier`, offline `synth.lock.yaml` verification, and evaluated
   observation ledgers (zero implicit I/O)."
   ([project]
    (compose project {}))
@@ -766,7 +774,7 @@
 (defn synth-lock
   "Runs the caller-supplied `:synthesizer` adapter for non-`:fresh` (or
   `:force? true`) `synthesize` nodes and returns the updated validated lock
-  map plus canonical RFC 8785 JCS `:lock-json`."
+  map plus deterministic YAML 1.2 `:lock-yaml`."
   ([project]
    (synth-lock project {}))
   ([project opts]
@@ -781,9 +789,10 @@
                                                 {:sources (:sources proj)
                                                  :witnesses (:witnesses proj)
                                                  :force? (boolean (:force? opts))
-                                                 :show-private show-private})]
-         (let [scrubbed (scrub-for-project proj res show-private)]
-           (result/ok (assoc scrubbed :lock-json (synth/canonical-lock-json (:lock scrubbed))))))))))
+                                                 :show-private show-private})
+                       :let [scrubbed (scrub-for-project proj res show-private)]
+                       lock-yaml (synth/canonical-lock-yaml (:lock scrubbed))]
+         (result/ok (assoc scrubbed :lock-yaml lock-yaml)))))))
 
 (defn- ledger-has-failure?
   [ledger-res strict?]
@@ -797,7 +806,7 @@
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
-  drift, `:watch` gaps, `synth.lock.json` freshness, unused witnesses,
+  drift, `:watch` gaps, `synth.lock.yaml` freshness, unused witnesses,
   observation ledgers, and pure verification policy checks with deterministic
   `:as-of` injection and universal `citena.privacy` redaction.
 
@@ -935,7 +944,7 @@
                            valid-report (emit-prov/validate-report
                                          (emit-prov/build-report ctx redact-opts))]
              (result/ok {:report valid-report
-                         :json (emit-prov/render-report valid-report)}))
+                         :yaml (emit-prov/render-report valid-report)}))
 
            (result/err :api/unknown-query
                        (str "Unsupported provenance query: " (pr-str query))

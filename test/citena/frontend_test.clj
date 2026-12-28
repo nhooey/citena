@@ -158,7 +158,7 @@ nodes:
         (is (= :fresh (get-in d-res [:value :results 0 :status])))
         (is (result/ok? p-res) (pr-str p-res))
         ;; Privacy redaction still applies unconditionally to custom frontend outputs
-        (is (not (string/includes? (:json (:value p-res)) "private/cap.md")))))
+        (is (not (string/includes? (:yaml (:value p-res)) "private/cap.md")))))
 
     (testing "lowering errors propagate structured :code and source :path without throwing"
       (let [bad-res (api/load-project {:raw-files {"harnesses/alpha/bad.yaml" "harness: alpha\n"}}

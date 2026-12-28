@@ -81,9 +81,9 @@
   - `:primary-output` — optional `{:path \"SKILL.md\" :transform (fn [md ctx] md)}`.
   - `:emit-primary?` — emit primary Markdown document when true (default `true`).
   - `:emit-rationale?` — emit `rationale.md` when true (default `true`).
-  - `:emit-provenance?` — emit `provenance.json` when true (default `true`).
+  - `:emit-provenance?` — emit `provenance.yaml` when true (default `true`).
   - `:rationale-path` — override default `rationale.md` path.
-  - `:provenance-path` — override default `provenance.json` path.
+  - `:provenance-path` — override default `provenance.yaml` path.
   - `:projectors` — vector/seq of `(fn [resolved-ctx] {rel-path utf8-str})`.
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
   - `:parsers` — optional format-indexed `citena.parser/ContentParser` map forwarded to `emit.markdown/render`."

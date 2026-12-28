@@ -1,21 +1,40 @@
 (ns citena.cli.format
   "Pure, I/O-free formatting and rendering functions for `citena.cli`.
 
-  Renders canonical JSON, human-readable summaries, aligned tables, and
-  structured error diagnostics from pure Clojure data without filesystem or
-  process access."
+  Renders canonical JSON, deterministic YAML 1.2, human-readable summaries,
+  aligned tables, and structured error diagnostics from pure Clojure data
+  without filesystem or process access."
   (:require
-   [cheshire.core :as json]
    [citena.defaults :as defaults]
    [citena.hash :as hash]
    [citena.privacy :as privacy]
+   [citena.result :as result]
    [citena.utf8 :as utf8]
+   [citena.yaml :as yaml]
    [clojure.string :as string]))
 
 (defn format-json
   "Formats `data` as a deterministic canonical JSON string with a trailing newline."
   [data]
   (str (hash/canonical-json data) "\n"))
+
+(defn format-yaml
+  "Formats `data` as deterministic key-sorted block-style YAML 1.2 with a
+  trailing newline."
+  [data]
+  (let [res (yaml/emit-string data)]
+    (if (result/ok? res)
+      (:value res)
+      (throw (ex-info "Failed to emit CLI YAML output" {:errors (:errors res)})))))
+
+(defn render-formatted
+  "Renders `data` according to CLI `--format` (`\"json\"`, `\"yaml\"`, or
+  `\"human\"`), invoking `(human-fn)` only for `\"human\"`."
+  [fmt data human-fn]
+  (case fmt
+    "json" (format-json data)
+    "yaml" (format-yaml data)
+    (human-fn)))
 
 (defn format-error-code
   "Formats an error code keyword or value as `namespace/name` or string."
@@ -289,13 +308,16 @@
 
 (defn format-provenance
   "Renders a provenance query result for `query-kw` (`:report`, `:clusters`,
-  `:frontier`, or `:blast-radius`) and format `fmt` (`\"json\"` or `\"human\"`)."
+  `:frontier`, or `:blast-radius`) and format `fmt` (`\"json\"`, `\"yaml\"`,
+  or `\"human\"`)."
   [query-kw fmt v]
   (if (= :report query-kw)
-    (:json v)
+    (if (= "json" fmt)
+      (format-json (:report v))
+      (:yaml v))
     (if (= "json" fmt)
       (format-json v)
-      (str (json/generate-string v {:pretty true}) "\n"))))
+      (format-yaml v))))
 
 (defn- format-ignore-span-counts
   [counts]

@@ -4,7 +4,7 @@ extensions: mock-client-low
 expected_exit: 0
 expected_files:
 - SKILL.md
-- provenance.json
+- provenance.yaml
 - rationale.md
 file_contains:
   SKILL.md:

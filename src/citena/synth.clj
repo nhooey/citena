@@ -8,15 +8,16 @@
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.yaml :as yaml]
    [clojure.string :as string]
    [medley.core :as medley]))
 
 (def synth-lock-schema-key
-  "Root Malli schema key for `synth.lock.json`."
+  "Root Malli schema key for `synth.lock.yaml`."
   :citena/SynthLock)
 
 (defn empty-lock
-  "Returns an empty validated `synth.lock.json` structure."
+  "Returns an empty validated `synth.lock.yaml` structure."
   []
   {:schema_version 1
    :entries (sorted-map)})
@@ -126,7 +127,7 @@
 
 (defn verify-lock
   "Verifies every synthesis node strictly offline against committed
-  `synth.lock.json` entries (zero network calls).
+  `synth.lock.yaml` entries (zero network calls).
 
   Returns a `citena.result` holding:
   - `:fresh` — true when every synthesis node is `:fresh`.
@@ -256,7 +257,7 @@
   "Runs the injected `runner` adapter
   `(fn [{:keys [node-id inputs prompt model params]}] ...)` for every
   non-`:fresh` synthesis node (or all nodes when `:force? true`), returning a
-  deterministic updated `synth.lock.json` map wrapped in `citena.result`."
+  deterministic updated `synth.lock.yaml` map wrapped in `citena.result`."
   ([synth-nodes lock runner]
    (run-synthesis synth-nodes lock runner {}))
   ([synth-nodes lock runner {:keys [sources witnesses force? show-private]
@@ -288,8 +289,8 @@
                      :updated_ids (into [] (comp (filter #(= :updated (:action %))) (map :node_id)) outcomes)
                      :reused_ids (into [] (comp (filter #(= :reused (:action %))) (map :node_id)) outcomes)}))))))
 
-(defn canonical-lock-json
-  "Serializes a `synth.lock.json` map as canonical RFC 8785 JCS JSON with a
-  trailing newline."
+(defn canonical-lock-yaml
+  "Serializes a `synth.lock.yaml` map as deterministic key-sorted block-style
+  YAML 1.2 with a trailing newline, wrapped in `citena.result`."
   [lock]
-  (str (hash/canonical-json lock) "\n"))
+  (yaml/emit-string lock))

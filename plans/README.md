@@ -5,20 +5,10 @@ Each plan organizes work by domain rather than by task kind, keeping observed re
 
 ## Active plans
 
-| Plan | Ownership boundary |
-| --- | --- |
-| [Native Rust port](Native%20Rust%20port/_0-overview.md) | Recorded ideal-state compromise replacing the Clojure runtime with a `<10 ms` zero-JRE Rust library and CLI passing the exact same `spec/fixtures/` conformance suite, plus Phase 2 `tree-sitter` code-form anchoring. |
+No active plans are currently open.
 
-Closed Phase 1 plans (`Clojure core engine`, `Registry ergonomics and schema composition`, `Adaptive drift checks and volatility policies`, `Extensible providers, parsers, and policy seams`, and `Runtime packaging and benchmarking`) are preserved in `git log`, with their normative specification in [`spec/SPEC.md`](../spec/SPEC.md) and settled rationale promoted to [`docs/adr/`](../docs/adr/README.md).
-
-## Portfolio dependency map
-
-The sole remaining open plan builds independently off the implemented Phase 1 Clojure core engine, registry ergonomics, adaptive drift, extensible seams, and runtime packaging/benchmarking foundation:
-
-```mermaid
-flowchart LR
-  rust["Native Rust port (native binary, FFI, tree-sitter)"]
-```
+All Phase 1 plans (`Clojure core engine`, `Registry ergonomics and schema composition`, `Adaptive drift checks and volatility policies`, `Extensible providers, parsers, and policy seams`, and `Runtime packaging and benchmarking`) are closed and preserved in `git log`, and `Native Rust port` was closed and deferred in [ADR 0006](../docs/adr/0006-defer-native-rust-port.md).
+The normative specification lives in [`spec/SPEC.md`](../spec/SPEC.md), and settled architectural rationale lives in [`docs/adr/`](../docs/adr/README.md).
 
 ## Cross-repository boundaries
 

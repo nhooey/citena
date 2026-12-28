@@ -267,7 +267,7 @@
   (if (nil? as-of-parsed)
     {:age_days nil
      :age_status :not_checked
-     :expired? false}
+     :expired false}
     (let [elapsed (Duration/between (:instant observed-parsed) (:instant as-of-parsed))
           age-days (long (.toDays elapsed))
           age-status (cond
@@ -277,7 +277,7 @@
                        :else :fresh)]
       {:age_days age-days
        :age_status age-status
-       :expired? (= :expired age-status)})))
+       :expired (= :expired age-status)})))
 
 (defn- entry-flags
   [outcome age-status mismatched-hashes missing-artifacts release-status]
@@ -294,7 +294,7 @@
 
 (defn- evaluate-validated-entry
   [idx entry observed-parsed as-of-parsed target-hashes target-release]
-  (let [{:keys [age_days age_status expired?]}
+  (let [{:keys [age_days age_status expired]}
         (evaluate-age observed-parsed as-of-parsed (:max_age_days entry))
         {:keys [hash_status mismatched_hashes missing_artifacts]}
         (compare-artifact-hashes (:artifact_hashes entry) target-hashes)
@@ -305,7 +305,7 @@
                                 :outcome (:outcome entry)
                                 :age_days age_days
                                 :age_status age_status
-                                :expired? expired?
+                                :expired expired
                                 :hash_status hash_status
                                 :mismatched_hashes mismatched_hashes
                                 :missing_artifacts missing_artifacts
@@ -399,7 +399,7 @@
      :confirmed (get outcomes :confirmed 0)
      :changed (get outcomes :changed 0)
      :inconclusive (get outcomes :inconclusive 0)
-     :expired (count (filter :expired? evaluated))
+     :expired (count (filter :expired evaluated))
      :hash_drifted (count (filter #(seq (:mismatched_hashes %)) evaluated))
      :hash_missing (count (filter #(seq (:missing_artifacts %)) evaluated))
      :release_triggered (count (filter #(contains? #{:changed :differs :fails}

@@ -436,7 +436,7 @@
                          :details {:raw_path "/secret/private-notes.md"}}])
             non-strict (policy/evaluate-policies
                         base-graph {} []
-                        {:synth {:fresh? true}
+                        {:synth {:fresh true}
                          :unused-witnesses []
                          :config {:policy {:require_public false}}
                          :strict? false
@@ -502,7 +502,7 @@
                                 {:source-store {"g" {"spec.md" "# Spec\n\nMutated quote here.\n"}}
                                  :policy-checks [(fn [_ _ _ _] [])]})]
         (is (result/ok? drifted))
-        (is (false? (get-in drifted [:value :passed?])))
+        (is (false? (get-in drifted [:value :passed])))
         (is (= 1 (get-in drifted [:value :exit_code])))
         (is (some #{:quote_drift} (get-in drifted [:value :failures])))))
 

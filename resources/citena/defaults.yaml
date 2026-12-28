@@ -53,6 +53,7 @@ schema:
   draft: https://json-schema.org/draft/2020-12/schema
   exported_schemas:
     - citations
+    - config
     - defs
     - sources
     - ledger
@@ -63,6 +64,7 @@ schema:
     - provenance
     - routes
     - snapshot-check
+    - verify-report
     - watch
 synthesis:
   lock_path: synth.lock.json

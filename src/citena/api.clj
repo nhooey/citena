@@ -418,7 +418,7 @@
       :providers (merge (:providers config) (:providers opts))})))
 
 (def ^:private empty-synth-result
-  {:fresh? true
+  {:fresh true
    :results []
    :outputs {}
    :summary {:total 0
@@ -859,7 +859,7 @@
                                              (:results drift-report))
                  watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
                  drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
-                 synth-failed? (not (true? (:fresh? synth)))
+                 synth-failed? (not (true? (:fresh synth)))
                  ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
                  policy-failed? (true? (:failed? policy-res))
                  failing-policy-codes (:failing_codes policy-res)
@@ -867,31 +867,32 @@
                  other-policy-codes (filterv #(not= :policy/unused-witness %) failing-policy-codes)
                  passed? (not (or drift-failed? synth-failed? ledger-failed? policy-failed?))
                  extra-failure-checks
-                 [[:stale-code-ref stale-code-ref?]
-                  [:watch-gaps watch-gaps?]
-                  [:stale-synth synth-failed?]
-                  [:ledger-changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
-                  [:ledger-expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
-                  [:ledger-inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
-                  [:unused-witnesses unused-failed?]]
+                 [[:stale_code_ref stale-code-ref?]
+                  [:watch_gaps watch-gaps?]
+                  [:stale_synth synth-failed?]
+                  [:ledger_changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
+                  [:ledger_expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
+                  [:ledger_inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
+                  [:unused_witnesses unused-failed?]]
                  failures (into (into (filterv failed-drift-statuses drift-failure-status-order)
                                       (keep (fn [[code failed?]] (when failed? code)))
                                       extra-failure-checks)
                                 other-policy-codes)
-                 payload {:passed? passed?
-                          :strict? strict?
-                          :drift_skipped? skip-drift?
+                 payload {:schema_version 1
+                          :passed passed?
+                          :strict strict?
+                          :drift_skipped skip-drift?
                           :exit_code (if passed? 0 1)
                           :failures failures
                           :policy_findings (:findings policy-res)
                           :unused_witnesses unused
                           :drift drift-report
                           :synth synth
-                          :ledgers ledgers}]
-             (result/ok
-              (scrub-for-project proj
-                                 (privacy/redact-provenance payload {:show-private show-private})
-                                 show-private)))))))))
+                          :ledgers ledgers}
+                 scrubbed (scrub-for-project proj
+                                             (privacy/redact-provenance payload {:show-private show-private})
+                                             show-private)]
+             (schema/validate :citena/VerifyReport scrubbed))))))))
 
 (defn provenance
   "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or

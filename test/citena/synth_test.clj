@@ -49,7 +49,7 @@
       (testing "fresh lock resolves offline and never leaks private path or raw input"
         (let [verify-res (synth/verify-lock [sample-node] fresh-lock {:sources sample-sources})]
           (is (result/ok? verify-res))
-          (is (true? (get-in verify-res [:value :fresh?])))
+          (is (true? (get-in verify-res [:value :fresh])))
           (is (= :fresh (get-in verify-res [:value :results 0 :status])))
           (is (= {"summary-1" "Locked summary for summary-1."}
                  (get-in verify-res [:value :outputs])))
@@ -59,7 +59,7 @@
 
       (testing "missing_lock status when entry absent"
         (let [v (:value (synth/verify-lock [sample-node] (synth/empty-lock)))]
-          (is (false? (:fresh? v)))
+          (is (false? (:fresh v)))
           (is (= :missing_lock (get-in v [:results 0 :status])))))
 
       (testing "stale_inputs status when ordered child output changes"
@@ -130,4 +130,4 @@
     (let [merged-lock (get-in partial-res [:value :lock])]
       (is (= ["a-node" "b-node"] (vec (keys (:entries merged-lock)))))
       (is (not (contains? (get-in merged-lock [:entries "b-node"]) :model)))
-      (is (true? (get-in (synth/verify-lock [node-a node-b] merged-lock) [:value :fresh?]))))))
+      (is (true? (get-in (synth/verify-lock [node-a node-b] merged-lock) [:value :fresh]))))))

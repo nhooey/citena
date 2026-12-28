@@ -257,7 +257,7 @@
             (is (= 0 (:exit pin-res)) (:err pin-res))
             (is (= "fresh" (get-in parsed [:resolved :verified_status])))
             (is (result/ok? verify-res) (pr-str (:errors verify-res)))
-            (is (true? (get-in verify-res [:value :passed?])))))
+            (is (true? (get-in verify-res [:value :passed])))))
 
         (testing "project manifest declaring capture commands fails closed with CLI exit 2"
           (spit (str (bfs/path proj-dir "citena.yaml"))

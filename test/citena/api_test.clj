@@ -6,6 +6,7 @@
    [citena.hash :as hash]
    [citena.privacy :as privacy]
    [citena.result :as result]
+   [citena.schema :as schema]
    [citena.synth :as synth]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]))
@@ -174,12 +175,14 @@
       (let [fresh-res (api/verify proj base-opts)
             expired-res (api/verify proj (assoc base-opts :as-of "2026-03-01"))]
         (is (result/ok? fresh-res))
-        (is (true? (get-in fresh-res [:value :passed?])))
+        (is (true? (get-in fresh-res [:value :passed])))
+        (is (result/ok? (schema/validate :citena/VerifyReport (:value fresh-res))))
         (is (= 0 (get-in fresh-res [:value :exit_code])))
         (is (result/ok? expired-res))
-        (is (false? (get-in expired-res [:value :passed?])))
+        (is (false? (get-in expired-res [:value :passed])))
+        (is (result/ok? (schema/validate :citena/VerifyReport (:value expired-res))))
         (is (= 1 (get-in expired-res [:value :exit_code])))
-        (is (some #{:ledger-expired} (get-in expired-res [:value :failures])))))
+        (is (some #{:ledger_expired} (get-in expired-res [:value :failures])))))
 
     (testing "build renders :leaf-handlers, collapses empty parent, applies :node-classifier and :primary-output"
       (let [build-res (api/build proj
@@ -246,11 +249,13 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 12 (count (:value schemas-res))))
+        (is (= 14 (count (:value schemas-res))))
+        (is (contains? (:value schemas-res) "config.schema.json"))
         (is (contains? (:value schemas-res) "defs.schema.json"))
         (is (contains? (:value schemas-res) "policy.schema.json"))
         (is (contains? (:value schemas-res) "routes.schema.json"))
-        (is (contains? (:value schemas-res) "snapshot-check.schema.json"))))))
+        (is (contains? (:value schemas-res) "snapshot-check.schema.json"))
+        (is (contains? (:value schemas-res) "verify-report.schema.json"))))))
 
 (deftest output-scope-compose-recover-and-bundle-schema-api-test
   (let [orig-cli "feature      stage   enabled\nshell_tool   beta    false\nhooks_v2     stable  true\n"
@@ -335,7 +340,7 @@
           verify-res (api/verify locked-proj)
           build-res (api/build locked-proj)]
       (is (result/ok? verify-res))
-      (is (true? (get-in verify-res [:value :passed?])))
+      (is (true? (get-in verify-res [:value :passed])))
       (is (result/ok? build-res))
       (is (string/includes? (get-in build-res [:value :files "output.md"])
                             "Synthesized s1."))
@@ -549,19 +554,19 @@
                                      :witness_id "w-bib"}]}}
             strict-res (api/verify rich-proj {:skip-drift? true :strict? true})]
         (is (result/ok? strict-res))
-        (is (true? (get-in strict-res [:value :passed?])))
+        (is (true? (get-in strict-res [:value :passed])))
         (is (empty? (get-in strict-res [:value :unused_witnesses])))))
 
     (testing ":skip-drift? / :graph-only? validates unanchored registries and surfaces unused witnesses"
       (let [non-strict (api/verify base-proj {:skip-drift? true :strict? false})
             strict (api/verify base-proj {:graph-only? true :strict? true})]
         (is (result/ok? non-strict))
-        (is (true? (get-in non-strict [:value :passed?])))
-        (is (true? (get-in non-strict [:value :drift_skipped?])))
+        (is (true? (get-in non-strict [:value :passed])))
+        (is (true? (get-in non-strict [:value :drift_skipped])))
         (is (= ["cli-unused"] (mapv :source_id (get-in non-strict [:value :unused_witnesses]))))
         (is (result/ok? strict))
-        (is (false? (get-in strict [:value :passed?])))
-        (is (some #{:unused-witnesses} (get-in strict [:value :failures])))))
+        (is (false? (get-in strict [:value :passed])))
+        (is (some #{:unused_witnesses} (get-in strict [:value :failures])))))
 
     (testing ":public-only? accepts public witnesses and rejects local_file or non-public witnesses via unified policy_findings"
       (let [ok-res (api/verify base-proj {:skip-drift? true :strict? false :public-only? true})
@@ -571,9 +576,9 @@
                                            :path "/secret/notes.md"}})
             bad-res (api/verify priv-proj {:skip-drift? true :public-only? true})]
         (is (result/ok? ok-res))
-        (is (true? (get-in ok-res [:value :passed?])))
+        (is (true? (get-in ok-res [:value :passed])))
         (is (result/ok? bad-res))
-        (is (false? (get-in bad-res [:value :passed?])))
+        (is (false? (get-in bad-res [:value :passed])))
         (is (= 1 (get-in bad-res [:value :exit_code])))
         (is (some #(= :policy/non-public-witness (:code %))
                   (get-in bad-res [:value :policy_findings])))

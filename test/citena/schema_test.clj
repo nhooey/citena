@@ -39,16 +39,50 @@
     (json/generate-string (:value parsed))))
 
 (deftest witness-variants-and-closed-maps-test
-  (let [variants [{:witness_id "w-git"
-                   :kind :git_file
+  (let [variants [{:witness_id "w-vcs"
+                   :kind :vcs_file
                    :work_id "wk-1"
+                   :vcs "git"
                    :repo "https://example.org/org/repo.git"
                    :rev "0123456789abcdef"
                    :path "README.md"}
+                  {:witness_id "w-vcs-jj"
+                   :kind :vcs_file
+                   :vcs "jj"
+                   :rev "klyqmpuxvwz"
+                   :path "docs/design.md"}
+                  {:witness_id "w-vcs-svn"
+                   :kind :vcs_file
+                   :vcs "svn"
+                   :rev "12345"
+                   :path "trunk/README.md"}
+                  {:witness_id "w-disc-msg"
+                   :kind :discussion
+                   :message_id "<20260401.abc@lists.example.org>"}
+                  {:witness_id "w-disc-repo"
+                   :kind :discussion
+                   :provider "github_issue"
+                   :repo "example/repo"
+                   :number 42}
+                  {:witness_id "w-cr-id"
+                   :kind :change_request
+                   :change_id "I0123456789abcdef"}
+                  {:witness_id "w-cr-repo"
+                   :kind :change_request
+                   :provider "github_pr"
+                   :repo "example/repo"
+                   :number 99
+                   :comment_id 1001
+                   :head_rev "klyqmpuxvwz"}
+                  {:witness_id "w-ci"
+                   :kind :ci_run
+                   :run_id 500
+                   :locators ["https://ci.example.org/runs/500"]}
                   {:witness_id "w-web"
                    :kind :web_doc
                    :url "https://example.org/doc"
-                   :retrieved_at "2026-04-01"}
+                   :locators ["https://mirror.example.org/doc"]
+                   :accessed_at "2026-04-01"}
                   {:witness_id "w-local"
                    :kind :local_file
                    :path "notes/local.md"}
@@ -66,17 +100,67 @@
                    :kind :bibliographic
                    :title "Example Book"
                    :year 2025
-                   :isbn "978-0-00-000000-0"}]]
-    (testing "accepts all six witness variants"
+                   :isbn "978-0-00-000000-0"
+                   :locators ["https://doi.org/10.1000/example"]}
+                  {:witness_id "w-ext"
+                   :kind :external
+                   :provider "custom_tracker"
+                   :id "ISSUE-7"
+                   :fields {:team "core"}
+                   :locators ["https://tracker.example.org/ISSUE-7"]}]]
+    (testing "accepts all domain witness variants including repo-optional vcs_file and external"
       (doseq [w variants]
         (is (result/ok? (schema/validate :citena/Witness w))
             (pr-str w))))
+
+    (testing "rejects invalid VcsRev tokens with whitespace or control chars"
+      (doseq [bad-rev ["" "abc def" "abc\ndef" "abc\tdef"]]
+        (is (result/err? (schema/validate :citena/VcsRev bad-rev)) (pr-str bad-rev))))
+
+    (testing "enforces flexible global identity invariants on discussion and change_request"
+      (is (= :schema/missing-discussion-identity
+             (-> (schema/validate :citena/Witness {:kind :discussion :repo "example/repo"})
+                 :errors first :code)))
+      (is (= :schema/missing-change-request-identity
+             (-> (schema/validate :citena/Witness {:kind :change_request :number 99})
+                 :errors first :code))))
+
+    (testing "rejects legacy transport cache fields (etag, last_modified, api_url, retrieved_at) on committed witnesses"
+      (is (result/err? (schema/validate :citena/WebDocWitness {:kind :web_doc :url "https://example.org" :etag "\"v1\""})))
+      (is (result/err? (schema/validate :citena/WebDocWitness {:kind :web_doc :url "https://example.org" :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"})))
+      (is (result/err? (schema/validate :citena/WebDocWitness {:kind :web_doc :url "https://example.org" :retrieved_at "2026-04-01T12:00:00Z"})))
+      (is (result/err? (schema/validate :citena/DiscussionWitness {:kind :discussion :repo "org/r" :number 1 :api_url "https://api.example.org/1"})))
+      (is (result/err? (schema/validate :citena/DiscussionWitness {:kind :discussion :repo "org/r" :number 1 :etag "\"v1\""}))))
 
     (testing "rejects unknown keys and unknown witness kinds"
       (is (result/err? (schema/validate :citena/Witness
                                         (assoc (first variants) :extra true))))
       (is (result/err? (schema/validate :citena/Witness
                                         {:witness_id "w-bad" :kind :unknown}))))))
+
+(deftest build-witness-schemas-programmatic-extension-test
+  (let [custom-defs (schema/build-witness-schemas
+                     {:ns "custom"
+                      :witness-ref :custom/Witness
+                      :extra-common-entries [[:custom_tag {:optional true} :string]]
+                      :extra-kind-entries {:vcs_file [[:branch_hint {:optional true} :string]]}
+                      :extra-branches [[:dataset [:map {:closed true}
+                                                  [:kind [:= :dataset]]
+                                                  [:dataset_id [:string {:min 1}]]]]]})
+        reg (schema/extend-registry custom-defs)]
+    (is (result/ok? (schema/validate :custom/Witness
+                                     {:kind :vcs_file
+                                      :rev "klyqmpuxvwz"
+                                      :path "README.md"
+                                      :branch_hint "main"
+                                      :custom_tag "verified"}
+                                     {:registry reg})))
+    (is (result/ok? (schema/validate :custom/Witness
+                                     {:kind :dataset :dataset_id "ds-001"}
+                                     {:registry reg})))
+    (is (result/err? (schema/validate :custom/Witness
+                                      {:kind :dataset :dataset_id ""}
+                                      {:registry reg})))))
 
 (deftest container-and-anchor-invariants-test
   (let [structural-anchor {:source_id "src-1"
@@ -369,16 +453,16 @@
                 (result/ok? (schema/validate :citena/VerificationStatus status))))
 
 (deftest registry-ergonomics-schema-extensions-test
-  (testing "WebDocWitness accepts optional etag and last_modified, rejects empty strings and legacy snapshot_sha256"
+  (testing "WebDocWitness accepts optional url, locators, and accessed_at, rejects legacy transport cache fields and snapshot_sha256"
     (let [ok-w {:witness_id "w-web"
                 :kind :web_doc
-                :url "https://example.org/doc"
-                :etag "\"abc-123\""
-                :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}]
+                :locators ["https://example.org/doc"]
+                :accessed_at "2026-04-01"}]
       (is (result/ok? (schema/validate :citena/WebDocWitness ok-w)))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :snapshot_sha256 sha-a))))
-      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :etag ""))))
-      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :last_modified ""))))))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :etag "\"abc-123\""))))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"))))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :retrieved_at "2026-04-01T12:00:00Z"))))))
 
   (testing "LocalCliWitness accepts optional stderr_sha256, rejects legacy snapshot_sha256 and bad digests"
     (let [ok-w {:witness_id "w-cli"

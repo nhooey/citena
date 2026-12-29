@@ -8,9 +8,7 @@ sources:
       witness_id: w-web-guide
       kind: web_doc
       url: https://example.org/guide
-      retrieved_at: '2026-04-01T12:00:00Z'
-      etag: '"v1-guide"'
-      last_modified: Tue, 01 Apr 2026 12:00:00 GMT
+      accessed_at: '2026-04-01T12:00:00Z'
     container:
       kind: paragraph
       heading_path:

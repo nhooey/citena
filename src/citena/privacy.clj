@@ -5,6 +5,8 @@
   Default flags and placeholders come from `resources/citena/defaults.yaml`."
   (:require
    [citena.defaults :as defaults]
+   [citena.provider :as provider]
+   [citena.result :as result]
    [clojure.string :as string]))
 
 (def ^:private path-fields
@@ -28,17 +30,6 @@
 
 (def ^:private local-file-kinds
   #{:local_file "local_file"})
-
-(def snapshot-witness-kinds
-  "Witness kinds representing mounted point-in-time snapshots."
-  #{:web_doc :local_cli :git_file :github_issue :github_pr :github_pr_comment
-    :ci_run :experiment})
-
-(def ^:private snapshot-witness-kind-values
-  #{:web_doc "web_doc" :local_cli "local_cli"
-    :git_file "git_file" :github_issue "github_issue"
-    :github_pr "github_pr" :github_pr_comment "github_pr_comment"
-    :ci_run "ci_run" :experiment "experiment"})
 
 (def ^:private private-visibilities
   #{:private "private" :copyrighted "copyrighted"})
@@ -108,6 +99,17 @@
       citation)
     citation))
 
+(defn- resolve-providers-for-privacy
+  [opts]
+  (if (or (seq (:providers opts))
+          (seq (:user-providers opts))
+          (seq (:project-providers opts)))
+    (let [res (provider/resolve-providers (select-keys opts [:providers :user-providers :project-providers]))]
+      (if (result/ok? res)
+        (:value res)
+        (provider/shipped-provider-descriptors)))
+    (provider/shipped-provider-descriptors)))
+
 (defn- redact-opts
   [opts]
   (let [privacy-cfg (defaults/section :privacy)]
@@ -115,7 +117,8 @@
      :path-placeholder (or (:redacted-path-placeholder opts)
                            (:redacted_path_placeholder privacy-cfg))
      :excerpt-placeholder (or (:redacted-excerpt-placeholder opts)
-                              (:redacted_excerpt_placeholder privacy-cfg))}))
+                              (:redacted_excerpt_placeholder privacy-cfg))
+     :providers (resolve-providers-for-privacy opts)}))
 
 (defn- local-file-witness?
   [m]
@@ -123,9 +126,9 @@
        (contains? local-file-kinds (fetch m :kind))))
 
 (defn- snapshot-witness?
-  [m]
+  [m providers]
   (and (map? m)
-       (contains? snapshot-witness-kind-values (fetch m :kind))))
+       (boolean (provider/snapshot-backed? m providers))))
 
 (defn private-witness?
   "Returns true when witness or entry `m` references a `local_file` or marks
@@ -138,7 +141,7 @@
            (contains? private-visibilities (fetch m :visibility)))))
 
 (defn- effective-context
-  [m parent-private? parent-redact-path?]
+  [m providers parent-private? parent-redact-path?]
   (let [nested-witness (when (map? m) (fetch m :witness))
         local? (boolean (or (local-file-witness? m)
                             (local-file-witness? nested-witness)))
@@ -146,8 +149,8 @@
                               local?
                               (private-witness? m)
                               (private-witness? nested-witness)))
-        snapshot? (boolean (or (snapshot-witness? m)
-                               (snapshot-witness? nested-witness)))
+        snapshot? (boolean (or (snapshot-witness? m providers)
+                               (snapshot-witness? nested-witness providers)))
         redact-path? (boolean (or parent-redact-path?
                                   local?
                                   (and private? snapshot?)))]
@@ -178,7 +181,7 @@
     (assoc m redacted-key true)))
 
 (def ^:private private-url-fields
-  [:presentation_url "presentation_url" :api_url "api_url" :run_url "run_url"])
+  [:presentation_url "presentation_url" :thread_uri "thread_uri" :url "url" :run_url "run_url"])
 
 (defn- redact-map-fields
   [m redact-path? path-placeholder excerpt-placeholder force-mark?]
@@ -193,10 +196,10 @@
 
 (defn- redact-tree
   [node opts parent-private? parent-redact-path? root-mark?]
-  (let [{:keys [path-placeholder excerpt-placeholder]} opts]
+  (let [{:keys [path-placeholder excerpt-placeholder providers]} opts]
     (cond
       (map? node)
-      (let [{:keys [private? redact-path?]} (effective-context node parent-private? parent-redact-path?)
+      (let [{:keys [private? redact-path?]} (effective-context node providers parent-private? parent-redact-path?)
             redacted-here (if private?
                             (redact-map-fields node redact-path? path-placeholder excerpt-placeholder root-mark?)
                             node)]
@@ -225,10 +228,10 @@
   ([witness]
    (redact-witness witness {}))
   ([witness opts]
-   (let [{:keys [show-private] :as resolved} (redact-opts opts)]
+   (let [{:keys [show-private providers] :as resolved} (redact-opts opts)]
      (if (or show-private (not (map? witness)))
        witness
-       (let [{:keys [private?]} (effective-context witness false false)]
+       (let [{:keys [private?]} (effective-context witness providers false false)]
          (if-not private?
            witness
            (redact-tree witness resolved false false true)))))))

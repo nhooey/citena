@@ -6,6 +6,7 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.graph :as graph]
+   [citena.privacy :as privacy]
    [citena.provider :as provider]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -71,23 +72,27 @@
                          {:id 1001
                           :body md-body})
         git-file-entry {:witness {:witness_id "w-blob"
-                                  :kind :git_file
+                                  :kind :vcs_file
+                                  :provider "git_file"
                                   :repo "example/repo"
                                   :rev "0123456789abcdef"
                                   :path "docs/proposal.md"
                                   :presentation_url "https://github.com/example/repo/blob/0123456789abcdef/docs/proposal.md"}}
         issue-entry {:witness {:witness_id "w-issue"
-                               :kind :github_issue
+                               :kind :discussion
+                               :provider "github_issue"
                                :repo "example/repo"
                                :number 42
                                :presentation_url "https://github.com/example/repo/issues/42"}}
         comment-entry {:witness {:witness_id "w-comment"
-                                 :kind :github_pr_comment
+                                 :kind :change_request
+                                 :provider "github_pr_comment"
                                  :repo "example/repo"
                                  :number 99
                                  :comment_id 1001}}
         ci-run-entry {:witness {:witness_id "w-ci"
                                 :kind :ci_run
+                                :provider "github_actions"
                                 :repo "example/repo"
                                 :run_id 500}}]
     (testing "github_issue, github_pr_comment, and git_file project to identical 3-level Markdown envelopes without scraping presentation_url"
@@ -124,14 +129,14 @@
 
     (testing "sparse declarative provider override via defaults merges cleanly"
       (let [cfg-res (defaults/resolve-config
-                     {:providers {:gitlab_issue {:witness_kind :github_issue
+                     {:providers {:gitlab_issue {:witness_kind :discussion
                                                  :format :json
                                                  :projection {:kind :json_pointer
                                                               :pointer "/description"
                                                               :inner_format :markdown}
                                                  :presentation_url_template "https://gitlab.example.com/{repo}/-/issues/{number}"}}})
             gl-entry {:witness {:witness_id "w-gl"
-                                :kind :github_issue
+                                :kind :discussion
                                 :provider "gitlab_issue"
                                 :repo "group/proj"
                                 :number 7}}
@@ -160,7 +165,7 @@
                                                    :span span
                                                    :hashes pinned-hashes
                                                    :witness {:witness_id "w-custom"
-                                                             :kind :github_issue
+                                                             :kind :discussion
                                                              :provider "custom_forge"
                                                              :repo "internal/repo"
                                                              :number 11
@@ -185,14 +190,15 @@
 
 (deftest graph-code-ref-referential-integrity-test
   (let [git-file-src {:witness {:witness_id "w-probe"
-                                :kind :git_file
+                                :kind :vcs_file
+                                :provider "git_file"
                                 :repo "https://example.org/r.git"
                                 :rev "0123456789abcdef"
                                 :path "scripts/probe.clj"}}
         web-src {:witness {:witness_id "w-web"
                            :kind :web_doc
                            :url "https://example.org/doc"}}]
-    (testing "accepts code_ref pointing to git_file"
+    (testing "accepts code_ref pointing to vcs_file"
       (let [res (graph/validate-graph
                  {:sources {"src-probe" git-file-src
                             "src-exp" {:witness {:witness_id "w-exp"
@@ -234,3 +240,129 @@
       (is (= :context_drift (:status (drift/classify-hashes true false true true))))
       (is (= :quote_drift (:status (drift/classify-hashes true true true false))))
       (is (not= sha-a sha-b)))))
+
+(deftest custom-yaml-forge-and-vcs-provider-traits-test
+  (let [custom-providers {:gitlab_mr {:witness_kind :change_request
+                                      :format :json
+                                      :projection {:kind :json_pointer
+                                                   :pointer "/description"
+                                                   :inner_format :markdown}
+                                      :presentation_url_template "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+                                      :fetch_url_template "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+                                      :snapshot_backed true
+                                      :code_ref_target false
+                                      :conditional_http true}
+                          :jj_file {:witness_kind :vcs_file
+                                    :format :markdown
+                                    :projection {:kind :raw}
+                                    :snapshot_backed true
+                                    :code_ref_target true
+                                    :conditional_http false}
+                          :custom_code_ext {:witness_kind :external
+                                            :format :markdown
+                                            :projection {:kind :raw}
+                                            :snapshot_backed true
+                                            :code_ref_target true
+                                            :conditional_http false}}
+        cfg-res (defaults/resolve-config {:providers custom-providers})
+        providers-map (:value (provider/resolve-providers {:providers (:providers (:value cfg-res))}))
+        jj-witness {:witness_id "w-jj"
+                    :kind :vcs_file
+                    :provider "jj_file"
+                    :vcs "jj"
+                    :rev "klyqmpuxvwz"
+                    :path "src/main.rs"}
+        mr-witness {:witness_id "w-mr"
+                    :kind :change_request
+                    :provider "gitlab_mr"
+                    :repo "team/app"
+                    :number 17
+                    :private true}
+        ext-code-witness {:witness_id "w-ext-code"
+                          :kind :external
+                          :provider "custom_code_ext"
+                          :id "rev-99"}]
+    (is (result/ok? cfg-res))
+    (testing "capability traits drive provider URL rendering, graph code_ref_target, drift, and privacy with zero Clojure edits"
+      (is (true? (provider/code-ref-target? jj-witness providers-map)))
+      (is (true? (provider/code-ref-target? ext-code-witness providers-map)))
+      (is (false? (provider/code-ref-target? mr-witness providers-map)))
+      (is (true? (provider/conditional-http? mr-witness providers-map)))
+      (is (false? (provider/conditional-http? jj-witness providers-map)))
+      (is (= "https://gitlab.example.org/team/app/-/merge_requests/17"
+             (provider/render-fetch-url mr-witness (get providers-map "gitlab_mr"))))
+      ;; Graph accepts custom external provider with code_ref_target: true and rejects gitlab_mr.
+      (let [ok-graph (graph/validate-graph
+                      {:providers custom-providers
+                       :sources {"src-jj" {:witness jj-witness}
+                                 "src-ext" {:witness ext-code-witness}
+                                 "src-exp-1" {:witness {:witness_id "w-exp-1"
+                                                        :kind :experiment
+                                                        :experiment_id "e1"
+                                                        :observed_at "2026-04-01T00:00:00Z"
+                                                        :code_ref {:source_id "src-jj" :rev "klyqmpuxvwz"}}}
+                                 "src-exp-2" {:witness {:witness_id "w-exp-2"
+                                                        :kind :experiment
+                                                        :experiment_id "e2"
+                                                        :observed_at "2026-04-01T00:00:00Z"
+                                                        :code_ref {:source_id "src-ext"}}}}}
+                      {:strict? true})
+            bad-graph (graph/validate-graph
+                       {:providers custom-providers
+                        :sources {"src-mr" {:witness mr-witness}
+                                  "src-exp" {:witness {:witness_id "w-exp"
+                                                       :kind :experiment
+                                                       :experiment_id "e3"
+                                                       :observed_at "2026-04-01T00:00:00Z"
+                                                       :code_ref {:source_id "src-mr"}}}}}
+                       {:strict? true})]
+        (is (result/ok? ok-graph) (pr-str (:errors ok-graph)))
+        (is (result/err? bad-graph))
+        (is (some #(= :graph/invalid-code-ref-target (:code %)) (:errors bad-graph))))
+      ;; Drift treats unmounted snapshot-backed gitlab_mr as :unanchored / :no_local_snapshot.
+      (let [drift-rep (drift/evaluate-drift
+                       [{:source_id "src-mr" :mode :cite}]
+                       {:sources {"src-mr" {:witness mr-witness}}
+                        :providers custom-providers})]
+        (is (= :unanchored (get-in drift-rep [:results 0 :status])))
+        (is (= :no_local_snapshot (get-in drift-rep [:results 0 :reason]))))
+      ;; Privacy redacts snapshot path on private snapshot-backed gitlab_mr entry.
+      (let [redacted (privacy/redact-witness {:witness mr-witness
+                                              :path "snapshots/mr-17.json"
+                                              :span {:exact "secret MR text"}}
+                                             {:providers custom-providers})]
+        (is (= (:redacted_path_placeholder (defaults/section :privacy)) (:path redacted)))
+        (is (= (:redacted_excerpt_placeholder (defaults/section :privacy)) (get-in redacted [:span :exact])))))))
+
+(deftest layered-stores-precedence-test
+  (testing "merges CLI > user > project > witness hints per namespace with deduplication"
+    (let [merged (defaults/merge-layered-stores
+                  {:cli-stores {"git" ["/cli/mirror.git"]
+                                "jj" ["/cli/jj"]}
+                   :user-stores {:git ["/user/mirror.git" "/cli/mirror.git"]
+                                 :gitlab ["https://gitlab.user.example.org"]}
+                   :project-stores {:git ["https://project.example.org/repo.git"]
+                                    :web ["https://archive.project.example.org"]}
+                   :witness {:kind :vcs_file
+                             :vcs "git"
+                             :repo "https://witness.example.org/repo.git"
+                             :remotes ["https://project.example.org/repo.git"
+                                       "https://fork.example.org/repo.git"]}})]
+      (is (= ["/cli/mirror.git"
+              "/user/mirror.git"
+              "https://project.example.org/repo.git"
+              "https://witness.example.org/repo.git"
+              "https://fork.example.org/repo.git"]
+             (get merged "git")))
+      (is (= ["/cli/jj"] (get merged "jj")))
+      (is (= ["https://gitlab.user.example.org"] (get merged "gitlab")))
+      (is (= ["https://archive.project.example.org"] (get merged "web")))))
+
+  (testing "parse-cli-store-spec accepts <ns>=<spec> and fails closed on malformed values"
+    (is (= (result/ok ["git" "/mirrors/repo.git"])
+           (defaults/parse-cli-store-spec "git=/mirrors/repo.git")))
+    (is (= (result/ok ["jj" "/srv/jj"])
+           (defaults/parse-cli-store-spec "jj=/srv/jj")))
+    (is (result/err? (defaults/parse-cli-store-spec "missing-equals")))
+    (is (result/err? (defaults/parse-cli-store-spec "=no-ns")))
+    (is (result/err? (defaults/parse-cli-store-spec "git=")))))

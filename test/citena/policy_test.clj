@@ -368,7 +368,7 @@
   (let [base-graph
         {:sources
          {"pub-git" {:witness {:witness_id "w-pub"
-                               :kind :git_file
+                               :kind :vcs_file
                                :repo "https://example.org/repo.git"
                                :rev "0123456789abcdef"
                                :path "docs/spec.md"}}
@@ -397,7 +397,7 @@
                  {:config {:policy {:require_public true
                                     :min_attestation :ci_logged
                                     :forbid_unused_witnesses true}}
-                  :unused-witnesses [{:source_id "pub-git" :witness_id "w-pub" :kind :git_file}]
+                  :unused-witnesses [{:source_id "pub-git" :witness_id "w-pub" :kind :vcs_file}]
                   :strict? false})]
         (is (result/ok? res))
         (is (true? (:failed? (:value res))))
@@ -487,7 +487,7 @@
             h (:hashes (:value (anchor/resolve-anchor doc {:container c :span s})))
             proj {:sources {:schema_version 1
                             :sources {"g" {:witness {:witness_id "w-g"
-                                                     :kind :git_file
+                                                     :kind :vcs_file
                                                      :repo "https://example.org/r.git"
                                                      :rev "0123456789abcdef"
                                                      :path "spec.md"}}}}

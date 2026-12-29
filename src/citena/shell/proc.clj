@@ -8,9 +8,12 @@
    [babashka.fs :as bfs]
    [citena.result :as result]
    [citena.shell.fs :as fs]
-   [clojure.string :as string])
+   [citena.yaml :as yaml]
+   [clojure.string :as string]
+   [medley.core :as medley])
   (:import
-   (java.io ByteArrayOutputStream InputStream)))
+   (java.io ByteArrayOutputStream InputStream)
+   (java.time Instant)))
 
 (def default-env-allowlist
   "Explicit environment variable names forwarded to external child processes."
@@ -181,6 +184,96 @@
      (let [res (fs/read-yaml-file cfg-path {:key-fn keyword})]
        (when (result/ok? res)
          (:value res))))))
+
+(defn user-cache-path
+  "Returns the path to the ephemeral `$XDG_CACHE_HOME/citena/fetch-cache.yaml`
+  (or `~/.cache/citena/fetch-cache.yaml`), or nil when neither environment
+  variable is set."
+  ([]
+   (user-cache-path (System/getenv "XDG_CACHE_HOME") (System/getenv "HOME")))
+  ([xdg home]
+   (cond
+     (and xdg (not (string/blank? xdg))) (str xdg "/citena/fetch-cache.yaml")
+     (and home (not (string/blank? home))) (str home "/.cache/citena/fetch-cache.yaml")
+     :else nil)))
+
+(defn- normalize-fetch-cache-entries
+  [raw-entries]
+  (if-not (map? raw-entries)
+    {}
+    (reduce-kv (fn [acc k v]
+                 (let [ek (if (keyword? k) (name k) (str k))]
+                   (if (map? v)
+                     (let [entry (medley/assoc-some {}
+                                                    :etag (or (:etag v) (get v "etag"))
+                                                    :last_modified (or (:last_modified v) (get v "last_modified"))
+                                                    :fetched_at (or (:fetched_at v) (get v "fetched_at")))]
+                       (if (seq entry)
+                         (assoc acc ek entry)
+                         acc))
+                     acc)))
+               {}
+               raw-entries)))
+
+(defn read-fetch-cache
+  "Reads the ephemeral fetch cache at `cache-path` (defaulting to
+  `$XDG_CACHE_HOME/citena/fetch-cache.yaml`), returning a `citena.result`
+  holding `{:schema_version 1 :entries {key {:etag :last_modified :fetched_at}}}`.
+  Returns an empty cache when the file does not yet exist."
+  ([]
+   (read-fetch-cache (user-cache-path)))
+  ([cache-path]
+   (if (or (nil? cache-path) (string/blank? (str cache-path)) (not (bfs/exists? cache-path)))
+     (result/ok {:schema_version 1 :entries {}})
+     (result/map-ok
+      (fs/read-yaml-file cache-path {:key-fn identity})
+      (fn [doc]
+        {:schema_version 1
+         :entries (normalize-fetch-cache-entries (when (map? doc) (get doc "entries")))})))))
+
+(defn write-fetch-cache!
+  "Atomically writes `cache-map` (`{:schema_version 1 :entries {...}}`) to
+  `cache-path` (defaulting to `$XDG_CACHE_HOME/citena/fetch-cache.yaml`)."
+  ([cache-map]
+   (write-fetch-cache! (user-cache-path) cache-map))
+  ([cache-path cache-map]
+   (if (or (nil? cache-path) (string/blank? (str cache-path)))
+     (result/err :cache/missing-path "Cannot determine fetch-cache.yaml path")
+     (let [p (bfs/path (str cache-path))
+           parent-dir (or (some-> (bfs/parent p) str) ".")
+           filename (bfs/file-name p)
+           normalized {:schema_version 1
+                       :entries (into (sorted-map)
+                                      (normalize-fetch-cache-entries (:entries cache-map)))}]
+       (result/bind
+        (yaml/emit-string normalized)
+        (fn [yaml-str]
+          (result/map-ok
+           (fs/write-outputs-atomically! parent-dir {filename yaml-str})
+           (fn [_]
+             {:path (str p) :cache normalized}))))))))
+
+(defn update-fetch-cache-entry!
+  "Merges non-nil `{:etag :last_modified :fetched_at}` into `cache-key` inside
+  `cache-path` (defaulting to `$XDG_CACHE_HOME/citena/fetch-cache.yaml`) and
+  writes atomically. Defaults `:fetched_at` to the current UTC ISO-8601 instant
+  when omitted."
+  ([cache-key entry]
+   (update-fetch-cache-entry! (user-cache-path) cache-key entry))
+  ([cache-path cache-key entry]
+   (if (or (nil? cache-path) (string/blank? (str cache-path)) (string/blank? (str cache-key)))
+     (result/ok nil)
+     (result/bind
+      (read-fetch-cache cache-path)
+      (fn [cache]
+        (let [existing (get-in cache [:entries (str cache-key)] {})
+              updated-entry (medley/assoc-some existing
+                                               :etag (:etag entry)
+                                               :last_modified (:last_modified entry)
+                                               :fetched_at (or (:fetched_at entry)
+                                                               (str (Instant/now))))]
+          (write-fetch-cache! cache-path
+                              (assoc-in cache [:entries (str cache-key)] updated-entry))))))))
 
 (defn read-bounded-drain
   "Drains `in` completely to EOF while retaining at most `max-bytes` bytes.

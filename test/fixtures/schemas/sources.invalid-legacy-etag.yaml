@@ -1,0 +1,8 @@
+schema_version: 1
+sources:
+  src-web-legacy-etag:
+    witness:
+      witness_id: w-web-legacy-etag
+      kind: web_doc
+      url: https://example.org/spec/guide
+      etag: '"v1-abc123"'

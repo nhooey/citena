@@ -66,6 +66,10 @@ schema:
     - snapshot-check
     - verify-report
     - watch
+stores:
+  git: []
+  identifiers: []
+  web: []
 synthesis:
   lock_path: synth.lock.yaml
   max_stdout_bytes: 16777216

@@ -19,7 +19,7 @@ sources:
     profile: static-file
     witness:
       witness_id: w-static-guide
-      kind: git_file
+      kind: vcs_file
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: docs/guide.md

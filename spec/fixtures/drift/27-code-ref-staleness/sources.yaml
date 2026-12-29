@@ -6,7 +6,7 @@ sources:
       sha256: sha256:288722d195c4bf7974b11d20c504e85bfc2132a23fc43c1f8a104b4096d014e8
     witness:
       witness_id: w-probe
-      kind: git_file
+      kind: vcs_file
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: probe.clj

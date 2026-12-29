@@ -145,7 +145,23 @@
 
 (def capture-plugin-spec
   {:capture-cmd {:ref "<PROV=CMD>" :coerce [:string] :desc "Allowlisted out-of-band capture plugin command (repeatable)"}
-   :env-allow {:ref "<VAR>" :coerce [:string] :desc "Additional allowlisted env/secret variable name (repeatable)"}})
+   :env-allow {:ref "<VAR>" :coerce [:string] :desc "Additional allowlisted env/secret variable name (repeatable)"}
+   :store {:ref "<NS=SPEC>" :coerce [:string] :desc "Prepend store/locator spec for namespace (repeatable)"}
+   :git-store {:ref "<SPEC>" :coerce [:string] :desc "Shorthand for --store git=<SPEC> (repeatable)"}})
+
+(defn parse-cli-stores
+  "Parses repeatable `--store <ns>=<spec>` and `--git-store <spec>` CLI flags
+  into a `{ns-str [specs...]}` map wrapped in a `citena.result` envelope."
+  [opts]
+  (let [git-specs (keep #(when (and (string? %) (not (string/blank? %))) ["git" (string/trim %)])
+                        (or (:git-store opts) []))]
+    (result/map-ok
+     (result/collect (map defaults/parse-cli-store-spec (or (:store opts) [])))
+     (fn [parsed-pairs]
+       (reduce (fn [acc [ns-str spec]]
+                 (update acc ns-str (fnil conj []) spec))
+               {}
+               (concat parsed-pairs git-specs))))))
 
 (def project-base-spec
   (merge project-config-spec
@@ -289,10 +305,12 @@
                    (fn [cfg]
                      {:user-routes (:routes cfg)
                       :user-providers (:providers cfg)
+                      :user-stores (:stores cfg)
                       :user-config-path ucfg-path}))
     (let [cfg (proc/load-user-config)]
       (result/ok {:user-routes (:routes cfg)
-                  :user-providers (:providers cfg)}))))
+                  :user-providers (:providers cfg)
+                  :user-stores (:stores cfg)}))))
 
 (defn read-project-routes-for-cli
   [working-dir opts]

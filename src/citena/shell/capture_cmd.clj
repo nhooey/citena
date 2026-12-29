@@ -37,9 +37,6 @@
   "Out-of-band capture plugin stdin/stdout JSON wire protocol version."
   1)
 
-(def ^:private etag-witness-kinds
-  #{:github_issue :github_pr :github_pr_comment :web_doc})
-
 (def ^:private wire-key-transformer
   (mt/key-transformer {:decode #(if (and (string? %) (pos? (count %))) (keyword %) %)}))
 
@@ -292,11 +289,43 @@
               (when-not @finished-ok?
                 (shell-proc/destroy-and-cancel! @proc-ref @futures-ref))))))))))
 
+(defn- resolve-effective-stores
+  [cfg witness opts]
+  (let [user-stores (if (contains? opts :user-stores)
+                      (:user-stores opts)
+                      (:stores (if-let [ucfg-path (:user-config-path opts)]
+                                 (shell-proc/load-user-config ucfg-path)
+                                 (shell-proc/load-user-config))))]
+    (defaults/merge-layered-stores
+     {:cli-stores (:cli-stores opts)
+      :user-stores user-stores
+      :project-stores (or (:project-stores opts) (:stores cfg))
+      :witness witness})))
+
+(defn- maybe-record-fetch-cache!
+  [cache-key wire witness providers-map opts]
+  (let [etag (:etag wire)
+        last-mod (:last_modified wire)
+        cache-opt (:fetch-cache-path opts)]
+    (when (and (not (false? cache-opt))
+               (or (some? etag) (some? last-mod))
+               (provider/conditional-http? witness providers-map))
+      (let [cache-path (if (string? cache-opt)
+                         cache-opt
+                         (shell-proc/user-cache-path))]
+        (when cache-path
+          (shell-proc/update-fetch-cache-entry!
+           cache-path
+           cache-key
+           (medley/assoc-some {}
+                              :etag etag
+                              :last_modified last-mod
+                              :fetched_at (:fetched-at opts))))))))
+
 (defn- build-and-validate-source-entry
   [wire matched norm-rel snapshot-sha256 providers-map]
   (let [raw-witness (:witness wire)
         kw-witness (update-keys raw-witness #(if (string? %) (keyword %) %))
-        wkind (some-> (:kind kw-witness) keyword)
         provider-id (or (:provider kw-witness) (:provider matched))
         descriptor (get providers-map provider-id)
         pres-url (or (:presentation_url wire)
@@ -307,16 +336,6 @@
         (cond-> (medley/assoc-some kw-witness
                                    :provider provider-id
                                    :presentation_url pres-url)
-          (and (some? (:etag wire))
-               (contains? etag-witness-kinds wkind)
-               (nil? (:etag kw-witness)))
-          (assoc :etag (:etag wire))
-
-          (and (some? (:last_modified wire))
-               (= :web_doc wkind)
-               (nil? (:last_modified kw-witness)))
-          (assoc :last_modified (:last_modified wire))
-
           (and (some? (:attestation wire))
                (nil? (:attestation kw-witness)))
           (assoc :attestation (:attestation wire)))
@@ -369,13 +388,15 @@
                                                       :user-providers (:user-providers opts)
                                                       :project-providers (:providers cfg)))
                     {:keys [argv env-allowlist]} (resolve-capture-command (:provider matched) opts)
-                    :let [request-payload {:protocol_version protocol-version
-                                           :provider (:provider matched)
-                                           :route_id (:route_id matched)
-                                           :url url
-                                           :presentation_url (:presentation_url matched)
-                                           :params (:params matched)
-                                           :target (:target matched)}
+                    :let [effective-stores (resolve-effective-stores cfg nil opts)
+                          request-payload (cond-> {:protocol_version protocol-version
+                                                   :provider (:provider matched)
+                                                   :route_id (:route_id matched)
+                                                   :url url
+                                                   :presentation_url (:presentation_url matched)
+                                                   :params (:params matched)
+                                                   :target (:target matched)}
+                                            (seq effective-stores) (assoc :stores effective-stores))
                           cap-cfg (:capture cfg)
                           max-file-bytes (or (:max-file-bytes opts)
                                              (get-in cfg [:limits :max_file_bytes])
@@ -399,6 +420,7 @@
       (let [display-route (routes/redact-route-match matched (select-keys opts [:show-private]))
             sid (or (when-not (string/blank? (:source-id opts)) (:source-id opts))
                     (default-source-id matched norm-rel))]
+        (maybe-record-fetch-cache! (or url sid) wire (:witness source-entry) providers-map opts)
         (result/ok {:source_id sid
                     :path norm-rel
                     :out_dir (:out-dir write-res)
@@ -407,24 +429,6 @@
                     :route display-route
                     :source_entry source-entry
                     :bytes payload-bytes})))))
-
-(defn- witness-fetch-url
-  [witness]
-  (when (map? witness)
-    (or (:url witness)
-        (:presentation_url witness)
-        (:api_url witness)
-        (case (:kind witness)
-          :github_issue (when (and (:repo witness) (:number witness))
-                          (str "https://github.com/" (:repo witness) "/issues/" (:number witness)))
-          :github_pr (when (and (:repo witness) (:number witness))
-                       (str "https://github.com/" (:repo witness) "/pull/" (:number witness)))
-          :github_pr_comment (when (and (:repo witness) (:number witness) (:comment_id witness))
-                               (str "https://github.com/" (:repo witness) "/pull/" (:number witness)
-                                    "#issuecomment-" (:comment_id witness)))
-          :ci_run (when (and (:repo witness) (:run_id witness))
-                    (str "https://github.com/" (:repo witness) "/actions/runs/" (:run_id witness)))
-          nil))))
 
 (defn- resolve-source-target-rel
   [source-id source-entry wire]
@@ -448,8 +452,16 @@
   (result/let-ok [cfg (if (some? (:project-defaults opts))
                         (defaults/resolve-config (:project-defaults opts))
                         (defaults/shipped-defaults))
+                  providers-map (provider/resolve-providers
+                                 (medley/assoc-some {}
+                                                    :user-providers (:user-providers opts)
+                                                    :project-providers (or (:project-providers opts)
+                                                                           (:providers opts)
+                                                                           (:providers cfg))))
                   :let [witness (:witness source-entry)
-                        url (witness-fetch-url witness)]
+                        descriptor (provider/resolve-witness-descriptor witness providers-map)
+                        url (provider/render-fetch-url witness descriptor)
+                        effective-stores (resolve-effective-stores cfg witness opts)]
                   {:keys [provider-id request-payload]}
                   (if (some? url)
                     (result/let-ok [route-table (routes/resolve-route-table
@@ -461,25 +473,26 @@
                                     matched (routes/match-url route-table url {:show-private true})]
                       (let [eff-provider (or (:provider witness) (:provider matched))]
                         (result/ok {:provider-id eff-provider
-                                    :request-payload {:protocol_version protocol-version
-                                                      :provider eff-provider
-                                                      :route_id (:route_id matched)
-                                                      :source_id source-id
-                                                      :url url
-                                                      :presentation_url (:presentation_url matched)
-                                                      :params (:params matched)
-                                                      :target (:target matched)}})))
-                    (let [eff-provider (or (:provider witness)
-                                           (some-> (:kind witness) name))]
+                                    :request-payload (cond-> {:protocol_version protocol-version
+                                                              :provider eff-provider
+                                                              :route_id (:route_id matched)
+                                                              :source_id source-id
+                                                              :url url
+                                                              :presentation_url (:presentation_url matched)
+                                                              :params (:params matched)
+                                                              :target (:target matched)}
+                                                       (seq effective-stores) (assoc :stores effective-stores))})))
+                    (let [eff-provider (provider/provider-id-for-witness witness)]
                       (if (string/blank? eff-provider)
                         (result/err :capture/missing-provider
                                     (str "Cannot determine capture provider for source " source-id)
                                     [:witness :provider])
                         (result/ok {:provider-id eff-provider
-                                    :request-payload {:protocol_version protocol-version
-                                                      :provider eff-provider
-                                                      :source_id source-id
-                                                      :witness witness}}))))
+                                    :request-payload (cond-> {:protocol_version protocol-version
+                                                              :provider eff-provider
+                                                              :source_id source-id
+                                                              :witness witness}
+                                                       (seq effective-stores) (assoc :stores effective-stores))}))))
                   {:keys [argv env-allowlist]} (resolve-capture-command provider-id opts)
                   :let [cap-cfg (:capture cfg)
                         max-file-bytes (or (:max-file-bytes opts)
@@ -505,6 +518,7 @@
                              (medley/assoc-some {:max-file-bytes max-file-bytes
                                                  :max-ast-nodes max-ast-nodes}
                                                 :parsers (:parsers opts)))]
+    (maybe-record-fetch-cache! (or url source-id) wire witness providers-map opts)
     (result/ok {:source_id source-id
                 :provider provider-id
                 :path snap-rel

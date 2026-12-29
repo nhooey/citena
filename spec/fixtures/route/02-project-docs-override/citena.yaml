@@ -5,7 +5,7 @@ routes:
     host: docs.vendor.com
     path: /{*slug}
     provider: git_file
-    witness_kind: git_file
+    witness_kind: vcs_file
     target:
       repo: https://github.com/vendor/docs.git
       path: content/{slug}.md

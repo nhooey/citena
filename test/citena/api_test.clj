@@ -46,7 +46,7 @@
                                    :title "Verification Guide"
                                    :authors ["A. Author"]}}
                :sources {"pub-guide" {:witness {:witness_id "w-pub"
-                                                :kind :git_file
+                                                :kind :vcs_file
                                                 :work_id "wk-guide"
                                                 :repo "https://example.org/org/guide.git"
                                                 :rev "abcdef0123456789"
@@ -356,7 +356,7 @@
         h2 (:hashes (:value (anchor/resolve-anchor shared-md {:container c :span s2})))
         proj {:sources {:schema_version 1
                         :sources {"shared-src" {:witness {:witness_id "w-sh"
-                                                          :kind :git_file
+                                                          :kind :vcs_file
                                                           :repo "https://example.org/org/repo.git"
                                                           :rev "0123456789abcdef"
                                                           :path "shared.md"}
@@ -593,7 +593,7 @@
         proj {:defaults {:drift {:check_mode "full"}}
               :sources {:schema_version 1
                         :sources {"g" {:witness {:witness_id "w-g"
-                                                 :kind :git_file
+                                                 :kind :vcs_file
                                                  :repo "https://example.org/r.git"
                                                  :rev "0123456789abcdef"
                                                  :path "guide.md"}}}}
@@ -626,7 +626,7 @@
     (let [doc "# Guide\n\nAlpha pinned quote.\n"
           proj {:sources {:schema_version 1
                           :sources {"g" {:witness {:witness_id "w-g"
-                                                   :kind :git_file
+                                                   :kind :vcs_file
                                                    :repo "https://example.org/r.git"
                                                    :rev "0123456789abcdef"
                                                    :path "guide.md"}}}}

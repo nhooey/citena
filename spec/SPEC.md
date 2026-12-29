@@ -210,16 +210,16 @@ Candidate loading enforces `citena.shell.sources` path and symlink containment, 
 
 ### Anchored vs. unanchored witness classification
 
-Anchored citations (`git_file`, `local_file`, witnessless structural citations, or any citation declaring local `span` + `hashes`) always evaluate strictly through the 4-state hash truth table and fail as `quote_drift` with reason `missing_file` when their source document is absent.
-Unanchored non-local witnesses (`web_doc`, `local_cli`, `experiment`, `bibliographic` declaring none of `container`, `span`, or `hashes`) partition before the missing-file fallback:
+Anchored citations (`vcs_file`, `local_file`, any provider with `code_ref_target: true`, witnessless structural citations, or any citation declaring local `span` + `hashes`) always evaluate strictly through the 4-state hash truth table and fail as `quote_drift` with reason `missing_file` when their source document is absent.
+Unanchored non-local witnesses (`discussion`, `change_request`, `ci_run`, `web_doc`, `local_cli`, `experiment`, `bibliographic`, `external` declaring none of `container`, `span`, or `hashes`) partition before the missing-file fallback:
 
-| Witness kind                                                                                 | Mounted local file | `snapshot.sha256`                 | Status        | Reason               | Default `failed` |
-| -------------------------------------------------------------------------------------------- | ------------------ | --------------------------------- | ------------- | -------------------- | ---------------- |
-| `web_doc`, `local_cli` (or any non-local witness declaring `path` or `SourceEntry.snapshot`) | Absent             | Any                               | `unanchored`  | `no_local_snapshot`  | `false`          |
-| `experiment`, `bibliographic` (no `path`)                                                    | Absent             | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
-| `web_doc`, `local_cli`                                                                       | Present            | Present (matches raw bytes)       | `fresh`       | `unchanged`          | `false`          |
-| `web_doc`, `local_cli`                                                                       | Present            | Present (diverges from raw bytes) | `quote_drift` | `snapshot_mismatch`  | `true`           |
-| Non-local witness                                                                            | Present            | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
+| Witness kind                                                                                        | Mounted local file | `snapshot.sha256`                 | Status        | Reason               | Default `failed` |
+| --------------------------------------------------------------------------------------------------- | ------------------ | --------------------------------- | ------------- | -------------------- | ---------------- |
+| Snapshot-backed provider (`snapshot_backed: true`, or any non-local witness with `path`/`snapshot`) | Absent             | Any                               | `unanchored`  | `no_local_snapshot`  | `false`          |
+| Non-snapshot-backed witness (`bibliographic`, no `path`)                                            | Absent             | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
+| Snapshot-backed witness                                                                             | Present            | Present (matches raw bytes)       | `fresh`       | `unchanged`          | `false`          |
+| Snapshot-backed witness                                                                             | Present            | Present (diverges from raw bytes) | `quote_drift` | `snapshot_mismatch`  | `true`           |
+| Non-local witness                                                                                   | Present            | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
 
 Malformed partial anchors on non-local witnesses (declaring `container` or `span` without required `span` + `hashes`) fail deterministically as `quote_drift` with reason `invalid_anchor`.
 `unanchored` items report `failed: false` by default (including under `--strict`) and escalate to failure only when `unanchored` is explicitly listed in `drift.fail_on`.
@@ -227,7 +227,7 @@ Malformed partial anchors on non-local witnesses (declaring `container` or `span
 
 ### Offline vendored snapshots for `web_doc` and `local_cli`
 
-- `WebDocWitness` accepts optional `etag` and `last_modified` HTTP freshness metadata alongside `url`, `retrieved_at`, and `archive_url`, while vendored snapshot bytes and digests live under `SourceEntry.snapshot`.
+- `WebDocWitness` keeps `url` optional alongside `locators[]`, `archive_url`, and scholarly `accessed_at`, while vendored snapshot bytes and digests live under `SourceEntry.snapshot` and rotating HTTP freshness metadata (`etag`, `last_modified`, `fetched_at`) lives strictly in ephemeral `$XDG_CACHE_HOME/citena/fetch-cache.yaml`.
 - `LocalCliWitness` accepts optional `stderr_sha256` digests alongside `command`, `tool`, `version`, `observed_at`, and `exit_code`, while captured stdout snapshot digests live under `SourceEntry.snapshot`.
 - Vendored snapshots bind strictly through `citena/snapshots/` auto-mounting or read-only `--source <id>=<dir>` mounts and relative `path` containment (rejecting `..` traversal, escaping symlinks, and files exceeding `limits.max_file_bytes` with exit code `2`) with zero network I/O and zero subprocess execution.
 - Tier 1 webpage snapshots stored as clean Markdown anchor directly with standard Markdown AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) and border `span` selectors.
@@ -433,16 +433,18 @@ Cryptographic hashing (`citena.hash`) and `citena.drift/classification-table` re
 
 ## Canonical source providers and execution attestation
 
-`:citena/Witness` defines closed witness schemas for canonical forge, file, web, CLI, execution, and bibliographic entities (`git_file`, `github_issue`, `github_pr`, `github_pr_comment`, `ci_run`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`), with `witness_id` optional on `SourceEntry.witness` (defaulting to `source_id`).
+`:citena/Witness` defines closed domain-shaped witness schemas (`vcs_file`, `discussion`, `change_request`, `ci_run`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`, and open `external` with `{provider, id, fields, locators}`), alongside `citena.schema/build-witness-schemas` for strict programmatic extension, with `witness_id` optional on `SourceEntry.witness` (defaulting to `source_id`).
+`:citena/VcsRev` accepts any non-empty printable revision token without whitespace or control characters so Git SHAs, Jujutsu `k-z` change IDs, Mercurial hashes, Pijul base32 states, and SVN revision numbers validate natively while capture adapters enforce VCS-specific rules.
+`VcsFileWitness` requires only `(rev, path)` (optional `vcs`, `repo`, `remotes`, `blob_sha`, `locators`, `accessed_at`), `DiscussionWitness` requires at least one of `message_id`, `thread_uri`, or `(repo, number)`, and `ChangeRequestWitness` requires at least one of `change_id`, `thread_uri`, or `(repo, number)`.
 Every witness accepts optional `provider` and `presentation_url` metadata; `presentation_url` is strictly for display and provenance links and is never fetched or scraped when canonical bytes exist.
 
-- **Declarative provider descriptors (`resources/citena/providers.yaml`):** Map provider IDs to canonical `witness_kind`, `format`, `projection` (such as RFC 6901 `/body` with `inner_format: markdown` for `github_issue`, `github_pr`, and `github_pr_comment`, or canonical JCS for `ci_run` and `experiment`), optional `presentation_url_template`, and `attestation_fields`.
-  Sparse user and project overrides merge recursively by provider ID via `citena.defaults`.
+- **Declarative provider descriptors (`resources/citena/providers.yaml`):** Map provider IDs (including shipped presets `vcs_file`, `git_file`, `discussion`, `github_issue`, `github_issue_comment`, `change_request`, `github_pr`, `github_pr_comment`, `ci_run`, `github_actions`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`, and `external`) to canonical `witness_kind`, `format`, `projection`, capability traits (`snapshot_backed`, `code_ref_target`, `conditional_http`), optional `presentation_url_template`, optional `fetch_url_template`, and `attestation_fields`.
+  Sparse user and project overrides merge recursively by provider ID via `citena.defaults` and drive `citena.drift`, `citena.privacy`, `citena.graph`, and `citena.shell.capture-cmd` with zero Clojure edits.
 - **In-process `:source-providers` seam:** `citena.api` accepts `:source-providers` callbacks `(fn [source-entry raw-bytes opts] -> citena.result {:format :bytes :container ...})` that project vendored canonical bytes offline through `citena.parser` while preserving `citena.privacy` redaction and immutable `citena.hash` digests.
 - **Orthogonal execution attestation (`:citena/Attestation`):** Execution-backed witnesses (`ci_run`, `experiment`, `local_cli`) accept a closed `attestation` map dispatched on `:tier` with four strictly ordered trust tiers from lowest to highest: `local_claimed` (`0`) < `local_reproducible` (`1`) < `ci_logged` (`2`) < `ci_signed` (`3`).
   `ci_signed` requires at least one of `oidc_issuer` or `slsa_provenance_sha256`.
 - **`code_ref` integrity and staleness:** Execution-backed witnesses may declare `code_ref` (`source_id`, optional `rev`, `path`, `hashes`).
-  `citena.graph` rejects dangling `code_ref.source_id` references and non-code targets (only `git_file` targets are allowed).
+  `citena.graph` rejects dangling `code_ref.source_id` references and targets whose resolved provider descriptor does not declare `code_ref_target: true` (defaulting to `vcs_file`).
   `citena.drift` evaluates `code_ref` staleness orthogonally (attaching `:code_ref_status` on `:citena/DriftItem` and setting `:failed true` on `:stale` or `:missing` without mutating `citena.drift/classification-table`).
 
 ## Layered URL-pattern routing configuration
@@ -476,7 +478,7 @@ Explicit out-of-band capture is exposed strictly via `citena snapshot capture <u
 
 - **Trust boundary:** capture plugin `argv` vectors are resolved strictly from Nix wrappers, CLI `--capture-cmd <provider>=<argv>`, or user-owned `$XDG_CONFIG_HOME/citena/config.yaml`; any project manifest (`citena.yaml`) attempting to declare capture commands fails closed with `:capture/untrusted-command` (CLI exit `2`).
 - **Process isolation:** `citena.shell.capture-cmd` launches executables strictly via `ProcessBuilder` `argv` vectors (never `sh -c`), scrubs the environment to `default-env-allowlist` plus explicitly user-configured SecretSpec/auth env var names, enforces `capture.timeout_seconds` and `capture.max_stdout_bytes` from `resources/citena/defaults.yaml`, and tears down the full process tree on timeout or overflow.
-- **Wire contract:** stdin receives canonical JSON `{protocol_version, provider, route_id, url, presentation_url, params, target}`; stdout must return a closed JSON object `{payload_utf8 | payload_base64, format, suggested_rel_path, witness, attestation?, presentation_url?, etag?, last_modified?}`.
+- **Wire contract:** stdin receives canonical JSON `{protocol_version, provider, route_id, url, presentation_url, params, target, stores?}` (merging open layered `stores:` precedence `CLI --store/--git-store > $XDG_CONFIG_HOME/citena/config.yaml > citena.yaml > witness hints`); stdout must return a closed JSON object `{payload_utf8 | payload_base64, format, suggested_rel_path, witness, attestation?, presentation_url?, etag?, last_modified?}` (recording `etag` and `last_modified` strictly in `$XDG_CACHE_HOME/citena/fetch-cache.yaml` rather than on committed witnesses).
 - **Atomic containment:** `citena` validates the wire response, computes exact `snapshot_sha256`, validates `:citena/SourceEntry` against `citena.schema`, and rejects `..` path escapes or oversized payloads before atomically writing the vendored snapshot strictly inside `--out` with zero partial files on error.
 
 ## Standard `citena/` project directory convention

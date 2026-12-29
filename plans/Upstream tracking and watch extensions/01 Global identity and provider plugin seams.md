@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 touches:
   - resources/citena/defaults.yaml
   - resources/citena/providers.yaml

@@ -38,7 +38,8 @@
    [:release_range {:optional true} [:ref :citena/ReleaseRange]]
    [:notes {:optional true} :string]])
 
-(def ^:private witness-metadata-entries
+(def witness-metadata-entries
+  "Shared optional metadata entries present on every witness schema."
   [[:work_id {:optional true} prim/non-empty-string]
    [:provider {:optional true} prim/non-empty-string]
    [:presentation_url {:optional true} prim/non-empty-string]
@@ -50,12 +51,141 @@
    [:license {:optional true} prim/non-empty-string]
    [:notes {:optional true} :string]])
 
+(def witness-kinds
+  "Ordered built-in domain witness kinds."
+  prim/witness-kind-values)
+
+(def witness-schema-names
+  "Maps each built-in witness kind to its canonical schema suffix."
+  {:vcs_file "VcsFileWitness"
+   :discussion "DiscussionWitness"
+   :change_request "ChangeRequestWitness"
+   :ci_run "CiRunWitness"
+   :web_doc "WebDocWitness"
+   :local_file "LocalFileWitness"
+   :local_cli "LocalCliWitness"
+   :experiment "ExperimentWitness"
+   :bibliographic "BibliographicWitness"
+   :external "ExternalWitness"})
+
+(def witness-field-specs
+  "Map `{kind [malli-map-entries...]}` for all built-in domain witness kinds."
+  {:vcs_file [[:rev [:ref :citena/VcsRev]]
+              [:path prim/non-empty-string]
+              [:vcs {:optional true} prim/non-empty-string]
+              [:repo {:optional true} prim/non-empty-string]
+              [:remotes {:optional true} [:vector prim/non-empty-string]]
+              [:blob_sha {:optional true} prim/non-empty-string]
+              [:locators {:optional true} [:vector prim/non-empty-string]]
+              [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+   :discussion [[:message_id {:optional true} prim/non-empty-string]
+                [:thread_uri {:optional true} prim/non-empty-string]
+                [:repo {:optional true} prim/non-empty-string]
+                [:number {:optional true} prim/positive-int]
+                [:comment_id {:optional true} [:or prim/positive-int prim/non-empty-string]]
+                [:locators {:optional true} [:vector prim/non-empty-string]]
+                [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+   :change_request [[:change_id {:optional true} prim/non-empty-string]
+                    [:thread_uri {:optional true} prim/non-empty-string]
+                    [:repo {:optional true} prim/non-empty-string]
+                    [:number {:optional true} prim/positive-int]
+                    [:comment_id {:optional true} [:or prim/positive-int prim/non-empty-string]]
+                    [:head_rev {:optional true} [:ref :citena/VcsRev]]
+                    [:base_rev {:optional true} [:ref :citena/VcsRev]]
+                    [:locators {:optional true} [:vector prim/non-empty-string]]
+                    [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+   :ci_run [[:run_id [:or prim/positive-int prim/non-empty-string]]
+            [:repo {:optional true} prim/non-empty-string]
+            [:workflow {:optional true} prim/non-empty-string]
+            [:commit {:optional true} [:ref :citena/VcsRev]]
+            [:job_name {:optional true} prim/non-empty-string]
+            [:locators {:optional true} [:vector prim/non-empty-string]]
+            [:observed_at {:optional true} [:ref :citena/Iso8601]]
+            [:accessed_at {:optional true} [:ref :citena/Iso8601]]
+            [:attestation {:optional true} [:ref :citena/Attestation]]
+            [:code_ref {:optional true} [:ref :citena/CodeRef]]]
+   :web_doc [[:url {:optional true} prim/non-empty-string]
+             [:locators {:optional true} [:vector prim/non-empty-string]]
+             [:archive_url {:optional true} prim/non-empty-string]
+             [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+   :local_file [[:path prim/non-empty-string]]
+   :local_cli [[:command [:vector {:min 1} prim/non-empty-string]]
+               [:tool {:optional true} prim/non-empty-string]
+               [:version {:optional true} prim/non-empty-string]
+               [:observed_at {:optional true} [:ref :citena/Iso8601]]
+               [:exit_code {:optional true} :int]
+               [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
+               [:attestation {:optional true} [:ref :citena/Attestation]]
+               [:code_ref {:optional true} [:ref :citena/CodeRef]]]
+   :experiment [[:experiment_id prim/non-empty-string]
+                [:observed_at [:ref :citena/Iso8601]]
+                [:command {:optional true} [:vector {:min 1} prim/non-empty-string]]
+                [:protocol {:optional true} prim/non-empty-string]
+                [:harness {:optional true} prim/non-empty-string]
+                [:model {:optional true} prim/non-empty-string]
+                [:artifact_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
+                [:details {:optional true} [:map]]
+                [:attestation {:optional true} [:ref :citena/Attestation]]
+                [:code_ref {:optional true} [:ref :citena/CodeRef]]]
+   :bibliographic [[:publisher {:optional true} prim/non-empty-string]
+                   [:venue {:optional true} prim/non-empty-string]
+                   [:edition {:optional true} prim/non-empty-string]
+                   [:year {:optional true} :int]
+                   [:isbn {:optional true} prim/non-empty-string]
+                   [:doi {:optional true} prim/non-empty-string]
+                   [:url {:optional true} prim/non-empty-string]
+                   [:locators {:optional true} [:vector prim/non-empty-string]]
+                   [:pages {:optional true} prim/non-empty-string]
+                   [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+   :external [[:provider prim/non-empty-string]
+              [:id prim/non-empty-string]
+              [:fields {:optional true} [:map]]
+              [:locators {:optional true} [:vector prim/non-empty-string]]
+              [:accessed_at {:optional true} [:ref :citena/Iso8601]]]})
+
 (defn- closed-witness
-  [kind fields]
-  (into [:map {:closed true}
-         [:witness_id {:optional true} prim/non-empty-string]
-         [:kind [:= kind]]]
-        (concat fields witness-metadata-entries)))
+  [kind fields common-entries]
+  (let [declared-keys (into #{} (map first) fields)
+        filtered-common (remove #(contains? declared-keys (first %)) common-entries)]
+    (into [:map {:closed true}
+           [:witness_id {:optional true} prim/non-empty-string]
+           [:kind [:= kind]]]
+          (concat fields filtered-common))))
+
+(defn build-witness-schemas
+  "Builds closed Malli schemas for all built-in domain witness kinds plus a
+  `:multi {:dispatch :kind}` union schema under `:witness-ref`.
+
+  Downstream consumers can extend citena's witness union without copy-pasting
+  the core `*Witness` schemas by passing:
+  - `:witness-ref` — registry keyword for the union schema (default `:citena/Witness`).
+  - `:ns` — namespace string for the generated `*Witness` registry keys
+    (defaults to `(namespace witness-ref)` or `\"citena\"`).
+  - `:extra-common-entries` — optional Malli `:map` entries appended to every
+    built-in witness schema.
+  - `:extra-kind-entries` — optional `{kind-kw [entries...]}` map appended to
+    specific built-in witness kinds.
+  - `:extra-branches` — optional sequence of `[dispatch-kw schema-form]` pairs
+    appended to the `:multi` union."
+  ([]
+   (build-witness-schemas {}))
+  ([{:keys [ns witness-ref extra-common-entries extra-kind-entries extra-branches]
+     :or {witness-ref :citena/Witness}}]
+   (let [schema-ns (or ns (namespace witness-ref) "citena")
+         common (into witness-metadata-entries extra-common-entries)
+         witness-defs (into {}
+                            (map (fn [kind]
+                                   (let [k (keyword schema-ns (get witness-schema-names kind))
+                                         fields (concat (get witness-field-specs kind)
+                                                        (get extra-kind-entries kind))]
+                                     [k (closed-witness kind fields common)])))
+                            witness-kinds)
+         core-branches (mapv (fn [kind]
+                               [kind [:ref (keyword schema-ns (get witness-schema-names kind))]])
+                             witness-kinds)
+         multi-schema (into [:multi {:dispatch :kind}]
+                            (concat core-branches extra-branches))]
+     (assoc witness-defs witness-ref multi-schema))))
 
 (defn- indexed-container
   ([kind]
@@ -191,7 +321,7 @@
   (merge
    {:citena/NonEmptyString prim/non-empty-string
     :citena/Sha256 prim/sha256-digest
-    :citena/GitRev prim/git-rev
+    :citena/VcsRev prim/vcs-rev
     :citena/Iso8601 prim/iso8601-string
     :citena/Audience [:enum :maintainer :agent]
     :citena/Mode [:enum :transclude :cite :diverge :absence]
@@ -252,7 +382,7 @@
      [:tier [:= :ci_signed]]
      [:run_url prim/non-empty-string]
      [:workflow prim/non-empty-string]
-     [:commit [:ref :citena/GitRev]]
+     [:commit [:ref :citena/VcsRev]]
      [:oidc_issuer {:optional true} prim/non-empty-string]
      [:slsa_provenance_sha256 {:optional true} [:ref :citena/Sha256]]
      [:artifact_sha256 {:optional true} [:ref :citena/Sha256]]
@@ -264,7 +394,7 @@
      [:tier [:= :ci_logged]]
      [:run_url prim/non-empty-string]
      [:workflow prim/non-empty-string]
-     [:commit [:ref :citena/GitRev]]
+     [:commit [:ref :citena/VcsRev]]
      [:job_name {:optional true} prim/non-empty-string]
      [:observed_at {:optional true} [:ref :citena/Iso8601]]]
 
@@ -272,7 +402,7 @@
     [:map {:closed true}
      [:tier [:= :local_reproducible]]
      [:repo prim/non-empty-string]
-     [:rev [:ref :citena/GitRev]]
+     [:rev [:ref :citena/VcsRev]]
      [:env_lock_sha256 [:ref :citena/Sha256]]
      [:command [:vector {:min 1} prim/non-empty-string]]
      [:stdout_sha256 [:ref :citena/Sha256]]
@@ -296,7 +426,7 @@
     :citena/CodeRef
     [:map {:closed true}
      [:source_id prim/non-empty-string]
-     [:rev {:optional true} [:ref :citena/GitRev]]
+     [:rev {:optional true} [:ref :citena/VcsRev]]
      [:path {:optional true} prim/non-empty-string]
      [:hashes {:optional true} [:ref :citena/AnchorHashes]]]
 
@@ -305,8 +435,8 @@
      [:source_id prim/non-empty-string]
      [:status [:enum :fresh :stale :missing]]
      [:reason [:enum :unchanged :rev_mismatch :hash_mismatch :source_drifted :missing_source :missing_file]]
-     [:pinned_rev {:optional true} [:ref :citena/GitRev]]
-     [:observed_rev {:optional true} [:ref :citena/GitRev]]
+     [:pinned_rev {:optional true} [:ref :citena/VcsRev]]
+     [:observed_rev {:optional true} [:ref :citena/VcsRev]]
      [:pinned_file_sha256 {:optional true} [:ref :citena/Sha256]]
      [:observed_file_sha256 {:optional true} [:ref :citena/Sha256]]
      [:message {:optional true} :string]]
@@ -340,65 +470,6 @@
      [:schema_version {:optional true} [:= 1]]
      [:routes [:map-of prim/non-empty-string [:ref :citena/RouteRule]]]]
 
-    :citena/GitFileWitness
-    (closed-witness :git_file
-                    [[:repo prim/non-empty-string]
-                     [:rev [:ref :citena/GitRev]]
-                     [:path prim/non-empty-string]
-                     [:blob_sha {:optional true} prim/non-empty-string]
-                     [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
-
-    :citena/GithubIssueWitness
-    (closed-witness :github_issue
-                    [[:repo prim/non-empty-string]
-                     [:number prim/positive-int]
-                     [:api_url {:optional true} prim/non-empty-string]
-                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
-                     [:etag {:optional true} prim/non-empty-string]])
-
-    :citena/GithubPrWitness
-    (closed-witness :github_pr
-                    [[:repo prim/non-empty-string]
-                     [:number prim/positive-int]
-                     [:head_rev {:optional true} [:ref :citena/GitRev]]
-                     [:base_rev {:optional true} [:ref :citena/GitRev]]
-                     [:api_url {:optional true} prim/non-empty-string]
-                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
-                     [:etag {:optional true} prim/non-empty-string]])
-
-    :citena/GithubPrCommentWitness
-    (closed-witness :github_pr_comment
-                    [[:repo prim/non-empty-string]
-                     [:number prim/positive-int]
-                     [:comment_id [:or prim/positive-int prim/non-empty-string]]
-                     [:api_url {:optional true} prim/non-empty-string]
-                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
-                     [:etag {:optional true} prim/non-empty-string]])
-
-    :citena/CiRunWitness
-    (closed-witness :ci_run
-                    [[:repo prim/non-empty-string]
-                     [:run_id [:or prim/positive-int prim/non-empty-string]]
-                     [:workflow {:optional true} prim/non-empty-string]
-                     [:commit {:optional true} [:ref :citena/GitRev]]
-                     [:job_name {:optional true} prim/non-empty-string]
-                     [:api_url {:optional true} prim/non-empty-string]
-                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
-                     [:attestation {:optional true} [:ref :citena/Attestation]]
-                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
-
-    :citena/WebDocWitness
-    (closed-witness :web_doc
-                    [[:url prim/non-empty-string]
-                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
-                     [:archive_url {:optional true} prim/non-empty-string]
-                     [:etag {:optional true} prim/non-empty-string]
-                     [:last_modified {:optional true} prim/non-empty-string]])
-
-    :citena/LocalFileWitness
-    (closed-witness :local_file
-                    [[:path prim/non-empty-string]])
-
     :citena/ColumnsOutputScope
     [:map {:closed true}
      [:kind [:= :columns]]
@@ -422,54 +493,6 @@
     [:multi {:dispatch :kind}
      [:columns [:ref :citena/ColumnsOutputScope]]
      [:border_section [:ref :citena/BorderSectionOutputScope]]]
-
-    :citena/LocalCliWitness
-    (closed-witness :local_cli
-                    [[:command [:vector {:min 1} prim/non-empty-string]]
-                     [:tool {:optional true} prim/non-empty-string]
-                     [:version {:optional true} prim/non-empty-string]
-                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
-                     [:exit_code {:optional true} :int]
-                     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
-                     [:attestation {:optional true} [:ref :citena/Attestation]]
-                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
-
-    :citena/ExperimentWitness
-    (closed-witness :experiment
-                    [[:experiment_id prim/non-empty-string]
-                     [:observed_at [:ref :citena/Iso8601]]
-                     [:command {:optional true} [:vector {:min 1} prim/non-empty-string]]
-                     [:protocol {:optional true} prim/non-empty-string]
-                     [:harness {:optional true} prim/non-empty-string]
-                     [:model {:optional true} prim/non-empty-string]
-                     [:artifact_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
-                     [:details {:optional true} [:map]]
-                     [:attestation {:optional true} [:ref :citena/Attestation]]
-                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
-
-    :citena/BibliographicWitness
-    (closed-witness :bibliographic
-                    [[:publisher {:optional true} prim/non-empty-string]
-                     [:venue {:optional true} prim/non-empty-string]
-                     [:edition {:optional true} prim/non-empty-string]
-                     [:year {:optional true} :int]
-                     [:isbn {:optional true} prim/non-empty-string]
-                     [:doi {:optional true} prim/non-empty-string]
-                     [:url {:optional true} prim/non-empty-string]
-                     [:pages {:optional true} prim/non-empty-string]])
-
-    :citena/Witness
-    [:multi {:dispatch :kind}
-     [:git_file [:ref :citena/GitFileWitness]]
-     [:github_issue [:ref :citena/GithubIssueWitness]]
-     [:github_pr [:ref :citena/GithubPrWitness]]
-     [:github_pr_comment [:ref :citena/GithubPrCommentWitness]]
-     [:ci_run [:ref :citena/CiRunWitness]]
-     [:web_doc [:ref :citena/WebDocWitness]]
-     [:local_file [:ref :citena/LocalFileWitness]]
-     [:local_cli [:ref :citena/LocalCliWitness]]
-     [:experiment [:ref :citena/ExperimentWitness]]
-     [:bibliographic [:ref :citena/BibliographicWitness]]]
 
     :citena/HeadingSectionContainer
     [:map {:closed true}
@@ -855,6 +878,8 @@
       :projection [:ref :citena/ProviderProjection]
       :required-base? false})
 
+    :citena/StoreEntry prim/store-entry-schema
+
     :citena/Config
     (prim/build-config-schema
      {:map-key prim/non-empty-string
@@ -864,7 +889,8 @@
       :profile [:ref :citena/SourceProfile]
       :policy-config [:ref :citena/PolicyConfig]
       :provider-override [:ref :citena/ProviderOverride]
-      :route-rule [:ref :citena/RouteRule]})
+      :route-rule [:ref :citena/RouteRule]
+      :store-entry [:ref :citena/StoreEntry]})
 
     :citena/VerifyFailureCode
     [:or
@@ -977,6 +1003,7 @@
      [:first_party_frontier [:ref :citena/FirstPartyFrontier]]
      [:synthesis [:vector [:ref :citena/SynthProvenanceEntry]]]
      [:ledgers [:vector [:ref :citena/LedgerProvenanceEntry]]]]}
+   (build-witness-schemas {:ns "citena" :witness-ref :citena/Witness})
    (build-ir-node-schemas {:ns "citena" :node-ref :citena/IrNode})))
 
 (def default-export-roots

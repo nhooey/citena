@@ -23,7 +23,7 @@ Design every witness, locator, provider, and watch schema around domain concepts
 
 ## Domain-shaped witness kinds, provider traits, and ephemeral fetch cache
 
-- **Status:** Open (blocks `global-identity-and-provider-plugin-seams`).
+- **Status:** Accepted.
 - **Recommended default:** Separate every cited resource into four orthogonal planes and remove forge/VCS brand names from core schemas:
   1. **Domain-shaped core witness kinds:** replace Git/GitHub-named kinds (`git_file`, `github_issue`, `github_pr`, `github_pr_comment`) with clean domain kinds (`vcs_file`, `discussion`, `change_request`, `ci_run`, `web_doc`, `local_file`, `local_cli`, `experiment`, `bibliographic`, plus an open `external` witness kind with `{provider, id, fields, locators}` and programmatic `build-witness-schemas` mirroring `build-ir-node-schemas`).
      Generalize `:citena/GitRev` (`^[0-9a-f]{7,64}$`) to `:citena/VcsRev` (non-empty printable token without whitespace/control characters) so Jujutsu `k-z` change IDs, Pijul base32 states, Mercurial hashes, and SVN revision numbers validate natively while Git adapters enforce Git-specific hex rules.
@@ -41,7 +41,7 @@ Design every witness, locator, provider, and watch schema around domain concepts
 
 ## Forge-neutral thread snapshots and fragment routing
 
-- **Status:** Open (blocks `fragment-routing-and-structured-thread-snapshots`).
+- **Status:** Accepted.
 - **Recommended default:** Add optional `fragment` templates to `:citena/RouteRule` over `URI/.getRawFragment()` (supporting `#issuecomment-{comment_id}` on GitHub, `#note_{comment_id}` on GitLab, etc.).
   Define one canonical noise-filtered structured thread snapshot envelope for `discussion` and `change_request` (`state`, `state_reason`, `labels`, `draft`, `merged_at`, `body`, and `comments[]` with `{id, author, created_at, body}`, stripping volatile reaction counts, `updated_at`, and viewer-specific fields).
   Ship GitHub provider presets (`github_issue`, `github_issue_comment`, `github_pr`, `github_pr_comment`) and generic `discussion` (`message_id` / `thread_uri`) in `resources/citena/providers.yaml` and `resources/citena/routes.yaml`.
@@ -54,7 +54,7 @@ Design every witness, locator, provider, and watch schema around domain concepts
 
 ## Forge/VCS-neutral pluggable watch kinds and optional `watch.lock.yaml`
 
-- **Status:** Open (blocks `pluggable-offline-watch-kinds-and-conditional-capture`).
+- **Status:** Accepted.
 - **Recommended default:** Extend `watch.yaml` and `citena.watch` with a pluggable `:kind` dispatch supporting four pure offline built-in watch kinds plus caller-registered `:watch-evaluators` (mirroring `:source-providers` and `:parsers`):
   - `file_glob` (single-tree file inventory globs)
   - `vcs_refs` (pinned vs. observed `{ref_name -> rev}` map plus optional ref glob detecting `:added`, `:deleted`, `:fast_forward`, and `:non_fast_forward` branch/bookmark/tag/release updates across any VCS)
@@ -70,7 +70,7 @@ Design every witness, locator, provider, and watch schema around domain concepts
 
 ## Opt-in capture adapter package vs. bundled runtime
 
-- **Status:** Open (blocks `first-party-git-and-github-capture-adapters`).
+- **Status:** Accepted.
 - **Recommended default:** Ship first-party Babashka reference capture adapters backed by `git` and `gh` as a separate Nix package `packages.<system>.citena-capture-adapters` (explicitly allowlisted via Nix wrapper, `--capture-cmd`, or `$XDG_CONFIG_HOME/citena/config.yaml`) rather than bundling `git`, `gh`, or `babashka` into `packages.<system>.citena-graal`.
 - **Drivers:** Eliminates hand-rolled capture scripts across downstream Git/GitHub tracking repos, proves the pluggable capture contract end-to-end, keeps `citena-graal` at `~48 MiB` with zero runtime subprocess dependencies, and preserves `citena.shell.capture-cmd`'s explicit allowlist security boundary.
 

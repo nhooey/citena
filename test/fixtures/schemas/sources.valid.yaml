@@ -26,11 +26,28 @@ sources:
   src-git:
     witness:
       witness_id: w-git
-      kind: git_file
+      kind: vcs_file
       work_id: wk-spec
+      vcs: git
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: docs/guide.md
+  src-jj-minimal:
+    witness:
+      witness_id: w-jj-minimal
+      kind: vcs_file
+      vcs: jj
+      rev: klyqmpuxvwz
+      path: docs/notes.md
+  src-svn-minimal:
+    witness:
+      witness_id: w-svn-minimal
+      kind: vcs_file
+      vcs: svn
+      rev: "12345"
+      path: trunk/README.md
+      locators:
+        - svn://svn.example.org/project/trunk/README.md
   src-local:
     witness:
       witness_id: w-local
@@ -52,10 +69,10 @@ sources:
       witness_id: w-web
       kind: web_doc
       url: https://example.org/spec/guide
-      retrieved_at: "2026-04-01T12:00:00Z"
+      locators:
+        - https://mirror.example.org/spec/guide
       archive_url: https://archive.example.org/spec/guide
-      etag: '"v1-abc123"'
-      last_modified: Tue, 01 Apr 2026 12:00:00 GMT
+      accessed_at: "2026-04-01T12:00:00Z"
   src-cli:
     path: snapshots/git-version.txt
     output_scope:
@@ -146,10 +163,12 @@ sources:
       sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-git-blob
-      kind: git_file
+      kind: vcs_file
       provider: git_file
       presentation_url: https://github.com/example/repo/blob/0123456789abcdef/blobs/probe.clj
       repo: https://github.com/example/repo.git
+      remotes:
+        - https://mirror.example.org/repo.git
       rev: 0123456789abcdef
       path: blobs/probe.clj
       blob_sha: fedcba9876543210
@@ -160,20 +179,28 @@ sources:
       sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-issue
-      kind: github_issue
+      kind: discussion
       provider: github_issue
       presentation_url: https://github.com/example/repo/issues/42
       repo: example/repo
       number: 42
-      api_url: https://api.github.com/repos/example/repo/issues/42
-      retrieved_at: "2026-04-01T12:00:00Z"
+      accessed_at: "2026-04-01T12:00:00Z"
+  src-mailing-list:
+    path: snapshots/thread-1.json
+    witness:
+      witness_id: w-mailing-list
+      kind: discussion
+      provider: discussion
+      message_id: "<20260401.abc@lists.example.org>"
+      locators:
+        - https://lore.example.org/list/20260401.abc@lists.example.org/
   src-gh-pr:
     path: snapshots/pr-99.json
     snapshot:
       sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-pr
-      kind: github_pr
+      kind: change_request
       provider: github_pr
       presentation_url: https://github.com/example/repo/pull/99
       repo: example/repo
@@ -186,12 +213,24 @@ sources:
       sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     witness:
       witness_id: w-gh-pr-comment
-      kind: github_pr_comment
+      kind: change_request
       provider: github_pr_comment
       presentation_url: https://github.com/example/repo/pull/99#issuecomment-1001
       repo: example/repo
       number: 99
       comment_id: 1001
+  src-external-ticket:
+    path: snapshots/ticket-77.json
+    witness:
+      witness_id: w-external-ticket
+      kind: external
+      provider: custom_tracker
+      id: TICKET-77
+      fields:
+        project: core
+        priority: high
+      locators:
+        - https://tracker.example.org/tickets/TICKET-77
   src-ci-signed:
     path: snapshots/ci-run-500.json
     witness:

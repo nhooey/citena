@@ -8,7 +8,7 @@ synthesis:
     model: example-model-1
 ledgers:
   - ledger_id: obs-1
-    as_of: '2026-04-01'
+    as_of: "2026-04-01"
     summary:
       total: 1
       confirmed: 1
@@ -31,7 +31,7 @@ witnesses:
   w-local:
     witness_id: w-local
     kind: local_file
-    path: '[redacted-local-file]'
+    path: "[redacted-local-file]"
     redacted: true
 nodes:
   - origin: derived

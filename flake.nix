@@ -20,11 +20,10 @@
 
   outputs =
     {
-      self,
-      nixpkgs,
       flake-parts,
       systems,
       clj-nix,
+      ...
     }@inputs:
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = import systems;
@@ -61,7 +60,8 @@
             fileset = lib.fileset.unions [
               ./deps.edn
               ./deps-lock.json
-              ./resources
+              ./resources/META-INF
+              ./resources/citena
               ./src
             ];
           };
@@ -153,6 +153,7 @@
             ];
           };
 
+          defaultCitena = if supportsGraal then citena-graal else citena-leyden;
         in
         {
           packages = {
@@ -162,8 +163,8 @@
               citena-jvm-tiered1
               citena-leyden
               ;
-            citena = citena-jvm;
-            default = citena-jvm;
+            citena = defaultCitena;
+            default = defaultCitena;
             schemas = pkgs.runCommand "citena-schemas" { } ''
               export HOME="$TMPDIR"
               "${citena-jvm}/bin/citena" schema export --out "$out"

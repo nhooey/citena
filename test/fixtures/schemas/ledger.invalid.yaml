@@ -1,6 +1,6 @@
 schema_version: 1
 entries:
-  - observed_at: '2026-04-01'
+  - observed_at: "2026-04-01"
     outcome: maybe
     artifact_hashes:
       fixture.md: not-a-sha

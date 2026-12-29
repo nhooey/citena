@@ -477,105 +477,22 @@
   ([project opts]
    (with-project project opts
      (fn [proj]
-       (let [config (:config proj)
-             show-private (resolve-show-private config opts)
+       (let [show-private (resolve-show-private (:config proj) opts)
              parsers (resolve-parsers opts)
              store (adapt-source-store (:source-store opts))
-             sources (:sources proj)
-             max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
-             policy-opts {:profiles (:profiles proj)
-                          :base-profiles (get-in config [:drift :profiles])
-                          :max-ignore-span-chars max-ignore-span-chars}
              drift-report (eval-project-drift proj opts
                                               {:source-store store
                                                :strict? false
                                                :watch-gaps? false
                                                :no-suppress? false
-                                               :show-private true})
-             include-all? (true? (:all? opts))
-             target-source (:source-id opts)
-             target-citation (:citation-id opts)
-             selected (->> (map vector (:all-citations proj) (:results drift-report))
-                           (filter (fn [[cit item]]
-                                     (and (or include-all?
-                                              (= :quote_drift (:status item)))
-                                          (or (nil? target-source)
-                                              (= target-source (:source_id cit)))
-                                          (or (nil? target-citation)
-                                              (= target-citation (:citation_id cit)))))))
-             empty-proposal
-             (fn [cit item overlay default-reason]
-               (privacy/redact-provenance
-                (medley/assoc-some {:citation_id (:citation_id cit)
-                                    :source_id (or (:source_id overlay) (:source_id cit))
-                                    :status (:status item)
-                                    :reason (or (:reason item) default-reason)
-                                    :mutated false
-                                    :candidates []}
-                                   :witness (:witness overlay))
-                {:show-private show-private}))
-             proposals-res
-             (result/collect
-              (map (fn [[cit item]]
-                     (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
-                       (if (result/err? overlay-res)
-                         (result/ok (empty-proposal cit item nil (:reason item)))
-                         (let [overlay (:value overlay-res)
-                               raw-source (when store
-                                            (store {:source-id (:source_id overlay)
-                                                    :path (:path overlay)
-                                                    :overlay overlay}))
-                               span (:span overlay)
-                               has-pattern? (boolean (or (seq (:pinned_text cit))
-                                                         (seq (:exact span))
-                                                         (and (seq (:start span))
-                                                              (seq (:end span)))))]
-                           (cond
-                             (nil? raw-source)
-                             (result/ok (empty-proposal cit item overlay :missing_file))
-
-                             (not has-pattern?)
-                             (result/ok (empty-proposal cit item overlay (:reason item)))
-
-                             :else
-                             (let [prop-res
-                                   (recovery/propose-candidates
-                                    raw-source
-                                    (medley/assoc-some {:path (:path overlay)
-                                                        :witness (:witness overlay)
-                                                        :container (:container overlay)
-                                                        :span (:span overlay)}
-                                                       :output_scope (:output_scope overlay)
-                                                       :pinned_quote (:pinned_text cit))
-                                    (medley/assoc-some {:parsers parsers
-                                                        :show-private show-private
-                                                        :effective-policy (:effective_policy overlay)
-                                                        :max-ignore-span-chars max-ignore-span-chars}
-                                                       :max-candidates (:max-candidates opts)
-                                                       :match-threshold (:match-threshold opts)
-                                                       :match-distance (:match-distance opts)))]
-                               (if (and (result/err? prop-res)
-                                        (= "scope" (some-> prop-res :errors first :code namespace)))
-                                 (result/ok (empty-proposal cit item overlay (:reason item)))
-                                 (result/map-ok
-                                  prop-res
-                                  (fn [prop-val]
-                                    (privacy/redact-provenance
-                                     (medley/assoc-some {:citation_id (:citation_id cit)
-                                                         :source_id (:source_id overlay)
-                                                         :status (:status item)
-                                                         :reason (:reason item)
-                                                         :mutated false
-                                                         :candidates (:candidates prop-val)}
-                                                        :witness (:witness overlay))
-                                     {:show-private show-private}))))))))))
-                   selected))]
-         (result/map-ok proposals-res
-                        (fn [proposals]
-                          (scrub-for-project proj
-                                             {:mutated false
-                                              :proposals proposals}
-                                             show-private))))))))
+                                               :show-private true})]
+         (result/map-ok
+          (recovery/recover-project proj drift-report
+                                    (assoc opts
+                                           :store store
+                                           :parsers parsers
+                                           :show-private show-private))
+          #(scrub-for-project proj % show-private)))))))
 
 (defn- assoc-excerpt-keys
   [excerpts cit value]
@@ -605,7 +522,7 @@
                       (result/ok excerpts)
                       (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit overlay-opts)]
                         (if (result/err? overlay-res)
-                          (result/ok excerpts)
+                          overlay-res
                           (let [overlay (:value overlay-res)
                                 raw (store {:source-id (:source_id overlay)
                                             :path (:path overlay)

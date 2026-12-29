@@ -19,8 +19,8 @@ profiles:
     html_exclude_extra:
       - .currency-toggle
     ignore_spans:
-      - start: '(page rendered '
-        end: ' UTC)'
+      - start: "(page rendered "
+        end: " UTC)"
         max_chars: 48
 sources:
   src-git:
@@ -52,7 +52,7 @@ sources:
       witness_id: w-web
       kind: web_doc
       url: https://example.org/spec/guide
-      retrieved_at: '2026-04-01T12:00:00Z'
+      retrieved_at: "2026-04-01T12:00:00Z"
       archive_url: https://archive.example.org/spec/guide
       etag: '"v1-abc123"'
       last_modified: Tue, 01 Apr 2026 12:00:00 GMT
@@ -76,7 +76,7 @@ sources:
       command:
         - git
         - --version
-      observed_at: '2026-04-01T12:00:00Z'
+      observed_at: "2026-04-01T12:00:00Z"
       stderr_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
   src-cli-json:
     path: snapshots/tool-info.json
@@ -153,7 +153,7 @@ sources:
       rev: 0123456789abcdef
       path: blobs/probe.clj
       blob_sha: fedcba9876543210
-      accessed_at: '2026-04-01T12:00:00Z'
+      accessed_at: "2026-04-01T12:00:00Z"
   src-gh-issue:
     path: snapshots/issue-42.json
     snapshot:
@@ -166,7 +166,7 @@ sources:
       repo: example/repo
       number: 42
       api_url: https://api.github.com/repos/example/repo/issues/42
-      retrieved_at: '2026-04-01T12:00:00Z'
+      retrieved_at: "2026-04-01T12:00:00Z"
   src-gh-pr:
     path: snapshots/pr-99.json
     snapshot:
@@ -233,7 +233,7 @@ sources:
       witness_id: w-code-exp-repro
       kind: experiment
       experiment_id: exp-repro-1
-      observed_at: '2026-04-01T12:00:00Z'
+      observed_at: "2026-04-01T12:00:00Z"
       command:
         - clojure
         - -M:probe
@@ -255,8 +255,8 @@ sources:
       witness_id: w-code-exp-claimed
       kind: experiment
       experiment_id: exp-claimed-1
-      observed_at: '2026-04-01T12:00:00Z'
+      observed_at: "2026-04-01T12:00:00Z"
       attestation:
         tier: local_claimed
-        observed_at: '2026-04-01T12:00:00Z'
+        observed_at: "2026-04-01T12:00:00Z"
         host_note: developer-laptop

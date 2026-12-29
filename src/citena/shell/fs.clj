@@ -3,10 +3,11 @@
   containment-checked artifact writing under `--out DIR`."
   (:require
    [babashka.fs :as bfs]
-   [cheshire.core :as json]
    [citena.api :as api]
    [citena.defaults :as defaults]
    [citena.emit :as emit]
+   [citena.frontend :as frontend]
+   [citena.json-parser :as json-parser]
    [citena.result :as result]
    [citena.shell.containment :as containment]
    [citena.shell.sources :as sources]
@@ -51,15 +52,6 @@
        (catch IOException ex
          (result/err :fs/io-error (str "Failed to read " file-path ": " (.getMessage ex))))))))
 
-(defn- parse-json-string
-  [text file-path]
-  (try
-    (result/ok (json/parse-string text))
-    (catch Exception ex
-      (result/err :fs/json-parse-error
-                  (str "Failed to parse JSON in " file-path ": " (.getMessage ex))
-                  [file-path]))))
-
 (defn read-yaml-file
   "Reads and parses a YAML 1.2 file strictly via `citena.yaml`."
   ([file-path]
@@ -69,12 +61,16 @@
                 #(result/map-error-path (yaml/parse-string % opts) [file-path]))))
 
 (defn read-json-file
-  "Reads and parses a JSON file strictly via `cheshire.core`."
+  "Reads and parses a JSON file strictly via `citena.json-parser/parse-json-strict`."
   ([file-path]
    (read-json-file file-path {}))
   ([file-path opts]
    (result/bind (read-utf8-file file-path opts)
-                #(parse-json-string % file-path))))
+                #(json-parser/parse-json-strict
+                  %
+                  (assoc opts
+                         :invalid-json-code :fs/json-parse-error
+                         :error-path [file-path])))))
 
 (defn- existing-file
   [project-dir candidates]
@@ -331,7 +327,10 @@
          api-opts (select-keys opts [:defaults :frontend :frontends :leaf-handlers :extension-keys
                                      :known-refs :ledger-detail-schemas :parsers :registry
                                      :strict? :as-of])]
-     (result/let-ok [canonical-dir (discover-project-dir project-dir
+     (result/let-ok [_ (if-let [fe (:frontend opts)]
+                         (frontend/lookup-frontend (frontend/resolve-frontends opts) fe)
+                         (result/ok nil))
+                     canonical-dir (discover-project-dir project-dir
                                                          {:base-dir (or base-dir ".")
                                                           :default-dir default-dir
                                                           :required? true

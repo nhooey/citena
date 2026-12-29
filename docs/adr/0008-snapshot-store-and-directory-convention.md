@@ -1,6 +1,6 @@
 # ADR 0008 — Standard `citena/` directory layout and first-class snapshot store
 
-- **Status:** Accepted.
+- **Status:** Accepted (updated: synthesis lockfile standardized on `synth.lock.yaml` alongside `provenance.yaml` and `drift-report.yaml`).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Visible `citena/` repository convention and pure-core shell loader

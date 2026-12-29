@@ -620,3 +620,25 @@
         (is (result/err? res) (pr-str res))
         (is (= :schema/invalid (-> res :errors first :code)))
         (is (= [k] (-> res :errors first :path)))))))
+
+(deftest transclude-overlay-errors-fail-closed-test
+  (testing "api/compose propagates merge-source-overlay errors instead of swallowing them"
+    (let [doc "# Guide\n\nAlpha pinned quote.\n"
+          proj {:sources {:schema_version 1
+                          :sources {"g" {:witness {:witness_id "w-g"
+                                                   :kind :git_file
+                                                   :repo "https://example.org/r.git"
+                                                   :rev "0123456789abcdef"
+                                                   :path "guide.md"}}}}
+                :ir {:schema_version 1
+                     :id "demo"
+                     :nodes [{:id "n1"
+                              :kind :prose
+                              :body "Quote: {{ref:c1}}."
+                              :citations [{:id "c1"
+                                           :source_id "g"
+                                           :mode :transclude
+                                           :check_policy {:ignore_spans [{:start "(" :end ")" :max_chars 9999}]}}]}]}}
+          res (api/compose proj {:source-store {"g" {"guide.md" doc}}})]
+      (is (result/err? res) (pr-str res))
+      (is (= :policy/ignore-span-max-chars-exceeded (-> res :errors first :code))))))

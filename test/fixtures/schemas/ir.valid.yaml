@@ -42,8 +42,8 @@ nodes:
               html_exclude_extra:
                 - .live-counter
               ignore_spans:
-                - start: '(rendered '
-                  end: ' UTC)'
+                - start: "(rendered "
+                  end: " UTC)"
                   max_chars: 40
             container:
               kind: html_element

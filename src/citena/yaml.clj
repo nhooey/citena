@@ -8,12 +8,15 @@
   (:require
    [citena.result :as result])
   (:import
-   (java.util ArrayList Collection LinkedHashMap List Map Set)
-   (org.snakeyaml.engine.v2.api Dump DumpSettings Load LoadSettings)
-   (org.snakeyaml.engine.v2.api.lowlevel Parse)
+   (java.util ArrayList Collection LinkedHashMap List Map Optional Set)
+   (org.snakeyaml.engine.v2.api Dump DumpSettings LoadSettings)
    (org.snakeyaml.engine.v2.common FlowStyle)
-   (org.snakeyaml.engine.v2.events Event$ID NodeEvent ScalarEvent)
+   (org.snakeyaml.engine.v2.composer Composer)
+   (org.snakeyaml.engine.v2.constructor StandardConstructor)
+   (org.snakeyaml.engine.v2.events Event Event$ID NodeEvent ScalarEvent)
    (org.snakeyaml.engine.v2.exceptions DuplicateKeyException Mark YamlEngineException)
+   (org.snakeyaml.engine.v2.parser Parser ParserImpl)
+   (org.snakeyaml.engine.v2.scanner Scanner ScannerImpl StreamReader)
    (org.snakeyaml.engine.v2.schema CoreSchema)))
 
 (def ^:private merge-tag "tag:yaml.org,2002:merge")
@@ -26,11 +29,11 @@
      :index (.getIndex mark)}))
 
 (defn- event->span
-  [event]
+  [^Event event]
   (when event
-    (let [opt (.getStartMark event)]
+    (let [^Optional opt (.getStartMark event)]
       (when (.isPresent opt)
-        (mark->span (.get opt))))))
+        (mark->span ^Mark (.get opt))))))
 
 ;; Security bootstrap defaults mirror `resources/citena/defaults.yaml`
 ;; because `citena.defaults` depends on `citena.yaml`.
@@ -42,10 +45,10 @@
    :max-code-points 3145728})
 
 (defn- build-settings
-  [{:keys [allow-duplicate-keys? max-aliases max-code-points]
-    :or {allow-duplicate-keys? (:allow-duplicate-keys? bootstrap-defaults)
-         max-aliases (:max-aliases bootstrap-defaults)
-         max-code-points (:max-code-points bootstrap-defaults)}}]
+  ^LoadSettings [{:keys [allow-duplicate-keys? max-aliases max-code-points]
+                  :or {allow-duplicate-keys? (:allow-duplicate-keys? bootstrap-defaults)
+                       max-aliases (:max-aliases bootstrap-defaults)
+                       max-code-points (:max-code-points bootstrap-defaults)}}]
   (-> (LoadSettings/builder)
       (.setSchema (CoreSchema.))
       (.setAllowDuplicateKeys (boolean allow-duplicate-keys?))
@@ -61,71 +64,79 @@
         (and (= "<<" (.getValue event))
              (.canOmitTagInPlainScalar implicit)))))
 
-(defn- scan-disallowed-events
-  "Scans the YAML event stream to reject anchors, aliases, and merge keys."
-  [input ^LoadSettings settings {:keys [allow-anchors? allow-aliases? allow-merge-keys?]
-                                 :or {allow-anchors? false
-                                      allow-aliases? false
-                                      allow-merge-keys? false}}]
-  (let [events (iterator-seq (.iterator (.parseString (Parse. settings) input)))]
-    (loop [remaining events
-           stack []
-           errors []]
-      (if-let [event (first remaining)]
-        (let [id (.getEventId event)
-              span (event->span event)
-              in-mapping-key? (when-let [top (peek stack)]
-                                (and (= :mapping (:kind top))
-                                     (even? (:count top))))
-              anchor-err (when (and (not allow-anchors?)
-                                    (instance? NodeEvent event)
-                                    (.isPresent (.getAnchor ^NodeEvent event)))
-                           (result/error :yaml/anchor-forbidden
-                                         "YAML anchors are disabled"
-                                         []
-                                         span))
-              alias-err (when (and (not allow-aliases?)
-                                   (= id Event$ID/Alias))
-                          (result/error :yaml/alias-forbidden
-                                        "YAML aliases are disabled"
-                                        []
-                                        span))
-              merge-err (when (and (not allow-merge-keys?)
-                                   in-mapping-key?
-                                   (instance? ScalarEvent event)
-                                   (merge-scalar-key? event))
-                          (result/error :yaml/merge-key-forbidden
-                                        "YAML merge keys are disabled"
-                                        []
-                                        span))
-              next-stack (cond
-                           (= id Event$ID/MappingStart)
-                           (conj (if (seq stack)
-                                   (update-in stack [(dec (count stack)) :count] inc)
-                                   stack)
-                                 {:kind :mapping :count 0})
+(defn- inspect-event
+  "Advances `[stack errors]` for a single YAML `Event`, recording any
+  disallowed anchor, alias, or merge-key errors with source spans."
+  [[stack errors] ^Event event {:keys [allow-anchors? allow-aliases? allow-merge-keys?]}]
+  (let [id (.getEventId event)
+        span (event->span event)
+        in-mapping-key? (when-let [top (peek stack)]
+                          (and (= :mapping (:kind top))
+                               (even? (:count top))))
+        anchor-err (when (and (not allow-anchors?)
+                              (instance? NodeEvent event)
+                              (.isPresent (.getAnchor ^NodeEvent event)))
+                     (result/error :yaml/anchor-forbidden
+                                   "YAML anchors are disabled"
+                                   []
+                                   span))
+        alias-err (when (and (not allow-aliases?)
+                             (= id Event$ID/Alias))
+                    (result/error :yaml/alias-forbidden
+                                  "YAML aliases are disabled"
+                                  []
+                                  span))
+        merge-err (when (and (not allow-merge-keys?)
+                             in-mapping-key?
+                             (instance? ScalarEvent event)
+                             (merge-scalar-key? event))
+                    (result/error :yaml/merge-key-forbidden
+                                  "YAML merge keys are disabled"
+                                  []
+                                  span))
+        next-stack (cond
+                     (= id Event$ID/MappingStart)
+                     (conj (if (seq stack)
+                             (update-in stack [(dec (count stack)) :count] inc)
+                             stack)
+                           {:kind :mapping :count 0})
 
-                           (= id Event$ID/SequenceStart)
-                           (conj (if (seq stack)
-                                   (update-in stack [(dec (count stack)) :count] inc)
-                                   stack)
-                                 {:kind :sequence :count 0})
+                     (= id Event$ID/SequenceStart)
+                     (conj (if (seq stack)
+                             (update-in stack [(dec (count stack)) :count] inc)
+                             stack)
+                           {:kind :sequence :count 0})
 
-                           (#{Event$ID/MappingEnd Event$ID/SequenceEnd} id)
-                           (if (seq stack) (pop stack) stack)
+                     (#{Event$ID/MappingEnd Event$ID/SequenceEnd} id)
+                     (if (seq stack) (pop stack) stack)
 
-                           (and (seq stack)
-                                (#{Event$ID/Scalar Event$ID/Alias} id))
-                           (update-in stack [(dec (count stack)) :count] inc)
+                     (and (seq stack)
+                          (#{Event$ID/Scalar Event$ID/Alias} id))
+                     (update-in stack [(dec (count stack)) :count] inc)
 
-                           :else
-                           stack)
-              next-errors (cond-> errors
-                            anchor-err (conj anchor-err)
-                            alias-err (conj alias-err)
-                            merge-err (conj merge-err))]
-          (recur (rest remaining) next-stack next-errors))
-        errors))))
+                     :else
+                     stack)
+        next-errors (cond-> errors
+                      anchor-err (conj anchor-err)
+                      alias-err (conj alias-err)
+                      merge-err (conj merge-err))]
+    [next-stack next-errors]))
+
+(defn- auditing-parser
+  "Wraps a SnakeYAML Engine `Parser` to enforce anchor, alias, and merge-key
+  restrictions in the same single pass that `Composer` consumes events."
+  ^Parser [^Parser delegate state-ref opts]
+  (reify Parser
+    (checkEvent [_ choice]
+      (.checkEvent delegate choice))
+    (peekEvent [_]
+      (.peekEvent delegate))
+    (next [_]
+      (let [event (.next delegate)]
+        (vswap! state-ref inspect-event event opts)
+        event))
+    (hasNext [_]
+      (.hasNext delegate))))
 
 (defn- normalize-value
   [v key-fn]
@@ -160,27 +171,47 @@
   - `:max-code-points` — input code-point cap (default `3145728`)"
   ([input]
    (parse-string input {}))
-  ([input {:keys [key-fn] :or {key-fn identity} :as opts}]
+  ([input {:keys [key-fn allow-anchors? allow-aliases? allow-merge-keys?]
+           :or {key-fn identity
+                allow-anchors? false
+                allow-aliases? false
+                allow-merge-keys? false}
+           :as opts}]
    (if-not (string? input)
      (result/err :yaml/invalid-input "YAML input must be a string")
-     (try
-       (let [settings (build-settings opts)
-             disallowed (scan-disallowed-events input settings opts)]
-         (if (seq disallowed)
-           (result/errors disallowed)
-           (let [loaded (.loadFromString (Load. settings) input)]
-             (result/ok (normalize-value loaded key-fn)))))
-       (catch DuplicateKeyException ex
-         (let [mark (.getProblemMark ex)]
-           (result/err :yaml/duplicate-key
-                       (.getMessage ex)
-                       []
-                       (when (.isPresent mark)
-                         (mark->span (.get mark))))))
-       (catch YamlEngineException ex
-         (result/err :yaml/parse-error (.getMessage ex)))
-       (catch IllegalArgumentException ex
-         (result/err :yaml/parse-error (.getMessage ex)))))))
+     (let [state-ref (volatile! [[] []])
+           audit-opts {:allow-anchors? allow-anchors?
+                       :allow-aliases? allow-aliases?
+                       :allow-merge-keys? allow-merge-keys?}]
+       (try
+         (let [^LoadSettings settings (build-settings opts)
+               ^StreamReader reader (StreamReader. settings ^String input)
+               ^Scanner scanner (ScannerImpl. settings reader)
+               ^Parser parser (auditing-parser (ParserImpl. settings scanner) state-ref audit-opts)
+               composer (Composer. settings parser)
+               ^Optional node-opt (.getSingleNode composer)
+               disallowed (second @state-ref)]
+           (if (seq disallowed)
+             (result/errors disallowed)
+             (let [loaded (.constructSingleDocument (StandardConstructor. settings) node-opt)]
+               (result/ok (normalize-value loaded key-fn)))))
+         (catch DuplicateKeyException ex
+           (let [disallowed (second @state-ref)]
+             (if (seq disallowed)
+               (result/errors disallowed)
+               (let [mark (.getProblemMark ex)]
+                 (result/err :yaml/duplicate-key
+                             (.getMessage ex)
+                             []
+                             (when (.isPresent mark)
+                               (mark->span (.get mark))))))))
+         (catch YamlEngineException ex
+           (let [disallowed (second @state-ref)]
+             (if (seq disallowed)
+               (result/errors disallowed)
+               (result/err :yaml/parse-error (.getMessage ex)))))
+         (catch IllegalArgumentException ex
+           (result/err :yaml/parse-error (.getMessage ex))))))))
 
 (defn- keyword->yaml-string
   [k]

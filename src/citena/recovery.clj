@@ -279,3 +279,100 @@
             (fn [containers]
               (rank-container-candidates containers
                                          match-mode ignore-spans scrub-opts max-candidates eval-fn)))))))))
+
+(defn- empty-project-proposal
+  [cit item overlay default-reason show-private]
+  (privacy/redact-provenance
+   (medley/assoc-some {:citation_id (:citation_id cit)
+                       :source_id (or (:source_id overlay) (:source_id cit))
+                       :status (:status item)
+                       :reason (or (:reason item) default-reason)
+                       :mutated false
+                       :candidates []}
+                      :witness (:witness overlay))
+   {:show-private show-private}))
+
+(defn- recover-citation
+  [sources store parsers policy-opts show-private max-ignore-span-chars opts [cit item]]
+  (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
+    (if (result/err? overlay-res)
+      (result/ok (empty-project-proposal cit item nil (:reason item) show-private))
+      (let [overlay (:value overlay-res)
+            raw-source (when store
+                         (store {:source-id (:source_id overlay)
+                                 :path (:path overlay)
+                                 :overlay overlay}))
+            span (:span overlay)
+            has-pattern? (boolean (or (seq (:pinned_text cit))
+                                      (seq (:exact span))
+                                      (and (seq (:start span))
+                                           (seq (:end span)))))]
+        (cond
+          (nil? raw-source)
+          (result/ok (empty-project-proposal cit item overlay :missing_file show-private))
+
+          (not has-pattern?)
+          (result/ok (empty-project-proposal cit item overlay (:reason item) show-private))
+
+          :else
+          (let [prop-res
+                (propose-candidates
+                 raw-source
+                 (medley/assoc-some {:path (:path overlay)
+                                     :witness (:witness overlay)
+                                     :container (:container overlay)
+                                     :span (:span overlay)}
+                                    :output_scope (:output_scope overlay)
+                                    :pinned_quote (:pinned_text cit))
+                 (medley/assoc-some {:parsers parsers
+                                     :show-private show-private
+                                     :effective-policy (:effective_policy overlay)
+                                     :max-ignore-span-chars max-ignore-span-chars}
+                                    :max-candidates (:max-candidates opts)
+                                    :match-threshold (:match-threshold opts)
+                                    :match-distance (:match-distance opts)))]
+            (if (and (result/err? prop-res)
+                     (= "scope" (some-> prop-res :errors first :code namespace)))
+              (result/ok (empty-project-proposal cit item overlay (:reason item) show-private))
+              (result/map-ok
+               prop-res
+               (fn [prop-val]
+                 (privacy/redact-provenance
+                  (medley/assoc-some {:citation_id (:citation_id cit)
+                                      :source_id (:source_id overlay)
+                                      :status (:status item)
+                                      :reason (:reason item)
+                                      :mutated false
+                                      :candidates (:candidates prop-val)}
+                                     :witness (:witness overlay))
+                  {:show-private show-private}))))))))))
+
+(defn recover-project
+  "Orchestrates isolated, non-mutating heuristic re-anchor proposals across all
+  selected drifted citations in a loaded project, returning
+  `{:ok true :value {:mutated false :proposals [...]}}`."
+  [proj drift-report {:keys [store parsers show-private] :as opts}]
+  (let [config (:config proj)
+        sources (:sources proj)
+        max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
+        policy-opts {:profiles (:profiles proj)
+                     :base-profiles (get-in config [:drift :profiles])
+                     :max-ignore-span-chars max-ignore-span-chars}
+        include-all? (true? (:all? opts))
+        target-source (:source-id opts)
+        target-citation (:citation-id opts)
+        selected (->> (map vector (:all-citations proj) (:results drift-report))
+                      (filter (fn [[cit item]]
+                                (and (or include-all?
+                                         (= :quote_drift (:status item)))
+                                     (or (nil? target-source)
+                                         (= target-source (:source_id cit)))
+                                     (or (nil? target-citation)
+                                         (= target-citation (:citation_id cit)))))))]
+    (result/map-ok
+     (result/collect
+      (map #(recover-citation sources store parsers policy-opts show-private max-ignore-span-chars opts %)
+           selected))
+     (fn [proposals]
+       {:mutated false
+        :proposals proposals}))))

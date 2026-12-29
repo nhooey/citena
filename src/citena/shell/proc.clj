@@ -58,6 +58,105 @@
          :else
          (result/ok v))))))
 
+(defn split-command-words
+  "Tokenizes a command string into an argv vector honoring POSIX single quotes,
+  double quotes, and backslash escapes without invoking a shell. Returns a
+  `citena.result` failing closed on unclosed quotes or trailing escapes."
+  ([cmd-str]
+   (split-command-words cmd-str {}))
+  ([^String cmd-str {:keys [error-code label]
+                     :or {error-code :proc/invalid-command
+                          label "Command"}}]
+   (if-not (string? cmd-str)
+     (result/err error-code (str label " must be a string"))
+     (let [len (.length cmd-str)]
+       (loop [idx 0
+              mode :normal
+              cur (StringBuilder.)
+              in-tok? false
+              tokens []]
+         (if (>= idx len)
+           (case mode
+             :single (result/err error-code (str label " has an unclosed single quote"))
+             :double (result/err error-code (str label " has an unclosed double quote"))
+             :escape (result/err error-code (str label " ends with a dangling backslash"))
+             :double-escape (result/err error-code (str label " has an unclosed double quote"))
+             (result/ok (if in-tok? (conj tokens (.toString cur)) tokens)))
+           (let [ch (.charAt cmd-str idx)]
+             (case mode
+               :normal
+               (cond
+                 (Character/isWhitespace ch)
+                 (recur (inc idx) :normal (StringBuilder.) false
+                        (if in-tok? (conj tokens (.toString cur)) tokens))
+
+                 (= ch \')
+                 (recur (inc idx) :single cur true tokens)
+
+                 (= ch \")
+                 (recur (inc idx) :double cur true tokens)
+
+                 (= ch \\)
+                 (recur (inc idx) :escape cur true tokens)
+
+                 :else
+                 (do (.append cur ch)
+                     (recur (inc idx) :normal cur true tokens)))
+
+               :escape
+               (do (.append cur ch)
+                   (recur (inc idx) :normal cur true tokens))
+
+               :single
+               (if (= ch \')
+                 (recur (inc idx) :normal cur true tokens)
+                 (do (.append cur ch)
+                     (recur (inc idx) :single cur true tokens)))
+
+               :double
+               (cond
+                 (= ch \")
+                 (recur (inc idx) :normal cur true tokens)
+
+                 (= ch \\)
+                 (recur (inc idx) :double-escape cur true tokens)
+
+                 :else
+                 (do (.append cur ch)
+                     (recur (inc idx) :double cur true tokens)))
+
+               :double-escape
+               (do
+                 (when-not (contains? #{\\ \" \$ \`} ch)
+                   (.append cur \\))
+                 (.append cur ch)
+                 (recur (inc idx) :double cur true tokens))))))))))
+
+(defn parse-kv-command-spec
+  "Parses a `<key>=<command ...>` CLI flag string using `split-command-words`
+  and `validate-argv`, returning `{:ok true :value [key-str argv-vec]}`."
+  [spec {:keys [error-code flag-label key-label key-placeholder]
+         :or {error-code :proc/invalid-command
+              flag-label "Command flag"
+              key-label "Command key"
+              key-placeholder "key"}}]
+  (if-not (and (string? spec) (not (string/blank? spec)))
+    (result/err error-code
+                (str flag-label " must have the form <" key-placeholder ">=<command ...>"))
+    (let [eq-idx (.indexOf ^String spec (int \=))]
+      (if (or (neg? eq-idx) (zero? eq-idx) (>= (inc eq-idx) (.length ^String spec)))
+        (result/err error-code
+                    (str flag-label " must have the form <" key-placeholder ">=<command ...>, got: " (pr-str spec)))
+        (let [k-str (string/trim (subs spec 0 eq-idx))
+              cmd-str (string/trim (subs spec (inc eq-idx)))]
+          (if (string/blank? k-str)
+            (result/err error-code (str key-label " must not be blank"))
+            (result/let-ok [argv (split-command-words cmd-str {:error-code error-code
+                                                               :label flag-label})
+                            valid-argv (validate-argv argv {:error-code error-code
+                                                            :label flag-label})]
+              (result/ok [k-str valid-argv]))))))))
+
 (defn user-config-path
   "Returns the path to the user-owned `$XDG_CONFIG_HOME/citena/config.yaml`
   (or `~/.config/citena/config.yaml`), or nil when neither environment variable

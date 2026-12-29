@@ -5,14 +5,14 @@
 }:
 {
   imports = [
-    inputs.clojure-repl-nix.flakeModules.default
     inputs.devshell.flakeModule
-    inputs.nix-perf.flakeModules.default
+    inputs.nix-dev-modules.flakeModules.default
     inputs.treefmt-nix.flakeModule
   ];
 
   perSystem =
     {
+      config,
       lib,
       pkgs,
       system,
@@ -55,10 +55,7 @@
 
       paritySrc = lib.fileset.toSource {
         root = ../.;
-        fileset = lib.fileset.unions [
-          ../tools/verify-pulldown-cmark-parity.rs
-          ../tools/pulldown-cmark-parity
-        ];
+        fileset = ../tools/pulldown-cmark-parity;
       };
 
       supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
@@ -168,6 +165,30 @@
         };
       };
 
+      nixDevModules = {
+        analysisShell = {
+          enable = true;
+          name = "citena-analysis";
+          languages = [
+            "clojure"
+            "rust"
+          ];
+        };
+        devFlakeInputShadowing.enable = true;
+        flakeLockHygiene.enable = true;
+        plansCheck = {
+          enable = true;
+          root = ../.;
+          plansPackage = inputs.declarative-plans.packages.${system}.plans;
+        };
+        treefmtPresets = {
+          enable = true;
+          rust = true;
+          yaml = true;
+          markdownSentencePerLinePkg = sentencePerLineCheck;
+        };
+      };
+
       checks = {
         clj-kondo = pkgs.runCommand "citena-clj-kondo" {
           src = cljSrc;
@@ -266,6 +287,8 @@
 
         packages = [
           cljPkgs.deps-lock
+          config.treefmt.build.wrapper
+          inputs.declarative-plans.packages.${system}.plans
           pkgs.babashka
           pkgs.check-jsonschema
           pkgs.cljfmt
@@ -347,20 +370,8 @@
       };
 
       treefmt = {
-        projectRootFile = "flake.nix";
-        programs = {
-          cljfmt.enable = true;
-          nixfmt.enable = true;
-          rumdl-check.enable = true;
-          yamlfmt.enable = true;
-        };
-        settings = {
-          global.excludes = [ "spec/fixtures/**" ];
-          formatter.markdown-sentence-per-line = {
-            command = lib.getExe sentencePerLineCheck;
-            includes = [ "*.md" ];
-          };
-        };
+        programs.cljfmt.enable = true;
+        settings.global.excludes = [ "spec/fixtures/**" ];
       };
     };
 }

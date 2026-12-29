@@ -1,6 +1,6 @@
 # ADR 0007 — Clean-break 0.x architecture and contract cleanup
 
-- **Status:** Accepted.
+- **Status:** Accepted (updated: emitted artifacts standardized on YAML 1.2 — `synth.lock.yaml`, `provenance.yaml`, `drift-report.yaml` — while exported JSON Schemas remain `.schema.json`).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Unified witness set, provenance/slicing separation, and `snake_case` contracts

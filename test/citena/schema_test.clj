@@ -924,3 +924,31 @@
                       :stats valid-stats
                       :results []
                       :extra_field true})))))))))
+
+(deftest build-ir-node-schemas-extension-helper-test
+  (testing "downstream consumers can extend all 7 core Ir*Node schemas without copy-pasting"
+    (let [custom-leaf [:map {:closed true}
+                       [:kind [:= :custom_rule]]
+                       [:id :citena/NonEmptyString]
+                       [:rule_id :citena/NonEmptyString]]
+          ext-defs (merge {:demo/CustomRuleNode custom-leaf}
+                          (schema/build-ir-node-schemas
+                           {:node-ref :demo/DemoNode
+                            :extra-common-entries [[:tier {:optional true} [:enum :frontier :standard :compact]]]
+                            :extra-branches [[:custom_rule [:ref :demo/CustomRuleNode]]]}))
+          reg (schema/extend-registry ext-defs)
+          valid-section {:kind :section
+                         :id "sec-1"
+                         :tier :frontier
+                         :children [{:kind :prose
+                                     :id "p-1"
+                                     :tier :compact
+                                     :body "Concise guidance."}
+                                    {:kind :custom_rule
+                                     :id "r-1"
+                                     :rule_id "demo.rule"}]}
+          bad-extra-key (assoc valid-section :unknown_field true)]
+      (is (every? #(contains? ext-defs (keyword "demo" %))
+                  (vals schema/ir-node-schema-names)))
+      (is (result/ok? (schema/validate :demo/DemoNode valid-section {:registry reg})))
+      (is (result/err? (schema/validate :demo/DemoNode bad-extra-key {:registry reg}))))))

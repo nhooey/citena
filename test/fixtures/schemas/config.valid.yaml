@@ -87,6 +87,12 @@ stores:
     - https://example.org/org/repo.git
     - path: /var/cache/mirrors/repo.git
       writable: true
+    - kind: bare_archive_dir
+      path: /srv/bare-archives
+      read_only: true
+      layout: host/owner/repo.git
+    - kind: swhid
+      locator: swh:1:dir:94a9ed024d3859793618152ea559a168bbcbb5e2
   identifiers:
     - https://doi.org
   jj:

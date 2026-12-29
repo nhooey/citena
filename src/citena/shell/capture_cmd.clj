@@ -17,6 +17,7 @@
    [citena.result :as result]
    [citena.routes :as routes]
    [citena.schema :as schema]
+   [citena.schema.primitives :as prim]
    [citena.shell.fs :as fs]
    [citena.shell.proc :as shell-proc]
    [citena.shell.sources :as sources]
@@ -54,7 +55,10 @@
      [:attestation {:optional true} [:map]]
      [:presentation_url {:optional true} [:string {:min 1}]]
      [:etag {:optional true} [:string {:min 1}]]
-     [:last_modified {:optional true} [:string {:min 1}]]]
+     [:last_modified {:optional true} [:string {:min 1}]]
+     [:ancestry_status {:optional true} (prim/string-or-keyword-enum prim/ancestry-status-values)]
+     [:previous_rev {:optional true} prim/vcs-rev]
+     [:observed_rev {:optional true} prim/vcs-rev]]
     [:fn {:error/message "response must contain exactly one of payload_utf8 or payload_base64"}
      (fn [m]
        (not= (contains? m :payload_utf8)
@@ -519,16 +523,25 @@
                                                  :max-ast-nodes max-ast-nodes}
                                                 :parsers (:parsers opts)))]
     (maybe-record-fetch-cache! (or url source-id) wire witness providers-map opts)
-    (result/ok {:source_id source-id
-                :provider provider-id
-                :path snap-rel
-                :mode (:mode extracted)
-                :sha256 (:sha256 extracted)
-                :upstream_sha256 (:upstream_sha256 extracted)
-                :bytes (:bytes extracted)
-                :upstream_bytes upstream-bytes
-                :previous_sha256 (get-in source-entry [:snapshot :sha256])
-                :format (keyword (:format wire))})))
+    (let [ancestry-status (some-> (:ancestry_status wire) keyword)
+          observed-rev (:observed_rev wire)
+          previous-rev (or (:previous_rev wire)
+                           (when (or (some? observed-rev) (some? ancestry-status))
+                             (:rev witness)))]
+      (result/ok (medley/assoc-some
+                  {:source_id source-id
+                   :provider provider-id
+                   :path snap-rel
+                   :mode (:mode extracted)
+                   :sha256 (:sha256 extracted)
+                   :upstream_sha256 (:upstream_sha256 extracted)
+                   :bytes (:bytes extracted)
+                   :upstream_bytes upstream-bytes
+                   :previous_sha256 (get-in source-entry [:snapshot :sha256])
+                   :format (keyword (:format wire))}
+                  :ancestry_status ancestry-status
+                  :previous_rev previous-rev
+                  :observed_rev observed-rev)))))
 
 (defn fetch-source!
   "Acquires a remote artifact for declared `source-id` via an allowlisted

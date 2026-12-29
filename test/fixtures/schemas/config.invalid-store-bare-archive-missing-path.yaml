@@ -1,0 +1,4 @@
+stores:
+  git:
+    - kind: bare_archive_dir
+      read_only: true

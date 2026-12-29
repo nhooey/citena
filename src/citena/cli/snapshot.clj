@@ -180,7 +180,10 @@
                                        (-> {:source-id sid
                                             :kernel-only? kernel-only?
                                             :source-store source-store}
-                                           (cli-common/assoc-cli-show-private opts)))
+                                           (cli-common/assoc-cli-show-private opts)
+                                           (medley/assoc-some :ancestry-status (:ancestry_status acq)
+                                                              :previous-rev (:previous_rev acq)
+                                                              :observed-rev (:observed_rev acq))))
                                   :let [verdict (:verdict chk)
                                         should-write? (or force? (= :kernel_changed verdict))]
                                   action (if should-write?
@@ -200,7 +203,10 @@
                                  :changed (not= (:sha256 acq) (:previous_sha256 acq))}
                                 :previous_sha256 (:previous_sha256 acq)
                                 :upstream_sha256 (when (= :excerpt (:mode acq))
-                                                   (:upstream_sha256 acq)))))))
+                                                   (:upstream_sha256 acq))
+                                :ancestry_status (:ancestry_status chk)
+                                :previous_rev (:previous_rev chk)
+                                :observed_rev (:observed_rev chk))))))
               target-ids))
         (fn [items]
           (let [counts (frequencies (map :action items))]

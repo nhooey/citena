@@ -460,6 +460,64 @@
         (is (= :kernel_changed (:verdict (:value r-inside))))
         (is (true? (:should_update (:value r-inside))))))))
 
+(deftest snapshot-check-ancestry-and-track-ref-test
+  (let [doc-v1 "# Guide\n\nPin stable behavior here.\n"
+        doc-v2 "# Guide\n\nUpdated behavior after upstream commit.\n"
+        cont {:kind :heading_section :heading_path ["Guide"]}
+        span {:exact "Pin stable behavior here." :match_mode :raw_markdown}
+        hashes (pin-hashes doc-v1 cont span)
+        witness {:witness_id "w-tracked"
+                 :kind :vcs_file
+                 :vcs "git"
+                 :repo "https://example.org/org/repo.git"
+                 :rev "0123456789abcdef"
+                 :path "docs/guide.md"
+                 :track_ref "refs/heads/main"}
+        proj {:sources {:schema_version 1
+                        :sources {"git-guide" {:path "docs/guide.md"
+                                               :snapshot {:sha256 (:file_sha256 hashes)}
+                                               :witness witness}}}
+              :citations {:schema_version 1
+                          :citations [{:source_id "git-guide"
+                                       :mode :cite
+                                       :container cont
+                                       :span span
+                                       :hashes hashes}]}}]
+    (testing "fast_forward and non_fast_forward transitions surface ancestry provenance without mutating witness"
+      (doseq [status [:fast_forward :non_fast_forward :unrelated :unknown]]
+        (let [res (api/check-snapshot proj doc-v2
+                                      {:source-id "git-guide"
+                                       :observed-rev "fedcba9876543210"
+                                       :ancestry-status status})
+              rep (:value res)]
+          (is (result/ok? res) (pr-str res))
+          (is (result/ok? (schema/validate :citena/SnapshotCheckReport rep)))
+          (is (= :kernel_changed (:verdict rep)))
+          (is (= status (:ancestry_status rep)))
+          (is (= "0123456789abcdef" (:previous_rev rep)))
+          (is (= "fedcba9876543210" (:observed_rev rep)))
+          (is (= "0123456789abcdef" (get-in proj [:sources :sources "git-guide" :witness :rev])))
+          (is (= "refs/heads/main" (get-in proj [:sources :sources "git-guide" :witness :track_ref])))
+          (is (not (contains? (:witness rep) :ancestry_status))))))
+
+    (testing "explicit :previous-rev overrides witness.rev and invalid ancestry_status fails closed"
+      (let [res-override (api/check-snapshot proj doc-v1
+                                             {:source-id "git-guide"
+                                              :previous-rev "1111111111111111"
+                                              :observed-rev "2222222222222222"
+                                              :ancestry-status :fast_forward})
+            res-bad (api/check-snapshot proj doc-v2
+                                        {:source-id "git-guide"
+                                         :observed-rev "fedcba9876543210"
+                                         :ancestry-status :rebased})]
+        (is (result/ok? res-override) (pr-str res-override))
+        (is (= :identical (get-in res-override [:value :verdict])))
+        (is (= "1111111111111111" (get-in res-override [:value :previous_rev])))
+        (is (= "2222222222222222" (get-in res-override [:value :observed_rev])))
+        (is (= :fast_forward (get-in res-override [:value :ancestry_status])))
+        (is (result/err? res-bad))
+        (is (= :schema/invalid (-> res-bad :errors first :code)))))))
+
 (defspec extract-excerpt-line-range-deterministic-prop 40
   (prop/for-all [lines (gen/vector (gen/not-empty gen/string-alphanumeric) 3 10)
                  start-idx (gen/choose 1 3)]

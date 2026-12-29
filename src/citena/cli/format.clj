@@ -424,6 +424,12 @@
        ", kernel_changed=" (boolean (:kernel_changed report)) ")\n"
        "source: " (:source_id report)
        (when-let [p (:path report)] (str " (" p ")")) "\n"
+       (when-let [a (:ancestry_status report)]
+         (str "ancestry_status: " (name a) "\n"))
+       (when-let [pr (:previous_rev report)]
+         (str "previous_rev: " pr "\n"))
+       (when-let [orv (:observed_rev report)]
+         (str "observed_rev: " orv "\n"))
        "observed_file_sha256: " (:observed_file_sha256 report) "\n"
        (when-let [bf (:baseline_file_sha256 report)]
          (str "baseline_file_sha256: " bf "\n"))
@@ -473,6 +479,11 @@
                  " [" (:sha256 item) "]"
                  (when-let [up (:upstream_sha256 item)]
                    (str " upstream=" up))
+                 (when-let [a (:ancestry_status item)]
+                   (str " ancestry=" (name a)))
+                 (when (or (:previous_rev item) (:observed_rev item))
+                   (str " rev=" (or (:previous_rev item) "?")
+                        ".." (or (:observed_rev item) "?")))
                  "\n"))))))
 
 (defn human-route

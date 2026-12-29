@@ -32,6 +32,15 @@ sources:
       repo: https://example.org/org/repo.git
       rev: 0123456789abcdef
       path: docs/guide.md
+  src-git-tracked:
+    witness:
+      witness_id: w-git-tracked
+      kind: vcs_file
+      vcs: git
+      repo: https://example.org/org/repo.git
+      rev: 0123456789abcdef
+      path: docs/guide.md
+      track_ref: refs/heads/main
   src-jj-minimal:
     witness:
       witness_id: w-jj-minimal
@@ -39,6 +48,7 @@ sources:
       vcs: jj
       rev: klyqmpuxvwz
       path: docs/notes.md
+      track_ref: main
   src-svn-minimal:
     witness:
       witness_id: w-svn-minimal

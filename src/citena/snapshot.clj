@@ -346,6 +346,19 @@
                              :baseline-kernel base-kernel-sha
                              :observed-kernel cand-kernel-sha))))))))
 
+(defn- resolve-ancestry-fields
+  [witness opts]
+  (let [raw-status (:ancestry-status opts)
+        ancestry-status (if (string? raw-status) (keyword raw-status) raw-status)
+        observed-rev (:observed-rev opts)
+        previous-rev (or (:previous-rev opts)
+                         (when (or (some? observed-rev) (some? ancestry-status))
+                           (:rev witness)))]
+    (medley/assoc-some {}
+                       :ancestry_status ancestry-status
+                       :previous_rev previous-rev
+                       :observed_rev observed-rev)))
+
 (defn check-snapshot
   "Compares caller-supplied `candidate-input` (UTF-8 bytes or string) for
   `(source-id, path)` against all matching citations in `citations` (or the
@@ -562,4 +575,5 @@
                                                                   :witness (when (some? witness) (privacy/witness-summary witness)))]
                                      (result/ok
                                       (privacy/redact-provenance built {:show-private show-private}))))))))]
-           (schema/validate :citena/SnapshotCheckReport report)))))))
+           (schema/validate :citena/SnapshotCheckReport
+                            (merge report (resolve-ancestry-fields witness opts)))))))))

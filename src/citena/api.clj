@@ -849,7 +849,10 @@
                                       :max-ast-nodes (get-in config [:limits :max_ast_nodes])
                                       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                                       :parsers (resolve-parsers opts)}
-                                     :path (:path opts)))]
+                                     :path (:path opts)
+                                     :ancestry-status (:ancestry-status opts)
+                                     :previous-rev (:previous-rev opts)
+                                     :observed-rev (:observed-rev opts)))]
          (result/map-ok res #(scrub-for-project proj % show-private)))))))
 
 (defn route-url

@@ -76,6 +76,7 @@
               [:repo {:optional true} prim/non-empty-string]
               [:remotes {:optional true} [:vector prim/non-empty-string]]
               [:blob_sha {:optional true} prim/non-empty-string]
+              [:track_ref {:optional true} prim/non-empty-string]
               [:locators {:optional true} [:vector prim/non-empty-string]]
               [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
    :discussion [[:message_id {:optional true} prim/non-empty-string]
@@ -731,6 +732,9 @@
      [:results [:vector [:ref :citena/DriftItem]]]
      [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
 
+    :citena/AncestryStatus
+    (prim/keyword-enum prim/ancestry-status-values)
+
     :citena/SnapshotVerdict
     [:enum :identical :outer_churn_only :kernel_changed]
 
@@ -749,6 +753,9 @@
      [:baseline_file_sha256 {:optional true} [:ref :citena/Sha256]]
      [:observed_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
      [:baseline_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:ancestry_status {:optional true} [:ref :citena/AncestryStatus]]
+     [:previous_rev {:optional true} [:ref :citena/VcsRev]]
+     [:observed_rev {:optional true} [:ref :citena/VcsRev]]
      [:citations_checked prim/non-negative-int]
      [:affected_citation_ids [:vector prim/non-empty-string]]
      [:message {:optional true} :string]
@@ -854,7 +861,21 @@
       :projection [:ref :citena/ProviderProjection]
       :required-base? false})
 
-    :citena/StoreEntry prim/store-entry-schema
+    :citena/StoreKind
+    (prim/keyword-enum prim/store-kind-values)
+
+    :citena/BareArchiveDirStore
+    (prim/build-bare-archive-dir-store-schema
+     {:bare-archive-kind [:= :bare_archive_dir]})
+
+    :citena/StructuredStoreEntry
+    (prim/build-structured-store-schema
+     {:store-kind [:ref :citena/StoreKind]})
+
+    :citena/StoreEntry
+    (prim/build-store-entry-schema
+     {:bare-archive-dir [:ref :citena/BareArchiveDirStore]
+      :structured-store [:ref :citena/StructuredStoreEntry]})
 
     :citena/Config
     (prim/build-config-schema

@@ -1,0 +1,5 @@
+stores:
+  git:
+    - kind: bare_archive_dir
+      path: /srv/bare-archives
+      writable: true

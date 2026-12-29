@@ -1,0 +1,23 @@
+schema_version: 1
+source_id: src-git-tracked
+path: docs/guide.md
+verdict: kernel_changed
+raw_changed: true
+kernel_changed: true
+should_update: true
+outer_churn: report
+kernel_only: false
+observed_file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
+ancestry_status: rebased
+previous_rev: 0123456789abcdef
+observed_rev: fedcba9876543210
+citations_checked: 0
+affected_citation_ids: []
+stats:
+  sources_loaded: 1
+  files_parsed: 0
+  containers_evaluated: 0
+  short_circuited_file: 0
+  short_circuited_container: 0
+  full_span_evaluations: 0
+results: []

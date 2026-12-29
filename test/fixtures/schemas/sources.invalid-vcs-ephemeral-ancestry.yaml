@@ -1,0 +1,10 @@
+schema_version: 1
+sources:
+  src-git-ephemeral:
+    witness:
+      witness_id: w-git-ephemeral
+      kind: vcs_file
+      vcs: git
+      rev: 0123456789abcdef
+      path: docs/guide.md
+      ancestry_status: non_fast_forward

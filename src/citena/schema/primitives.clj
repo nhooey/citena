@@ -72,6 +72,12 @@
 (def drift-status-values
   [:fresh :ambient_update :context_drift :quote_drift :unanchored])
 
+(def ancestry-status-values
+  [:fast_forward :non_fast_forward :unrelated :unknown])
+
+(def store-kind-values
+  [:mirror :local_checkout :fork :remote :swhid :archive])
+
 (def route-layer-values
   [:shipped :user :project])
 
@@ -123,12 +129,48 @@
    [:exclude {:optional true} [:vector non-empty-string]]
    [:inner_format {:optional true} provider-format]])
 
-(def store-entry-schema
-  "Malli schema for a single store/locator entry: either a non-empty string
-  (path, URL, mirror URI, or identifier) or an open configuration map."
+(defn build-bare-archive-dir-store-schema
+  "Builds the closed Malli schema for a read-only bare-archive directory root
+  store entry (matching `git-worktree-manager`'s bare-archive backup layout)."
+  [{:keys [bare-archive-kind]}]
+  [:map {:closed true}
+   [:kind bare-archive-kind]
+   [:path non-empty-string]
+   [:read_only {:optional true} [:= true]]
+   [:layout {:optional true} non-empty-string]
+   [:notes {:optional true} :string]])
+
+(defn build-structured-store-schema
+  "Builds the closed Malli schema for a structured non-bare-archive store
+  entry (individual mirror, local checkout, fork, remote, SWHID, or archive)."
+  [{:keys [store-kind]}]
+  [:map {:closed true}
+   [:kind {:optional true} store-kind]
+   [:path {:optional true} non-empty-string]
+   [:url {:optional true} non-empty-string]
+   [:locator {:optional true} non-empty-string]
+   [:writable {:optional true} :boolean]
+   [:read_only {:optional true} :boolean]
+   [:notes {:optional true} :string]])
+
+(defn build-store-entry-schema
+  "Builds the Malli schema for a single `stores.<ns>` entry: a non-empty string
+  (path, URL, mirror URI, or SWHID locator), a read-only `:bare_archive_dir`
+  directory root, or a structured store map."
+  [{:keys [bare-archive-dir structured-store]}]
   [:or
    non-empty-string
-   [:map]])
+   bare-archive-dir
+   structured-store])
+
+(def store-entry-schema
+  "Default Malli schema for a single store/locator entry accepting string or
+  keyword enum tags."
+  (build-store-entry-schema
+   {:bare-archive-dir (build-bare-archive-dir-store-schema
+                       {:bare-archive-kind (string-or-keyword-enum [:bare_archive_dir])})
+    :structured-store (build-structured-store-schema
+                       {:store-kind (string-or-keyword-enum store-kind-values)})}))
 
 (defn build-provider-descriptor-schema
   "Builds the closed Malli schema for a provider descriptor or override."

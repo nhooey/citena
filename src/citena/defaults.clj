@@ -283,6 +283,100 @@
       (merge (tag-route-layer user-routes :user))
       (merge (tag-route-layer project-routes :project))))
 
+(defn parse-cli-store-spec
+  "Parses a CLI `--store <ns>=<spec>` string into `[ns-str spec-str]` wrapped
+  in a `citena.result` envelope."
+  [spec]
+  (if-not (and (string? spec) (pos? (count spec)))
+    (result/err :defaults/invalid-store
+                "Store flag must have the form <namespace>=<spec>")
+    (let [eq-idx (.indexOf ^String spec (int \=))]
+      (if (or (neg? eq-idx) (zero? eq-idx) (>= (inc eq-idx) (.length ^String spec)))
+        (result/err :defaults/invalid-store
+                    (str "Store flag must have the form <namespace>=<spec>, got: " (pr-str spec)))
+        (let [ns-str (.trim (subs spec 0 eq-idx))
+              val-str (.trim (subs spec (inc eq-idx)))]
+          (if (or (empty? ns-str) (empty? val-str))
+            (result/err :defaults/invalid-store
+                        (str "Store flag namespace and spec must not be blank: " (pr-str spec)))
+            (result/ok [ns-str val-str])))))))
+
+(defn- normalize-store-map
+  [m]
+  (if-not (map? m)
+    {}
+    (reduce-kv (fn [acc k v]
+                 (let [ns-str (if (keyword? k) (name k) (str k))
+                       entries (cond
+                                 (sequential? v) (vec (remove nil? v))
+                                 (some? v) [v]
+                                 :else [])]
+                   (if (seq entries)
+                     (update acc ns-str (fnil into []) entries)
+                     (if (contains? acc ns-str) acc (assoc acc ns-str [])))))
+               {}
+               m)))
+
+(defn witness-store-hints
+  "Extracts fallback store/locator hints from `witness` as `{ns-str [specs...]}`."
+  [witness]
+  (if-not (map? witness)
+    {}
+    (let [kind (some-> (or (:kind witness) (get witness "kind")) keyword)
+          get-field (fn [k] (or (get witness k) (get witness (name k))))
+          compact (fn [xs]
+                    (->> xs
+                         (remove #(or (nil? %) (and (string? %) (empty? %))))
+                         distinct
+                         vec))]
+      (case kind
+        :vcs_file
+        (let [vcs-ns (or (get-field :vcs) "git")
+              hints (compact (concat [(get-field :repo)]
+                                     (get-field :remotes)
+                                     (get-field :locators)))]
+          (if (seq hints) {vcs-ns hints} {}))
+
+        :web_doc
+        (let [hints (compact (concat [(get-field :url) (get-field :archive_url)]
+                                     (get-field :locators)))]
+          (if (seq hints) {"web" hints} {}))
+
+        :bibliographic
+        (let [hints (compact (concat [(get-field :doi) (get-field :isbn) (get-field :url)]
+                                     (get-field :locators)))]
+          (if (seq hints) {"identifiers" hints} {}))
+
+        (let [ns-str (or (get-field :provider) (when kind (name kind)))
+              hints (compact (concat [(get-field :repo)
+                                      (get-field :thread_uri)
+                                      (get-field :url)]
+                                     (get-field :locators)))]
+          (if (and ns-str (seq hints))
+            {ns-str hints}
+            {}))))))
+
+(defn merge-layered-stores
+  "Merges open layered `stores:` maps in strict precedence order:
+  `CLI > user ($XDG_CONFIG_HOME/citena/config.yaml) > project (citena.yaml) > witness hints`.
+
+  Deduplicates entries per namespace while preserving first-seen (highest
+  precedence) order. Accepts string or keyword namespace keys and returns a
+  string-keyed map `{ns-str [specs...]}`."
+  [{:keys [cli-stores user-stores project-stores witness]}]
+  (let [layers [(normalize-store-map cli-stores)
+                (normalize-store-map user-stores)
+                (normalize-store-map project-stores)
+                (witness-store-hints witness)]
+        all-ns (distinct (mapcat keys layers))]
+    (into {}
+          (map (fn [ns-str]
+                 [ns-str (->> layers
+                              (mapcat #(get % ns-str))
+                              distinct
+                              vec)]))
+          all-ns)))
+
 (defn section
   "Returns a top-level section map from shipped defaults, throwing if the
   bundled resource itself is invalid."

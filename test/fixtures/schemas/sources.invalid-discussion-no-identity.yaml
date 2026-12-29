@@ -1,0 +1,7 @@
+schema_version: 1
+sources:
+  src-discussion-no-id:
+    witness:
+      witness_id: w-disc-no-id
+      kind: discussion
+      repo: example/repo

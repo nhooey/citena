@@ -25,7 +25,7 @@
       (is (= "github-blob" (get-in blob-res [:value :route_id])))
       (is (= :shipped (get-in blob-res [:value :layer])))
       (is (= "git_file" (get-in blob-res [:value :provider])))
-      (is (= :git_file (get-in blob-res [:value :witness_kind])))
+      (is (= :vcs_file (get-in blob-res [:value :witness_kind])))
       (is (= {"repo" "https://github.com/org/repo.git"
               "ref" "main"
               "path" "docs/guide.md"}
@@ -55,7 +55,7 @@
 
       (is (result/ok? ci-res))
       (is (= "github-ci-run" (get-in ci-res [:value :route_id])))
-      (is (= "ci_run" (get-in ci-res [:value :provider])))
+      (is (= "github_actions" (get-in ci-res [:value :provider])))
       (is (= {"repo" "org/repo" "run_id" "123456"}
              (get-in ci-res [:value :target])))
 
@@ -78,7 +78,7 @@
                                 :host "*.ghe.example.com"
                                 :path "/{owner}/{repo}/blob/{ref}/{*path}"
                                 :provider "git_file"
-                                :witness_kind :git_file
+                                :witness_kind :vcs_file
                                 :target {:repo "https://{host}/{owner}/{repo}.git"
                                          :ref "{ref}"
                                          :path "{path}"}}
@@ -92,7 +92,7 @@
                                       :host "docs.vendor.com"
                                       :path "/{*slug}"
                                       :provider "git_file"
-                                      :witness_kind :git_file
+                                      :witness_kind :vcs_file
                                       :target {:repo "https://github.com/vendor/docs.git"
                                                :path "content/{slug}.md"}}}]
     (testing "project docs-site route shadows user and shipped routes and preserves presentation_url"
@@ -255,5 +255,5 @@
                                                             :host "github.com"
                                                             :path "/{owner}/{repo}/blob/{ref}/{*path}"
                                                             :provider "git_file"
-                                                            :witness_kind :git_file
+                                                            :witness_kind :vcs_file
                                                             :layer :shipped}}}))))

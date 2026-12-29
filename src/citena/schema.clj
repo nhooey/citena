@@ -39,6 +39,23 @@
   `:multi {:dispatch :kind}` union schema under `:node-ref`."
   schema-defs/build-ir-node-schemas)
 
+(def witness-kinds
+  "Ordered built-in domain witness kinds."
+  schema-defs/witness-kinds)
+
+(def witness-schema-names
+  "Maps each built-in witness kind to its canonical schema suffix."
+  schema-defs/witness-schema-names)
+
+(def witness-field-specs
+  "Map `{kind [malli-map-entries...]}` for all built-in domain witness kinds."
+  schema-defs/witness-field-specs)
+
+(def build-witness-schemas
+  "Builds closed Malli schemas for all built-in domain witness kinds plus a
+  `:multi {:dispatch :kind}` union schema under `:witness-ref`."
+  schema-defs/build-witness-schemas)
+
 (def default-export-roots
   "Maps exported schema base names to their root registry schema key."
   schema-defs/default-export-roots)

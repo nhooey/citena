@@ -50,6 +50,26 @@ providers:
   docs-override:
     description: Override docs presentation template
     presentation_url_template: "https://docs.example.org/{path}"
+  gitlab_mr:
+    witness_kind: change_request
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /description
+      inner_format: markdown
+    presentation_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+    fetch_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+  jj_file:
+    witness_kind: vcs_file
+    format: markdown
+    projection:
+      kind: raw
+    snapshot_backed: true
+    code_ref_target: true
+    conditional_http: false
 routes:
   vendor-docs:
     host: docs.example.org
@@ -65,6 +85,17 @@ schema:
     - config
     - defs
     - verify-report
+stores:
+  git:
+    - https://example.org/org/repo.git
+    - path: /var/cache/mirrors/repo.git
+      writable: true
+  identifiers:
+    - https://doi.org
+  jj:
+    - /srv/jj/workspace
+  web:
+    - https://archive.example.org
 synthesis:
   lock_path: synth.lock.yaml
   max_stdout_bytes: 16777216

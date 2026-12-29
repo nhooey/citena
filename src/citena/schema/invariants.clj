@@ -108,6 +108,34 @@
                    path)]
     []))
 
+(defn- check-witness-identity
+  [path w]
+  (when (map? w)
+    (case (:kind w)
+      :discussion
+      (when-not (or (contains? w :message_id)
+                    (contains? w :thread_uri)
+                    (and (contains? w :repo) (contains? w :number)))
+        [(result/error :schema/missing-discussion-identity
+                       "discussion witness requires at least one of message_id, thread_uri, or (repo, number)"
+                       path)])
+
+      :change_request
+      (when-not (or (contains? w :change_id)
+                    (contains? w :thread_uri)
+                    (and (contains? w :repo) (contains? w :number)))
+        [(result/error :schema/missing-change-request-identity
+                       "change_request witness requires at least one of change_id, thread_uri, or (repo, number)"
+                       path)])
+
+      nil)))
+
+(defn- check-witness
+  [path w]
+  (vec (concat (check-witness-identity path w)
+               (when (and (map? w) (contains? w :attestation))
+                 (check-attestation (conj path :attestation) (:attestation w))))))
+
 (defn- check-snapshot-excerpt
   [path ex]
   (if (map? ex)
@@ -174,9 +202,8 @@
      (check-output-scope (conj path :output_scope) (:output_scope entry)))
    (when (and check-snapshot? (contains? entry :snapshot))
      (check-snapshot-descriptor (conj path :snapshot) (:snapshot entry)))
-   (when (and check-witness-attestation? (contains? (:witness entry) :attestation))
-     (check-attestation (conj path :witness :attestation)
-                        (get-in entry [:witness :attestation])))
+   (when (and check-witness-attestation? (contains? entry :witness))
+     (check-witness (conj path :witness) (:witness entry)))
    (when (and check-policy? (contains? entry :check_policy))
      (check-policy-selectors (conj path :check_policy) (:check_policy entry)))))
 
@@ -214,9 +241,10 @@
     (:citena/CiSignedAttestation :citena/Attestation)
     (check-attestation [] value)
 
-    (:citena/LocalCliWitness :citena/CiRunWitness :citena/ExperimentWitness :citena/Witness)
-    (vec (when (contains? value :attestation)
-           (check-attestation [:attestation] (:attestation value))))
+    (:citena/DiscussionWitness :citena/ChangeRequestWitness
+                               :citena/LocalCliWitness :citena/CiRunWitness
+                               :citena/ExperimentWitness :citena/Witness)
+    (check-witness [] value)
 
     :citena/Anchor
     (vec (concat (when (and (not (contains? value :span))

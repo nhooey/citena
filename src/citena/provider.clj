@@ -69,29 +69,120 @@
           (result/ok {})
           (sort (keys raw-providers))))
 
+(def ^:private cached-resolved-shipped-providers
+  (delay
+    (let [res (result/bind (defaults/shipped-providers) decode-provider-map)]
+      (if (result/ok? res) (:value res) {}))))
+
+(defn shipped-provider-descriptors
+  "Returns the validated map of shipped provider descriptors (cached per process)."
+  []
+  @cached-resolved-shipped-providers)
+
 (defn resolve-providers
   "Resolves and validates declarative provider descriptors across shipped
   `resources/citena/providers.yaml`, optional `:user-providers`, and optional
   `:project-providers` / `:providers` overrides."
   ([]
-   (resolve-providers {}))
+   (result/ok (shipped-provider-descriptors)))
   ([opts]
-   (result/bind (defaults/shipped-providers)
-                (fn [shipped]
-                  (let [merged (defaults/merge-layered-providers
-                                shipped
-                                (:user-providers opts)
-                                (or (:project-providers opts) (:providers opts)))]
-                    (decode-provider-map merged))))))
+   (if (and (empty? (:user-providers opts))
+            (empty? (:project-providers opts))
+            (empty? (:providers opts)))
+     (result/ok (shipped-provider-descriptors))
+     (result/bind (defaults/shipped-providers)
+                  (fn [shipped]
+                    (let [merged (defaults/merge-layered-providers
+                                  shipped
+                                  (:user-providers opts)
+                                  (or (:project-providers opts) (:providers opts)))]
+                      (decode-provider-map merged)))))))
+
+(defn- safe-get
+  [m k]
+  (try
+    (get m k)
+    (catch ClassCastException _
+      nil)))
+
+(defn- fetch-key
+  [m k]
+  (when (map? m)
+    (let [v (safe-get m k)]
+      (if (some? v) v (safe-get m (name k))))))
 
 (defn provider-id-for-witness
   "Returns the effective string provider ID for `witness` (explicit `:provider`
   falling back to `:kind` name), or nil."
   [witness]
   (when (map? witness)
-    (or (:provider witness)
-        (when-let [k (:kind witness)]
-          (name k)))))
+    (or (when-let [p (fetch-key witness :provider)]
+          (if (keyword? p) (name p) (str p)))
+        (when-let [k (fetch-key witness :kind)]
+          (if (keyword? k) (name k) (str k))))))
+
+(defn resolve-witness-descriptor
+  "Looks up the provider descriptor for `witness` in `providers-map` (falling
+  back to shipped provider descriptors when `providers-map` is nil), trying
+  explicit `:provider` first and then `:kind`."
+  ([witness]
+   (resolve-witness-descriptor witness nil))
+  ([witness providers-map]
+   (when (map? witness)
+     (let [pmap (or providers-map (shipped-provider-descriptors))
+           pid (provider-id-for-witness witness)
+           k-str (when-let [k (fetch-key witness :kind)]
+                   (if (keyword? k) (name k) (str k)))]
+       (or (when pid (get pmap pid))
+           (when k-str (get pmap k-str)))))))
+
+(def ^:private default-non-snapshot-kinds
+  #{:local_file :bibliographic})
+
+(defn snapshot-backed?
+  "Returns true when `witness` is backed by a point-in-time snapshot according
+  to its resolved provider descriptor's `:snapshot_backed` trait, falling back
+  safely to domain-kind defaults (`false` for `:local_file` and `:bibliographic`,
+  `true` otherwise)."
+  ([witness]
+   (snapshot-backed? witness nil))
+  ([witness providers-map]
+   (when (map? witness)
+     (let [desc (resolve-witness-descriptor witness providers-map)]
+       (if (boolean? (:snapshot_backed desc))
+         (:snapshot_backed desc)
+         (let [k (some-> (fetch-key witness :kind) keyword)]
+           (and (some? k) (not (contains? default-non-snapshot-kinds k)))))))))
+
+(defn code-ref-target?
+  "Returns true when `witness` may be referenced by `code_ref` according to its
+  resolved provider descriptor's `:code_ref_target` trait, falling back safely
+  to `(= :vcs_file kind)`."
+  ([witness]
+   (code-ref-target? witness nil))
+  ([witness providers-map]
+   (when (map? witness)
+     (let [desc (resolve-witness-descriptor witness providers-map)]
+       (if (boolean? (:code_ref_target desc))
+         (:code_ref_target desc)
+         (= :vcs_file (some-> (fetch-key witness :kind) keyword)))))))
+
+(defn conditional-http?
+  "Returns true when `witness` supports conditional HTTP (`ETag` /
+  `Last-Modified`) caching according to its resolved provider descriptor's
+  `:conditional_http` trait, falling back to `false`."
+  ([witness]
+   (conditional-http? witness nil))
+  ([witness providers-map]
+   (when (map? witness)
+     (let [desc (resolve-witness-descriptor witness providers-map)]
+       (boolean (:conditional_http desc))))))
+
+(defn- template-fields-for-witness
+  [witness]
+  (if (and (map? witness) (map? (:fields witness)))
+    (merge (:fields witness) witness)
+    witness))
 
 (defn- expand-template-fields
   "Expands `{field}` placeholders in `template` using stringified values from
@@ -125,7 +216,23 @@
   [witness descriptor]
   (or (:presentation_url witness)
       (when-let [tpl (:presentation_url_template descriptor)]
-        (expand-template-fields tpl witness))))
+        (expand-template-fields tpl (template-fields-for-witness witness)))))
+
+(defn render-fetch-url
+  "Returns the upstream fetch URL for `witness`, preferring explicit `:url` or
+  `:presentation_url`, then expanding `descriptor`'s `:fetch_url_template` or
+  `:presentation_url_template`, and finally falling back to the first entry in
+  `:locators`."
+  [witness descriptor]
+  (when (map? witness)
+    (let [fields (template-fields-for-witness witness)]
+      (or (:url witness)
+          (:presentation_url witness)
+          (when-let [tpl (:fetch_url_template descriptor)]
+            (expand-template-fields tpl fields))
+          (when-let [tpl (:presentation_url_template descriptor)]
+            (expand-template-fields tpl fields))
+          (first (:locators witness))))))
 
 (defn lookup-custom-provider
   "Looks up an in-process Clojure provider function in `:source-providers` by

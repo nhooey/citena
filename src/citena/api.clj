@@ -199,6 +199,7 @@
                 :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                 :sources sources
                 :nodes nodes}
+         (seq (:providers config)) (assoc :providers (:providers config))
          (seq locks) (assoc :synthesis_locks locks))))))
 
 (defn- collect-all-citations
@@ -324,7 +325,11 @@
                        (manifests/load-watch project)])
                      :let [strict? (resolve-strict? config opts)]
                      graph-map (build-project-graph project config sources-catalog manifest ir-doc synth-lock)
-                     validated-graph (graph/validate-graph graph-map {:strict? strict?})]
+                     validated-graph (graph/validate-graph
+                                      graph-map
+                                      (medley/assoc-some {:strict? strict?}
+                                                         :providers (:providers opts)
+                                                         :user-providers (:user-providers opts)))]
        (result/ok
         (medley/assoc-some
          {::loaded? true

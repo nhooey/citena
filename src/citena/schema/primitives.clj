@@ -36,9 +36,9 @@
   [:re {:error/message "must be a safe relative path without leading slash, drive prefix, or '..' segments"}
    snapshot-path-re])
 
-(def git-rev
-  [:re {:error/message "must be a 7-64 char lowercase hex commit hash"}
-   #"^[0-9a-f]{7,64}$"])
+(def vcs-rev
+  [:re {:error/message "must be a non-empty printable VCS revision token without whitespace or control characters"}
+   #"^[!-~]+$"])
 
 (def iso8601-string
   [:re {:error/message "must be an ISO-8601 date or timestamp string"}
@@ -48,8 +48,8 @@
   [:public :private :copyrighted])
 
 (def witness-kind-values
-  [:git_file :github_issue :github_pr :github_pr_comment
-   :ci_run :web_doc :local_file :local_cli :experiment :bibliographic])
+  [:vcs_file :discussion :change_request :ci_run :web_doc
+   :local_file :local_cli :experiment :bibliographic :external])
 
 (def provider-format-values
   [:markdown :json :html :cli])
@@ -123,6 +123,13 @@
    [:exclude {:optional true} [:vector non-empty-string]]
    [:inner_format {:optional true} provider-format]])
 
+(def store-entry-schema
+  "Malli schema for a single store/locator entry: either a non-empty string
+  (path, URL, mirror URI, or identifier) or an open configuration map."
+  [:or
+   non-empty-string
+   [:map]])
+
 (defn build-provider-descriptor-schema
   "Builds the closed Malli schema for a provider descriptor or override."
   [{:keys [witness-kind provider-format projection required-base?]
@@ -136,6 +143,10 @@
      [:format {:optional true} provider-format])
    [:projection {:optional true} projection]
    [:presentation_url_template {:optional true} non-empty-string]
+   [:fetch_url_template {:optional true} non-empty-string]
+   [:snapshot_backed {:optional true} :boolean]
+   [:code_ref_target {:optional true} :boolean]
+   [:conditional_http {:optional true} :boolean]
    [:attestation_fields {:optional true} [:vector non-empty-string]]
    [:description {:optional true} :string]])
 
@@ -172,7 +183,8 @@
   definitions for Draft 2020-12 JSON Schema export) share a single source of
   truth."
   [{:keys [map-key match-mode check-mode drift-status profile policy-config
-           provider-override route-rule]}]
+           provider-override route-rule store-entry]
+    :or {store-entry store-entry-schema}}]
   [:map {:closed true}
    [:anchor {:optional true}
     [:map {:closed true}
@@ -227,6 +239,7 @@
      [:definitions_path {:optional true} non-empty-string]
      [:draft {:optional true} non-empty-string]
      [:exported_schemas {:optional true} [:vector non-empty-string]]]]
+   [:stores {:optional true} [:map-of map-key [:vector store-entry]]]
    [:synthesis {:optional true}
     [:map {:closed true}
      [:lock_path {:optional true} non-empty-string]

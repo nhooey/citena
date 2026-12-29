@@ -33,7 +33,7 @@
                      :authors ["Other Author"]
                      :year 2024}}
    :sources {"src-git" {:witness {:witness_id "w-git"
-                                  :kind :git_file
+                                  :kind :vcs_file
                                   :work_id "wk-spec"
                                   :repo "https://example.org/org/repo.git"
                                   :rev "0123456789abcdef"
@@ -176,7 +176,7 @@
 (deftest overlay-anchor-invariant-test
   (testing "rejects post-overlay missing container hashes when inheriting container from sources.yaml"
     (let [g {:sources {"s-container" {:witness {:witness_id "w-1"
-                                                :kind :git_file
+                                                :kind :vcs_file
                                                 :repo "https://example.org/r.git"
                                                 :rev "0123456789abcdef"
                                                 :path "a.md"}
@@ -193,7 +193,7 @@
 
   (testing "rejects post-overlay unexpected container hashes on whole-file source"
     (let [g {:sources {"s-file" {:witness {:witness_id "w-1"
-                                           :kind :git_file
+                                           :kind :vcs_file
                                            :repo "https://example.org/r.git"
                                            :rev "0123456789abcdef"
                                            :path "a.txt"}}}
@@ -224,7 +224,7 @@
 
   (testing "drops invalidated inherited hashes when overriding container, span, or path"
     (let [base-src {"s-full" {:witness {:witness_id "w-1"
-                                        :kind :git_file
+                                        :kind :vcs_file
                                         :repo "https://example.org/r.git"
                                         :rev "0123456789abcdef"
                                         :path "a.md"}

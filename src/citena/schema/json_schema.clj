@@ -119,13 +119,25 @@
     (doseq [[idx v] (map-indexed vector node)]
       (assert-no-remote-id! v (conj path idx)))))
 
-(def ^:private schema-dependent-required
+(def ^:private schema-extra-constraints
   {"citena.AnchorHashes"
-   {"container_exact_sha256" ["container_norm_sha256"]
-    "container_norm_sha256" ["container_exact_sha256"]}
+   {"dependentRequired"
+    {"container_exact_sha256" ["container_norm_sha256"]
+     "container_norm_sha256" ["container_exact_sha256"]}}
    "citena.ColumnsOutputScope"
-   {"key_column" ["row_key"]
-    "row_key" ["key_column"]}})
+   {"dependentRequired"
+    {"key_column" ["row_key"]
+     "row_key" ["key_column"]}}
+   "citena.DiscussionWitness"
+   {"anyOf"
+    [{"required" ["message_id"]}
+     {"required" ["thread_uri"]}
+     {"required" ["repo" "number"]}]}
+   "citena.ChangeRequestWitness"
+   {"anyOf"
+    [{"required" ["change_id"]}
+     {"required" ["thread_uri"]}
+     {"required" ["repo" "number"]}]}})
 
 (defn json-nodes
   "Returns a lazy sequence of all nested map and sequential nodes in `node`."
@@ -139,23 +151,23 @@
   (boolean (some #(and (map? %) (= ref-uri (get % "$ref")))
                  (json-nodes node))))
 
-(defn- apply-dependent-required-to-defs
+(defn- apply-extra-constraints-to-defs
   [defs]
-  (reduce-kv (fn [acc def-name dep-req]
+  (reduce-kv (fn [acc def-name extra]
                (if (contains? acc def-name)
-                 (assoc-in acc [def-name "dependentRequired"] dep-req)
+                 (update acc def-name merge extra)
                  acc))
              defs
-             schema-dependent-required))
+             schema-extra-constraints))
 
-(defn- add-schema-dependent-required
+(defn- add-schema-extra-constraints
   [schema-key doc]
   (let [root-name (ref-key->def-name schema-key)
-        with-root (if-let [dep-req (get schema-dependent-required root-name)]
-                    (assoc doc "dependentRequired" dep-req)
+        with-root (if-let [extra (get schema-extra-constraints root-name)]
+                    (merge doc extra)
                     doc)]
     (if (map? (get with-root "$defs"))
-      (update with-root "$defs" apply-dependent-required-to-defs)
+      (update with-root "$defs" apply-extra-constraints-to-defs)
       with-root)))
 
 (defn transform-root-schema
@@ -181,7 +193,7 @@
                           (seq remaining-defs) (assoc "$defs" remaining-defs))
                         normalized))
                     normalized)
-        with-constraints (add-schema-dependent-required schema-key unwrapped)
+        with-constraints (add-schema-extra-constraints schema-key unwrapped)
         with-draft (assoc with-constraints "$schema" draft)
         sorted (sort-keys-deep with-draft)]
     (assert-no-remote-id! sorted [])
@@ -209,7 +221,7 @@
                       (assoc acc def-name normalized))))
                 {}
                 (sort-by ref-key->def-name (keys definitions)))]
-    (apply-dependent-required-to-defs collected)))
+    (apply-extra-constraints-to-defs collected)))
 
 (defn export-defs-schema-doc
   "Builds the standalone `defs.schema.json` Draft 2020-12 document map."

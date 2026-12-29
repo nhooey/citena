@@ -162,7 +162,7 @@
                      :results [{:citation_id "c1" :status :ambient_update :reason :ambient_edit}]})
           route-str (cli-fmt/human-route
                      {:route_id "github-blob" :layer :shipped :provider "git_file"
-                      :witness_kind :git_file :presentation_url "https://example.org/a"
+                      :witness_kind :vcs_file :presentation_url "https://example.org/a"
                       :params {"owner" "org"} :target {"repo" "https://example.org/org/r.git"}})]
       (is (string/includes? cap-str "provider: git_file"))
       (is (string/includes? cap-str "--- source_entry ---"))

@@ -3,7 +3,7 @@ sources:
   cli-catalog:
     witness:
       witness_id: w-flags
-      kind: git_file
+      kind: vcs_file
       repo: https://example.org/org/cli.git
       rev: 0123456789abcdef
       path: docs/flags.md

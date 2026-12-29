@@ -11,6 +11,7 @@
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
+   [citena.provider :as provider]
    [citena.result :as result]
    [citena.source-cache :as source-cache]
    [citena.watch :as watch]
@@ -38,10 +39,6 @@
    [false false false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
    [true  true  false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}
    [false true  false false] {:status :quote_drift    :reason :quote_changed :rewrap_only false}})
-
-(def ^:private non-local-witness-kinds
-  #{:web_doc :local_cli :experiment :bibliographic
-    :github_issue :github_pr :github_pr_comment :ci_run})
 
 (def ^:private anchor-error->reason
   {:anchor/missing-container :missing_container
@@ -135,7 +132,11 @@
          base-profiles (:base-profiles opts)
          catalog-profiles (:profiles opts)
          all-profiles (or (:all-profiles opts)
-                          (policy/combine-profiles base-profiles catalog-profiles))]
+                          (policy/combine-profiles base-profiles catalog-profiles))
+         providers-res (provider/resolve-providers (select-keys opts [:providers :user-providers :project-providers]))
+         providers-map (if (result/ok? providers-res)
+                         (:value providers-res)
+                         (provider/shipped-provider-descriptors))]
      {:strict? (boolean (if (contains? opts :strict?)
                           (:strict? opts)
                           (:strict cfg)))
@@ -153,7 +154,8 @@
       :all-profiles all-profiles
       :parsers (parser/resolve-parsers opts)
       :source-providers (:source-providers opts)
-      :providers (:providers opts)})))
+      :providers (:providers opts)
+      :providers-map providers-map})))
 
 (defn merge-source-overlay
   "Resolves a citation map against an optional `sources` catalog map
@@ -245,14 +247,15 @@
                 (#{:context_drift :quote_drift} status))))
 
 (defn- maybe-redact-item
-  [item show-private]
-  (privacy/redact-diff item {:show-private show-private}))
+  [item {:keys [show-private providers]}]
+  (privacy/redact-diff item (cond-> {:show-private show-private}
+                              (seq providers) (assoc :providers providers))))
 
 (defn- build-drift-item
   [{:keys [citation_id source_id path disposition witness whole-file?
            status reason evaluated-to short-circuited? outer-churn-suppressed? rewrap-only?
            message pinned-hashes observed-hashes diff]}
-   {:keys [show-private] :as opts}]
+   opts]
   (let [suppressed? (true? outer-churn-suppressed?)
         base (medley/assoc-some {:source_id source_id
                                  :status status
@@ -272,7 +275,7 @@
                                 :pinned_hashes pinned-hashes
                                 :observed_hashes (when (seq observed-hashes) observed-hashes)
                                 :diff diff)]
-    (maybe-redact-item base show-private)))
+    (maybe-redact-item base opts)))
 
 (def ^:private redacted-anchor-messages
   {:missing_container "Anchor container not found"
@@ -452,10 +455,13 @@
   [cache overlay source-store opts]
   (let [{:keys [source_id path output_scope container span hashes witness snapshot extraction_policy]} overlay
         witness-kind (:kind witness)
-        non-local? (contains? non-local-witness-kinds witness-kind)
+        providers-map (:providers-map opts)
+        non-local? (and (some? witness-kind)
+                        (not= :local_file witness-kind)
+                        (not (provider/code-ref-target? witness providers-map)))
         snapshot-sha (:sha256 snapshot)
         snapshot-capable? (or (some? snapshot-sha)
-                              (contains? privacy/snapshot-witness-kinds witness-kind))
+                              (boolean (provider/snapshot-backed? witness providers-map)))
         has-output-scope? (some? output_scope)
         has-container? (some? container)
         has-span? (some? span)

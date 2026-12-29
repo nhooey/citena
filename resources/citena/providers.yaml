@@ -2,39 +2,97 @@
 # Sparse user and project overrides merge recursively by provider ID.
 schema_version: 1
 providers:
-  git_file:
-    witness_kind: git_file
+  vcs_file:
+    witness_kind: vcs_file
     format: markdown
     projection:
       kind: raw
-    presentation_url_template: "https://github.com/{repo}/blob/{rev}/{path}"
+    snapshot_backed: true
+    code_ref_target: true
+    conditional_http: false
+    description: Canonical VCS file at a pinned revision
+  git_file:
+    witness_kind: vcs_file
+    format: markdown
+    projection:
+      kind: raw
+    snapshot_backed: true
+    code_ref_target: true
+    conditional_http: false
     description: Canonical Git file at a pinned revision
+  discussion:
+    witness_kind: discussion
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+    description: Generic discussion thread or issue snapshot projected via /body
   github_issue:
-    witness_kind: github_issue
+    witness_kind: discussion
     format: json
     projection:
       kind: json_pointer
       pointer: /body
       inner_format: markdown
     presentation_url_template: "https://github.com/{repo}/issues/{number}"
+    fetch_url_template: "https://github.com/{repo}/issues/{number}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
     description: GitHub issue REST API JSON payload projected via /body
+  github_issue_comment:
+    witness_kind: discussion
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}"
+    fetch_url_template: "https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+    description: GitHub issue comment REST API JSON payload projected via /body
+  change_request:
+    witness_kind: change_request
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+    description: Generic change request or merge request snapshot projected via /body
   github_pr:
-    witness_kind: github_pr
+    witness_kind: change_request
     format: json
     projection:
       kind: json_pointer
       pointer: /body
       inner_format: markdown
     presentation_url_template: "https://github.com/{repo}/pull/{number}"
+    fetch_url_template: "https://github.com/{repo}/pull/{number}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
     description: GitHub pull request REST API JSON payload projected via /body
   github_pr_comment:
-    witness_kind: github_pr_comment
+    witness_kind: change_request
     format: json
     projection:
       kind: json_pointer
       pointer: /body
       inner_format: markdown
     presentation_url_template: "https://github.com/{repo}/pull/{number}#issuecomment-{comment_id}"
+    fetch_url_template: "https://github.com/{repo}/pull/{number}#issuecomment-{comment_id}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
     description: GitHub PR comment REST API JSON payload projected via /body
   ci_run:
     witness_kind: ci_run
@@ -42,29 +100,56 @@ providers:
     projection:
       kind: json_pointer
       pointer: ""
-    presentation_url_template: "https://github.com/{repo}/actions/runs/{run_id}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: false
     attestation_fields:
       - run_url
       - workflow
       - commit
     description: Canonical CI workflow run metadata JSON payload
+  github_actions:
+    witness_kind: ci_run
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: ""
+    presentation_url_template: "https://github.com/{repo}/actions/runs/{run_id}"
+    fetch_url_template: "https://github.com/{repo}/actions/runs/{run_id}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+    attestation_fields:
+      - run_url
+      - workflow
+      - commit
+    description: GitHub Actions workflow run metadata JSON payload
   web_doc:
     witness_kind: web_doc
     format: html
     projection:
       kind: raw
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
     description: Fallback HTML document snapshot when no canonical provider exists
   local_file:
     witness_kind: local_file
     format: markdown
     projection:
       kind: raw
+    snapshot_backed: false
+    code_ref_target: false
+    conditional_http: false
     description: Local UTF-8 file witness
   local_cli:
     witness_kind: local_cli
     format: cli
     projection:
       kind: raw
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: false
     attestation_fields:
       - command
       - observed_at
@@ -75,6 +160,9 @@ providers:
     projection:
       kind: json_pointer
       pointer: ""
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: false
     attestation_fields:
       - observed_at
     description: Structured experiment observation witness
@@ -83,4 +171,16 @@ providers:
     format: markdown
     projection:
       kind: raw
+    snapshot_backed: false
+    code_ref_target: false
+    conditional_http: false
     description: Bibliographic publication witness
+  external:
+    witness_kind: external
+    format: markdown
+    projection:
+      kind: raw
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: false
+    description: Open custom external provider witness

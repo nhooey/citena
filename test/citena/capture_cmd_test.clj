@@ -9,6 +9,7 @@
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.shell.capture-cmd :as capture-cmd]
+   [citena.shell.proc :as shell-proc]
    [citena.yaml :as yaml]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]])
@@ -65,7 +66,7 @@
                            "{\"payload_utf8\":\"# Guide\\n\\nCanonical pinned paragraph.\\n\","
                            "\"format\":\"markdown\","
                            "\"suggested_rel_path\":\"vendor/docs/guide.md\","
-                           "\"witness\":{\"witness_id\":\"w-git-guide\",\"kind\":\"git_file\","
+                           "\"witness\":{\"witness_id\":\"w-git-guide\",\"kind\":\"vcs_file\","
                            "\"repo\":\"https://github.com/org/repo.git\","
                            "\"rev\":\"0123456789abcdef\","
                            "\"path\":\"docs/guide.md\"}}\n"
@@ -126,7 +127,7 @@
           (let [res (capture-cmd/capture-url!
                      "https://github.com/org/repo/actions/runs/42"
                      out-dir
-                     {:capture-cmds {"ci_run" [stub-ci]}
+                     {:capture-cmds {"github_actions" [stub-ci]}
                       :source-id "ci-42"})]
             (is (result/ok? res) (pr-str (:errors res)))
             (is (= :ci_logged (get-in res [:value :source_entry :witness :attestation :tier])))
@@ -142,7 +143,7 @@
                                 "cat <<'JSON'\n"
                                 "{\"payload_utf8\":\"bad\",\"format\":\"markdown\","
                                 "\"suggested_rel_path\":\"../escape.md\","
-                                "\"witness\":{\"witness_id\":\"w-esc\",\"kind\":\"git_file\","
+                                "\"witness\":{\"witness_id\":\"w-esc\",\"kind\":\"vcs_file\","
                                 "\"repo\":\"https://github.com/org/repo.git\",\"rev\":\"0123456789abcdef\",\"path\":\"x.md\"}}\n"
                                 "JSON\n"))
               invalid-json-stub (write-executable!
@@ -204,7 +205,7 @@
                        "{\"payload_utf8\":\"# Architecture\\n\\nCaptured canonical paragraph for pinning.\\n\","
                        "\"format\":\"markdown\","
                        "\"suggested_rel_path\":\"docs/arch.md\","
-                       "\"witness\":{\"witness_id\":\"w-arch\",\"kind\":\"git_file\","
+                       "\"witness\":{\"witness_id\":\"w-arch\",\"kind\":\"vcs_file\","
                        "\"repo\":\"https://github.com/org/repo.git\","
                        "\"rev\":\"0123456789abcdef\","
                        "\"path\":\"docs/arch.md\"}}\n"
@@ -291,7 +292,7 @@
                        "      sha256: \"" snap-sha "\"\n"
                        "    witness:\n"
                        "      witness_id: w-arch\n"
-                       "      kind: git_file\n"
+                       "      kind: vcs_file\n"
                        "      repo: https://github.com/org/repo.git\n"
                        "      rev: 0123456789abcdef\n"
                        "      path: docs/arch.md\n"))
@@ -304,5 +305,117 @@
               (let [r (cli/run-cli args)]
                 (is (= 0 (:exit r)) (str "Failed offline cmd " args ": " (:out r) (:err r)))
                 (is (not (bfs/exists? sentinel)) (str "Capture plugin invoked during offline cmd " args)))))))
+      (finally
+        (delete-tree! tmp)))))
+
+(deftest custom-yaml-provider-capture-stores-and-fetch-cache-test
+  (let [tmp (temp-dir "citena-fetch-cache-test-")
+        req-dump (str (bfs/path tmp "req.json"))
+        cache-file (str (bfs/path tmp "cache" "fetch-cache.yaml"))
+        out-dir (str (bfs/path tmp "snaps"))]
+    (try
+      (let [stub-gitlab (write-executable!
+                         tmp "stub-gitlab.sh"
+                         (str "#!/usr/bin/env sh\n"
+                              "cat > " req-dump "\n"
+                              "cat <<'JSON'\n"
+                              "{\"payload_utf8\":\"{\\\"description\\\":\\\"# MR 17\\\\n\\\\nCustom GitLab MR body.\\\\n\\\"}\\n\","
+                              "\"format\":\"json\","
+                              "\"suggested_rel_path\":\"gitlab/mr-17.json\","
+                              "\"etag\":\"\\\"gl-etag-1\\\"\",\"last_modified\":\"Tue, 01 Apr 2026 12:00:00 GMT\","
+                              "\"witness\":{\"witness_id\":\"w-gl-mr-17\",\"kind\":\"change_request\","
+                              "\"provider\":\"gitlab_mr\",\"repo\":\"team/app\",\"number\":17}}\n"
+                              "JSON\n"))
+            project-defaults {:providers {:gitlab_mr {:witness_kind :change_request
+                                                      :format :json
+                                                      :projection {:kind :json_pointer
+                                                                   :pointer "/description"
+                                                                   :inner_format :markdown}
+                                                      :presentation_url_template "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+                                                      :fetch_url_template "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+                                                      :snapshot_backed true
+                                                      :code_ref_target false
+                                                      :conditional_http true}}
+                              :routes {:gitlab-mr {:schemes [:https]
+                                                   :host "gitlab.example.org"
+                                                   :path "/{group}/{proj}/-/merge_requests/{number}"
+                                                   :provider "gitlab_mr"
+                                                   :witness_kind :change_request
+                                                   :target {:repo "{group}/{proj}"
+                                                            :number "{number}"}}}
+                              :stores {:gitlab ["https://project-gitlab.example.org"]}}
+            source-entry {:path "gitlab/mr-17.json"
+                          :witness {:witness_id "w-gl-mr-17"
+                                    :kind :change_request
+                                    :provider "gitlab_mr"
+                                    :repo "team/app"
+                                    :number 17}}]
+
+        (testing "custom YAML provider uses fetch_url_template, forwards layered stores, and records etag strictly in fetch-cache.yaml"
+          (let [acq-res (capture-cmd/acquire-source-bytes
+                         "gl-mr-17"
+                         source-entry
+                         {:project-defaults project-defaults
+                          :user-stores {:gitlab ["https://user-gitlab.example.org"]}
+                          :cli-stores {"gitlab" ["https://cli-gitlab.example.org"]}
+                          :capture-cmds {"gitlab_mr" [stub-gitlab]}
+                          :fetch-cache-path cache-file
+                          :fetched-at "2026-04-01T12:00:00Z"})]
+            (is (result/ok? acq-res) (pr-str (:errors acq-res)))
+            (let [req (json/parse-string (slurp req-dump) true)
+                  cache-res (shell-proc/read-fetch-cache cache-file)]
+              (is (= "gitlab_mr" (:provider req)))
+              (is (= "https://gitlab.example.org/team/app/-/merge_requests/17" (:url req)))
+              (is (= ["https://cli-gitlab.example.org"
+                      "https://user-gitlab.example.org"
+                      "https://project-gitlab.example.org"]
+                     (get-in req [:stores :gitlab])))
+              (is (result/ok? cache-res))
+              (is (= {:etag "\"gl-etag-1\""
+                      :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"
+                      :fetched_at "2026-04-01T12:00:00Z"}
+                     (get-in cache-res [:value :entries "https://gitlab.example.org/team/app/-/merge_requests/17"]))))))
+
+        (testing "capture-url! never writes etag or last_modified onto committed witness"
+          (let [cap-res (capture-cmd/capture-url!
+                         "https://gitlab.example.org/team/app/-/merge_requests/17"
+                         out-dir
+                         {:project-defaults project-defaults
+                          :capture-cmds {"gitlab_mr" [stub-gitlab]}
+                          :fetch-cache-path cache-file
+                          :fetched-at "2026-04-01T13:00:00Z"})]
+            (is (result/ok? cap-res) (pr-str (:errors cap-res)))
+            (let [w (get-in cap-res [:value :source_entry :witness])]
+              (is (not (contains? w :etag)))
+              (is (not (contains? w :last_modified)))
+              (is (result/ok? (schema/validate :citena/SourceEntry (get-in cap-res [:value :source_entry])))))))
+
+        (testing "fetch-cache round-trips cleanly and offline api/verify performs zero cache reads"
+          (let [wr (shell-proc/write-fetch-cache!
+                    cache-file
+                    {:entries {"https://example.org/doc" {:etag "\"v2\""
+                                                          :last_modified "Wed, 02 Apr 2026 00:00:00 GMT"
+                                                          :fetched_at "2026-04-02T00:00:00Z"}}})
+                rd (shell-proc/read-fetch-cache cache-file)
+                cache-reads (atom 0)]
+            (is (result/ok? wr))
+            (is (result/ok? rd))
+            (is (= "\"v2\"" (get-in rd [:value :entries "https://example.org/doc" :etag])))
+            (with-redefs [shell-proc/read-fetch-cache (fn [& _]
+                                                        (swap! cache-reads inc)
+                                                        (throw (ex-info "Offline verify must not read fetch cache" {})))]
+              (let [v-res (api/verify
+                           {:sources {:schema_version 1
+                                      :sources {"src-web" {:path "web/doc.md"
+                                                           :snapshot {:sha256 (hash/sha256-bytes (.getBytes "hello\n" StandardCharsets/UTF_8))}
+                                                           :witness {:witness_id "w-web"
+                                                                     :kind :web_doc
+                                                                     :url "https://example.org/doc"}}}}
+                            :citations {:schema_version 1
+                                        :citations [{:source_id "src-web" :mode :cite}]}}
+                           {:source-store {"src-web" {"web/doc.md" "hello\n"}}})]
+                (is (result/ok? v-res) (pr-str (:errors v-res)))
+                (is (true? (get-in v-res [:value :passed])))
+                (is (zero? @cache-reads)))))))
       (finally
         (delete-tree! tmp)))))

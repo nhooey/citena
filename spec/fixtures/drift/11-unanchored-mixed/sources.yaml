@@ -3,7 +3,7 @@ sources:
   git-guide:
     witness:
       witness_id: w-git
-      kind: git_file
+      kind: vcs_file
       repo: https://example.org/org/guide.git
       rev: 0123456789abcdef
       path: docs/guide.md

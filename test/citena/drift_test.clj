@@ -139,7 +139,7 @@
         span {:exact "val = 1" :match_mode :raw_markdown}
         hashes (pin-anchor toml nil span)
         sources {"src-toml" {:witness {:witness_id "w-git"
-                                       :kind :git_file
+                                       :kind :vcs_file
                                        :repo "https://example.org/r.git"
                                        :rev "abcdef1234567"
                                        :path "cfg.toml"}
@@ -406,7 +406,7 @@
                                       :kind :bibliographic
                                       :title "Design Handbook"}}
                  "src-git" {:witness {:witness_id "w-git"
-                                      :kind :git_file
+                                      :kind :vcs_file
                                       :repo "https://example.org/repo.git"
                                       :rev "0123456789abcdef"
                                       :path "docs/guide.md"}}
@@ -483,9 +483,7 @@
                                  :snapshot {:sha256 base-sha}
                                  :witness {:witness_id "w-web-1"
                                            :kind :web_doc
-                                           :url "https://example.org/guide"
-                                           :etag "\"v1\""
-                                           :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"}}
+                                           :url "https://example.org/guide"}}
                  "web-snap-only" {:path "snapshots/guide.md"
                                   :snapshot {:sha256 base-sha}
                                   :witness {:witness_id "w-web-2"
@@ -1281,7 +1279,7 @@
                  "static-doc" {:path "guide.md"
                                :profile "static-file"
                                :witness {:witness_id "w-stat"
-                                         :kind :git_file
+                                         :kind :vcs_file
                                          :repo "https://example.org/r.git"
                                          :rev "0123456789abcdef"
                                          :path "guide.md"}}}
@@ -1460,7 +1458,7 @@
         base-sources {"src-probe" {:path "scripts/probe.clj"
                                    :snapshot {:sha256 probe-v1-sha}
                                    :witness {:witness_id "w-probe"
-                                             :kind :git_file
+                                             :kind :vcs_file
                                              :repo "https://example.org/repo.git"
                                              :rev "0123456789abcdef"
                                              :path "scripts/probe.clj"}}

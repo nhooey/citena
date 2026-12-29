@@ -8,6 +8,7 @@
    [citena.dag :as dag]
    [citena.graph.query :as query]
    [citena.policy :as policy]
+   [citena.provider :as provider]
    [citena.result :as result]
    [citena.schema :as schema]
    [clojure.set :as set]
@@ -295,33 +296,44 @@
                     (concat schema-errs key-err))))
         (sort (keys works))))
 
-(def ^:private code-ref-allowed-witness-kinds
-  #{:git_file})
+(defn- resolve-providers-map
+  [graph opts]
+  (let [merged-providers (merge (:providers graph) (:providers opts))
+        res (provider/resolve-providers
+             (cond-> {}
+               (seq (:user-providers opts)) (assoc :user-providers (:user-providers opts))
+               (seq merged-providers) (assoc :providers merged-providers)))]
+    (if (result/ok? res)
+      (:value res)
+      (provider/shipped-provider-descriptors))))
 
 (defn- validate-code-ref
-  [sources witness base-path]
+  [sources witness providers-map base-path]
   (if-let [code-ref (:code_ref witness)]
     (let [target-id (:source_id code-ref)
           target-entry (get sources target-id)
-          target-kind (get-in target-entry [:witness :kind])]
+          target-witness (:witness target-entry)
+          target-kind (:kind target-witness)]
       (cond
         (nil? target-entry)
         [(result/error :graph/dangling-code-ref
                        (str "code_ref references unknown source_id: " target-id)
                        (conj base-path :code_ref :source_id))]
 
-        (not (contains? code-ref-allowed-witness-kinds target-kind))
+        (not (provider/code-ref-target? target-witness providers-map))
         [(result/error :graph/invalid-code-ref-target
                        (str "code_ref target source " target-id
-                            " must have witness kind git_file (got "
-                            (if target-kind (name target-kind) "nil") ")")
+                            " must reference a code_ref_target provider/witness (got "
+                            (or (provider/provider-id-for-witness target-witness)
+                                (if target-kind (name target-kind) "nil"))
+                            ")")
                        (conj base-path :code_ref :source_id))]
 
         :else []))
     []))
 
 (defn- validate-sources
-  [works sources all-profiles max-ignore-span-chars]
+  [works sources all-profiles max-ignore-span-chars providers-map]
   (into []
         (mapcat (fn [source-id]
                   (let [entry (get sources source-id)
@@ -333,7 +345,7 @@
                                                   (str "Witness references unknown work_id: " wid)
                                                   [:sources source-id :witness :work_id])])
                         code-ref-errs (when (empty? schema-errs)
-                                        (validate-code-ref sources (:witness entry)
+                                        (validate-code-ref sources (:witness entry) providers-map
                                                            [:sources source-id :witness]))
                         profile-name (:profile entry)
                         profile-err (when (and (string? profile-name)
@@ -350,7 +362,7 @@
         (sort (keys sources))))
 
 (defn- validate-top-witnesses
-  [works sources top-witnesses]
+  [works sources top-witnesses providers-map]
   (into []
         (mapcat (fn [witness-id]
                   (let [w (get top-witnesses witness-id)
@@ -362,7 +374,7 @@
                                                   (str "Witness references unknown work_id: " wid)
                                                   [:witnesses witness-id :work_id])])
                         code-ref-errs (when (empty? schema-errs)
-                                        (validate-code-ref sources w [:witnesses witness-id]))]
+                                        (validate-code-ref sources w providers-map [:witnesses witness-id]))]
                     (concat schema-errs work-err code-ref-errs))))
         (sort (keys top-witnesses))))
 
@@ -524,12 +536,13 @@
   node on success."
   ([graph]
    (validate-graph graph {}))
-  ([graph {:keys [strict?] :or {strict? true}}]
+  ([graph {:keys [strict?] :or {strict? true} :as opts}]
    (if-not (map? graph)
      (result/err :graph/invalid-input "Provenance graph must be a map")
      (let [{:keys [works profiles base-profiles max-ignore-span-chars all-profiles sources top-witnesses witnesses witness-errors nodes]
             :as idx-map}
            (index-graph graph)
+           providers-map (resolve-providers-map graph opts)
            shape-errs (keep (fn [[field code msg]]
                               (when (and (contains? graph field) (not (map? (get graph field))))
                                 (result/error code msg [field])))
@@ -538,8 +551,8 @@
                                                  {:max-ignore-span-chars max-ignore-span-chars})
            profile-errs (if (result/err? profile-res) (:errors profile-res) [])
            work-errs (validate-works works)
-           source-errs (validate-sources works sources all-profiles max-ignore-span-chars)
-           top-witness-errs (validate-top-witnesses works sources top-witnesses)
+           source-errs (validate-sources works sources all-profiles max-ignore-span-chars providers-map)
+           top-witness-errs (validate-top-witnesses works sources top-witnesses providers-map)
            node-outcomes (reduce (fn [acc node-id]
                                    (let [{:keys [errors resolved]} (validate-node idx-map strict? node-id)]
                                      (-> acc

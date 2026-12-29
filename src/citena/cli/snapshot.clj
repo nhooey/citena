@@ -25,11 +25,12 @@
     (if (or (nil? url) (string/blank? url))
       (result/err :cli/missing-url "snapshot capture requires a <url> argument" [:url])
       (result/let-ok [proj-defaults (cli-common/read-project-defaults-for-cli working-dir opts)
-                      {:keys [user-routes user-providers user-config-path]}
+                      {:keys [user-routes user-providers user-stores user-config-path]}
                       (cli-common/read-user-routes-and-providers-for-cli opts)
                       cli-cap-pairs (result/collect
                                      (map capture-cmd/parse-cli-capture-cmd-spec
-                                          (or (:capture-cmd opts) [])))]
+                                          (or (:capture-cmd opts) [])))
+                      cli-stores (cli-common/parse-cli-stores opts)]
         (capture-cmd/capture-url!
          url
          (:out opts)
@@ -40,6 +41,8 @@
                             :project-defaults proj-defaults
                             :user-routes user-routes
                             :user-providers user-providers
+                            :user-stores user-stores
+                            :cli-stores (when (seq cli-stores) cli-stores)
                             :user-config-path user-config-path))))))
 
 (defn handle-snapshot-capture
@@ -104,11 +107,12 @@
                                    (str "Unknown source_id: " sid)
                                    [:source_id]))
                    snaps-root (resolve-snapshots-root-dir project-dir raw-project)
-                   {:keys [user-routes user-providers user-config-path]}
+                   {:keys [user-routes user-providers user-stores user-config-path]}
                    (cli-common/read-user-routes-and-providers-for-cli opts)
                    cli-cap-pairs (result/collect
                                   (map capture-cmd/parse-cli-capture-cmd-spec
-                                       (or (:capture-cmd opts) [])))]
+                                       (or (:capture-cmd opts) [])))
+                   cli-stores (cli-common/parse-cli-stores opts)]
      (cli-common/with-cli-parsers opts (:defaults raw-project)
        (fn [workers]
          (capture-cmd/fetch-source!
@@ -121,6 +125,8 @@
                              :project-defaults (:defaults raw-project)
                              :user-routes user-routes
                              :user-providers user-providers
+                             :user-stores user-stores
+                             :cli-stores (when (seq cli-stores) cli-stores)
                              :user-config-path user-config-path
                              :parsers workers)))))
    (fn [res]
@@ -136,11 +142,12 @@
    (result/let-ok [{:keys [project raw-project project-dir source-store]}
                    (cli-common/load-project-for-cli working-dir opts false)
                    snaps-root (resolve-snapshots-root-dir project-dir raw-project)
-                   {:keys [user-routes user-providers user-config-path]}
+                   {:keys [user-routes user-providers user-stores user-config-path]}
                    (cli-common/read-user-routes-and-providers-for-cli opts)
                    cli-cap-pairs (result/collect
                                   (map capture-cmd/parse-cli-capture-cmd-spec
                                        (or (:capture-cmd opts) [])))
+                   cli-stores (cli-common/parse-cli-stores opts)
                    :let [sources-map (:sources project)
                          requested-sid (:source-id opts)
                          target-ids (if (some? requested-sid)
@@ -162,6 +169,8 @@
                                            :project-defaults (:defaults raw-project)
                                            :user-routes user-routes
                                            :user-providers user-providers
+                                           :user-stores user-stores
+                                           :cli-stores (when (seq cli-stores) cli-stores)
                                            :user-config-path user-config-path
                                            :parsers workers)
                force? (boolean (:force opts))

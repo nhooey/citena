@@ -12,6 +12,32 @@ routes:
       repo: https://github.com/{owner}/{repo}.git
       ref: "{ref}"
       path: "{path}"
+  github-issue-comment:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/issues/{number}
+    fragment: "issuecomment-{comment_id}"
+    provider: github_issue_comment
+    witness_kind: discussion
+    layer: shipped
+    target:
+      repo: "{owner}/{repo}"
+      number: "{number}"
+      comment_id: "{comment_id}"
+  gitlab-mr-note:
+    schemes:
+      - https
+    host: gitlab.example.org
+    path: /{group}/{project}/-/merge_requests/{number}
+    fragment: "note_{comment_id}"
+    provider: gitlab_mr_note
+    witness_kind: change_request
+    layer: user
+    target:
+      repo: "{group}/{project}"
+      number: "{number}"
+      comment_id: "{comment_id}"
   vendor-docs:
     schemes:
       - https

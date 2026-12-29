@@ -298,7 +298,7 @@
               "drift-report.schema.json" "ir.schema.json" "ledger.schema.json"
               "policy.schema.json" "provenance.schema.json" "routes.schema.json"
               "snapshot-check.schema.json" "sources.schema.json"
-              "verify-report.schema.json" "watch.schema.json"]
+              "thread-snapshot.schema.json" "verify-report.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -317,7 +317,8 @@
                               "citena.ReleaseRange" "citena.ObservationEntry"
                               "citena.OutputScope" "citena.ColumnsOutputScope"
                               "citena.JsonPointerContainer" "citena.BorderSectionOutputScope"
-                              "citena.AnchorHashes" "citena.VerifyReport"]]
+                              "citena.AnchorHashes" "citena.ThreadComment"
+                              "citena.ThreadSnapshot" "citena.VerifyReport"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
@@ -325,7 +326,7 @@
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
       (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
                     "provenance" "routes" "snapshot-check" "sources"
-                    "verify-report" "watch"]]
+                    "thread-snapshot" "verify-report" "watch"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (yaml-fixture->json (str base ".valid.yaml"))
               invalid-str (yaml-fixture->json (str base ".invalid.yaml"))]
@@ -342,6 +343,22 @@
         (is (empty? (validate-draft-2020-12
                      config-schema-str
                      (json/generate-string (:value parsed)))))))
+
+    (testing "validates shipped resources/citena/routes.yaml and extra negative fragment/thread-snapshot fixtures"
+      (let [routes-raw (slurp (io/resource "citena/routes.yaml") :encoding "UTF-8")
+            parsed-routes (yaml/parse-string routes-raw)
+            routes-schema-str (get exported "routes.schema.json")
+            ts-schema-str (get exported "thread-snapshot.schema.json")]
+        (is (result/ok? parsed-routes))
+        (is (empty? (validate-draft-2020-12
+                     routes-schema-str
+                     (json/generate-string (:value parsed-routes)))))
+        (is (seq (validate-draft-2020-12
+                  routes-schema-str
+                  (yaml-fixture->json "routes.invalid-fragment.yaml"))))
+        (is (seq (validate-draft-2020-12
+                  ts-schema-str
+                  (yaml-fixture->json "thread-snapshot.invalid-volatile-fields.yaml"))))))
 
     (testing "enforces AnchorHashes dependentRequired in exported Draft 2020-12 schemas"
       (let [citations-schema-str (get exported "citations.schema.json")

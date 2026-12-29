@@ -1,0 +1,6 @@
+body: Missing required state and comments fields
+comments:
+  - id: ""
+    author: ""
+    created_at: not-a-timestamp
+    body: Invalid comment

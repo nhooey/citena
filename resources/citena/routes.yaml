@@ -37,6 +37,19 @@ routes:
       repo: "{owner}/{repo}"
       number: "{number}"
     description: GitHub issue URL projected to canonical discussion
+  github-issue-comment:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/issues/{number}
+    fragment: "issuecomment-{comment_id}"
+    provider: github_issue_comment
+    witness_kind: discussion
+    target:
+      repo: "{owner}/{repo}"
+      number: "{number}"
+      comment_id: "{comment_id}"
+    description: GitHub issue comment URL projected to canonical discussion
   github-pr:
     schemes:
       - https
@@ -48,6 +61,19 @@ routes:
       repo: "{owner}/{repo}"
       number: "{number}"
     description: GitHub pull request URL projected to canonical change_request
+  github-pr-comment:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/pull/{number}
+    fragment: "issuecomment-{comment_id}"
+    provider: github_pr_comment
+    witness_kind: change_request
+    target:
+      repo: "{owner}/{repo}"
+      number: "{number}"
+      comment_id: "{comment_id}"
+    description: GitHub pull request comment URL projected to canonical change_request
   github-ci-run:
     schemes:
       - https

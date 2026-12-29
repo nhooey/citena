@@ -256,4 +256,107 @@
                                                             :path "/{owner}/{repo}/blob/{ref}/{*path}"
                                                             :provider "git_file"
                                                             :witness_kind :vcs_file
-                                                            :layer :shipped}}}))))
+                                                            :layer :shipped}
+                                             "github-issue-comment" {:schemes [:https]
+                                                                     :host "github.com"
+                                                                     :path "/{owner}/{repo}/issues/{number}"
+                                                                     :fragment "issuecomment-{comment_id}"
+                                                                     :provider "github_issue_comment"
+                                                                     :witness_kind :discussion
+                                                                     :layer :shipped}}}))))
+
+(deftest fragment-routing-and-specificity-test
+  (testing "shipped GitHub #issuecomment-<id> routes rank above bare github-issue and github-pr routes"
+    (let [issue-comment (api/route-url "https://github.com/org/repo/issues/42#issuecomment-1001")
+          pr-comment (api/route-url "https://github.com/org/repo/pull/99#issuecomment-2002")
+          bare-issue (api/route-url "https://github.com/org/repo/issues/42")
+          other-frag (api/route-url "https://github.com/org/repo/issues/42#event-999")]
+      (is (result/ok? issue-comment))
+      (is (= "github-issue-comment" (get-in issue-comment [:value :route_id])))
+      (is (= "github_issue_comment" (get-in issue-comment [:value :provider])))
+      (is (= :discussion (get-in issue-comment [:value :witness_kind])))
+      (is (= {"repo" "org/repo" "number" "42" "comment_id" "1001"}
+             (get-in issue-comment [:value :target])))
+      (is (= "https://github.com/org/repo/issues/42#issuecomment-1001"
+             (get-in issue-comment [:value :presentation_url])))
+
+      (is (result/ok? pr-comment))
+      (is (= "github-pr-comment" (get-in pr-comment [:value :route_id])))
+      (is (= "github_pr_comment" (get-in pr-comment [:value :provider])))
+      (is (= :change_request (get-in pr-comment [:value :witness_kind])))
+      (is (= {"repo" "org/repo" "number" "99" "comment_id" "2002"}
+             (get-in pr-comment [:value :target])))
+
+      (is (result/ok? bare-issue))
+      (is (= "github-issue" (get-in bare-issue [:value :route_id])))
+      (is (result/ok? other-frag))
+      (is (= "github-issue" (get-in other-frag [:value :route_id])))))
+
+  (testing "custom YAML GitLab #note_<id> route matches with higher specificity than bare GitLab MR route"
+    (let [gl-routes {:gitlab-mr {:schemes [:https]
+                                 :host "gitlab.example.org"
+                                 :path "/{group}/{project}/-/merge_requests/{number}"
+                                 :provider "gitlab_mr"
+                                 :witness_kind :change_request
+                                 :target {:repo "{group}/{project}"
+                                          :number "{number}"}}
+                     :gitlab-mr-note {:schemes [:https]
+                                      :host "gitlab.example.org"
+                                      :path "/{group}/{project}/-/merge_requests/{number}"
+                                      :fragment "note_{comment_id}"
+                                      :provider "gitlab_mr_note"
+                                      :witness_kind :change_request
+                                      :target {:repo "{group}/{project}"
+                                               :number "{number}"
+                                               :comment_id "{comment_id}"}}}
+          note-res (api/route-url "https://gitlab.example.org/team/app/-/merge_requests/17#note_5544"
+                                  {:user-routes gl-routes})
+          bare-res (api/route-url "https://gitlab.example.org/team/app/-/merge_requests/17"
+                                  {:user-routes gl-routes})]
+      (is (result/ok? note-res))
+      (is (= "gitlab-mr-note" (get-in note-res [:value :route_id])))
+      (is (= "gitlab_mr_note" (get-in note-res [:value :provider])))
+      (is (= {"repo" "team/app" "number" "17" "comment_id" "5544"}
+             (get-in note-res [:value :target])))
+      (is (result/ok? bare-res))
+      (is (= "gitlab-mr" (get-in bare-res [:value :route_id])))))
+
+  (testing "rejects malformed, traversal, percent-smuggled, and control-char URL fragments fail-closed"
+    (doseq [bad-url ["https://github.com/org/repo/issues/42#issuecomment-1%2F2"
+                     "https://github.com/org/repo/issues/42#issuecomment-1%5C2"
+                     "https://github.com/org/repo/issues/42#../secret"
+                     "https://github.com/org/repo/issues/42#%2E%2E"
+                     "https://github.com/org/repo/issues/42#%2e"]]
+      (let [res (api/route-url bad-url)]
+        (is (result/err? res) (str "Expected failure for " bad-url))
+        (is (= :routes/path-traversal (-> res :errors first :code))
+            (str "Expected :routes/path-traversal for " bad-url))))
+
+    (doseq [bad-url ["https://github.com/org/repo/issues/42#issuecomment-%00"
+                     "https://github.com/org/repo/issues/42#issuecomment-%0a"
+                     "https://github.com/org/repo/issues/42#issuecomment-%ZZ"
+                     "https://github.com/org/repo/issues/42#issuecomment-%2"]]
+      (let [res (api/route-url bad-url)]
+        (is (result/err? res) (str "Expected failure for " bad-url)))))
+
+  (testing "rejects duplicate vars across path/fragment, adjacent fragment vars, and invalid fragment templates"
+    (let [dup-frag (routes/compile-route-rule "dup" {:host "github.com"
+                                                     :path "/{owner}/{repo}/issues/{id}"
+                                                     :fragment "issuecomment-{id}"
+                                                     :provider "github_issue_comment"})
+          adj-frag (routes/compile-route-rule "adj" {:host "github.com"
+                                                     :path "/{owner}/{repo}/issues/{number}"
+                                                     :fragment "{a}{b}"
+                                                     :provider "github_issue_comment"})
+          hash-frag (routes/compile-route-rule "hash" {:host "github.com"
+                                                       :path "/{owner}/{repo}/issues/{number}"
+                                                       :fragment "#issuecomment-{comment_id}"
+                                                       :provider "github_issue_comment"})
+          slash-frag (routes/compile-route-rule "slash" {:host "github.com"
+                                                         :path "/{owner}/{repo}/issues/{number}"
+                                                         :fragment "a/b-{comment_id}"
+                                                         :provider "github_issue_comment"})]
+      (is (= :routes/duplicate-variable (-> dup-frag :errors first :code)))
+      (is (= :routes/malformed-template (-> adj-frag :errors first :code)))
+      (is (= :routes/malformed-template (-> hash-frag :errors first :code)))
+      (is (= :routes/malformed-template (-> slash-frag :errors first :code))))))

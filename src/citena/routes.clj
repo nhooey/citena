@@ -2,9 +2,13 @@
   "Strictly pure, regex-free RFC 6570-style URL-pattern route table compiler,
   matcher, target expander, and privacy redactor built over `java.net.URI`.
 
-  Security invariant: `URI/.getRawPath()` is split on `/` *before* strict UTF-8
-  percent-decoding of each segment so `%2F`/`%5C` cannot smuggle path
-  separators and `%2E%2E`/`..`/`.` traversal is rejected fail-closed."
+  Security invariants:
+  - `URI/.getRawPath()` is split on `/` *before* strict UTF-8 percent-decoding
+    of each segment so `%2F`/`%5C` cannot smuggle path separators and
+    `%2E%2E`/`..`/`.` traversal is rejected fail-closed.
+  - `URI/.getRawFragment()` is strictly UTF-8 percent-decoded, rejecting
+    malformed `%` escapes, NUL/control bytes, `%2F`/`%5C` separators, and
+    `.`/`..` traversal fail-closed."
   (:require
    [citena.defaults :as defaults]
    [citena.privacy :as privacy]
@@ -229,8 +233,10 @@
                             (conj base-path :query k-str)))))
           (sort-by (comp str key) query-map)))))
 
-(defn- parse-target-template
-  [^String tpl known-vars path]
+(defn- parse-brace-tokens
+  "Parses a template string containing `{var}` placeholders into a vector of
+  `{:kind :literal :value s}` and `{:kind :var :var name}` tokens without regex."
+  [^String tpl label path]
   (let [n (.length tpl)]
     (loop [i 0
            tokens []]
@@ -240,7 +246,7 @@
           (cond
             (and (not (neg? close)) (or (neg? open) (< close open)))
             (result/err :routes/malformed-template
-                        (str "Unmatched '}' in target template: " (pr-str tpl))
+                        (str "Unmatched '}' in " label ": " (pr-str tpl))
                         path)
 
             (neg? open)
@@ -250,25 +256,73 @@
             (let [end-brace (.indexOf tpl (int \}) (inc open))]
               (if (neg? end-brace)
                 (result/err :routes/malformed-template
-                            (str "Unclosed '{' in target template: " (pr-str tpl))
+                            (str "Unclosed '{' in " label ": " (pr-str tpl))
                             path)
                 (let [vname (subs tpl (inc open) end-brace)
                       before (when (> open i) {:kind :literal :value (subs tpl i open)})
                       tokens' (if before (conj tokens before) tokens)]
-                  (cond
-                    (not (valid-var-name? vname))
+                  (if-not (valid-var-name? vname)
                     (result/err :routes/malformed-template
-                                (str "Invalid placeholder name in target template: " (pr-str tpl))
+                                (str "Invalid placeholder name in " label ": " (pr-str tpl))
                                 path)
-
-                    (not (contains? known-vars vname))
-                    (result/err :routes/unknown-template-var
-                                (str "Target template references uncaptured variable '{" vname "}'")
-                                path)
-
-                    :else
                     (recur (inc end-brace) (conj tokens' {:kind :var :var vname}))))))))
         (result/ok tokens)))))
+
+(defn- has-control-char?
+  [^String s]
+  (let [n (.length s)]
+    (loop [i 0]
+      (if (< i n)
+        (let [cp (int (.charAt s i))]
+          (if (or (< cp 0x20) (== cp 0x7F))
+            true
+            (recur (inc i))))
+        false))))
+
+(defn- parse-fragment-template
+  [raw-fragment base-path]
+  (if (nil? raw-fragment)
+    (result/ok nil)
+    (let [frag-path (conj base-path :fragment)]
+      (cond
+        (not (and (string? raw-fragment) (pos? (.length ^String raw-fragment))))
+        (result/err :routes/malformed-template
+                    "Route fragment template must be a non-empty string"
+                    frag-path)
+
+        (or (not (neg? (.indexOf ^String raw-fragment (int \#))))
+            (not (neg? (.indexOf ^String raw-fragment (int \/))))
+            (not (neg? (.indexOf ^String raw-fragment (int \\))))
+            (has-control-char? raw-fragment))
+        (result/err :routes/malformed-template
+                    (str "Route fragment template contains forbidden characters: " (pr-str raw-fragment))
+                    frag-path)
+
+        :else
+        (result/bind
+         (parse-brace-tokens raw-fragment "fragment template" frag-path)
+         (fn [tokens]
+           (if (some (fn [[a b]] (and (= :var (:kind a)) (= :var (:kind b))))
+                     (partition 2 1 tokens))
+             (result/err :routes/malformed-template
+                         (str "Adjacent capture variables in fragment template must be separated by literal text: "
+                              (pr-str raw-fragment))
+                         frag-path)
+             (result/ok tokens))))))))
+
+(defn- parse-target-template
+  [^String tpl known-vars path]
+  (result/bind
+   (parse-brace-tokens tpl "target template" path)
+   (fn [tokens]
+     (if-let [unknown (some (fn [{:keys [kind var]}]
+                              (when (and (= :var kind) (not (contains? known-vars var)))
+                                var))
+                            tokens)]
+       (result/err :routes/unknown-template-var
+                   (str "Target template references uncaptured variable '{" unknown "}'")
+                   path)
+       (result/ok tokens)))))
 
 (defn- compile-targets
   [target-map known-vars base-path]
@@ -286,9 +340,10 @@
             (sort-by str (keys target-map)))))
 
 (defn- check-duplicate-vars
-  [segments query-bindings base-path]
+  [segments query-bindings fragment-tokens base-path]
   (let [all-vars (concat (keep :var segments)
-                         (keep :var query-bindings))]
+                         (keep :var query-bindings)
+                         (keep :var fragment-tokens))]
     (loop [remaining all-vars
            seen #{}]
       (if-let [v (first remaining)]
@@ -300,7 +355,7 @@
         (result/ok seen)))))
 
 (defn- specificity-tuple
-  [route-id layer host-spec segments]
+  [route-id layer host-spec segments fragment-tokens]
   (let [layer-rank (get layer->rank (or layer :shipped) 2)
         host-rank (get host-kind->rank (:kind host-spec) 2)
         neg-suffix-len (if (= :suffix (:kind host-spec))
@@ -308,8 +363,13 @@
                          0)
         literal-prefix (count (take-while #(= :literal (:kind %)) segments))
         wildcard-count (count (filter #(not= :literal (:kind %)) segments))
-        has-multi? (if (some #(= :multi (:kind %)) segments) 1 0)]
-    [layer-rank host-rank neg-suffix-len (- literal-prefix) wildcard-count has-multi? route-id]))
+        has-multi? (if (some #(= :multi (:kind %)) segments) 1 0)
+        fragment-rank (if (seq fragment-tokens) 0 1)
+        neg-fragment-lit-len (- (reduce + 0 (map (comp count :value)
+                                                 (filter #(= :literal (:kind %)) fragment-tokens))))
+        fragment-var-count (count (filter #(= :var (:kind %)) fragment-tokens))]
+    [layer-rank host-rank neg-suffix-len (- literal-prefix) wildcard-count has-multi?
+     fragment-rank neg-fragment-lit-len fragment-var-count route-id]))
 
 (defn compile-route-rule
   "Validates and compiles a single route rule map under `route-id`."
@@ -321,7 +381,8 @@
                     host-spec (parse-host-template (:host rule) base-path)
                     segments (parse-path-template (:path rule) base-path)
                     query-bindings (parse-query-bindings (:query rule) base-path)
-                    captured-vars (check-duplicate-vars segments query-bindings base-path)
+                    fragment-tokens (parse-fragment-template (:fragment rule) base-path)
+                    captured-vars (check-duplicate-vars segments query-bindings fragment-tokens base-path)
                     targets (compile-targets (:target rule)
                                              (into builtin-template-vars captured-vars)
                                              base-path)]
@@ -333,11 +394,12 @@
                     :host-spec host-spec
                     :segments segments
                     :query-bindings query-bindings
+                    :fragment-tokens fragment-tokens
                     :provider (:provider rule)
                     :witness_kind (:witness_kind rule)
                     :targets targets
                     :private (boolean (:private rule))
-                    :specificity (specificity-tuple rid layer host-spec segments)})))))
+                    :specificity (specificity-tuple rid layer host-spec segments fragment-tokens)})))))
 
 (defn compile-route-table
   "Validates and compiles a route table map (`{:routes {id rule}}` or direct
@@ -402,10 +464,38 @@
             (result/ok {})
             (split-char raw-query \&))))
 
+(defn- parse-raw-fragment
+  [^String raw-fragment]
+  (if (nil? raw-fragment)
+    (result/ok nil)
+    (result/bind
+     (percent-decode-utf8 raw-fragment [:url :fragment])
+     (fn [^String decoded]
+       (cond
+         (or (not (neg? (.indexOf decoded (int \/))))
+             (not (neg? (.indexOf decoded (int \\)))))
+         (result/err :routes/path-traversal
+                     (str "Path separator is forbidden in URL fragment: " (pr-str raw-fragment))
+                     [:url :fragment])
+
+         (or (= ".." decoded) (= "." decoded))
+         (result/err :routes/path-traversal
+                     (str "Path traversal token is forbidden in URL fragment: " (pr-str raw-fragment))
+                     [:url :fragment])
+
+         (has-control-char? decoded)
+         (result/err :routes/invalid-url
+                     (str "Control character is forbidden in URL fragment: " (pr-str raw-fragment))
+                     [:url :fragment])
+
+         :else
+         (result/ok decoded))))))
+
 (defn parse-url
   "Parses `url-str` strictly via `java.net.URI`, splitting `URI/.getRawPath()`
-  on `/` *before* UTF-8 percent-decoding each segment and rejecting `%2F`,
-  `%5C`, `..`, `%2E%2E`, `.`, and `%00` fail-closed."
+  on `/` *before* UTF-8 percent-decoding each segment, strictly decoding
+  `URI/.getRawFragment()`, and rejecting `%2F`, `%5C`, `..`, `%2E%2E`, `.`,
+  control bytes, and `%00` fail-closed."
   [url-str]
   (if-not (and (string? url-str) (not (string/blank? url-str)))
     (result/err :routes/invalid-url "URL must be a non-empty string" [:url])
@@ -431,13 +521,16 @@
                            (string/starts-with? trimmed-path "/") (split-char (subs trimmed-path 1) \/)
                            :else (split-char trimmed-path \/))]
             (result/let-ok [segs (result/collect (map decode-and-check-segment raw-segs))
-                            query (parse-raw-query (.getRawQuery uri))]
-              (result/ok {:scheme scheme
-                          :host host
-                          :segments segs
-                          :path (str "/" (string/join "/" segs))
-                          :query query
-                          :presentation_url url-str})))))
+                            query (parse-raw-query (.getRawQuery uri))
+                            fragment (parse-raw-fragment (.getRawFragment uri))]
+              (result/ok (medley/assoc-some
+                          {:scheme scheme
+                           :host host
+                           :segments segs
+                           :path (str "/" (string/join "/" segs))
+                           :query query
+                           :presentation_url url-str}
+                          :fragment fragment))))))
       (catch URISyntaxException ex
         (result/err :routes/invalid-url
                     (str "Malformed URL " (pr-str url-str) ": " (.getMessage ex))
@@ -495,6 +588,41 @@
           params
           query-bindings))
 
+(defn- match-fragment
+  [fragment-tokens ^String url-fragment params]
+  (cond
+    (nil? fragment-tokens)
+    params
+
+    (or (nil? url-fragment) (empty? url-fragment))
+    nil
+
+    :else
+    (let [n-tokens (count fragment-tokens)
+          frag-len (.length url-fragment)]
+      (loop [idx 0
+             pos 0
+             acc params]
+        (if (< idx n-tokens)
+          (let [{:keys [kind value var]} (nth fragment-tokens idx)]
+            (case kind
+              :literal
+              (let [vlen (.length ^String value)]
+                (when (and (<= (+ pos vlen) frag-len)
+                           (.regionMatches url-fragment pos ^String value 0 vlen))
+                  (recur (inc idx) (+ pos vlen) acc)))
+
+              :var
+              (if (= idx (dec n-tokens))
+                (when (< pos frag-len)
+                  (assoc acc var (subs url-fragment pos frag-len)))
+                (let [^String next-lit (:value (nth fragment-tokens (inc idx)))
+                      found (.indexOf url-fragment next-lit (inc pos))]
+                  (when (not (neg? found))
+                    (recur (inc idx) found (assoc acc var (subs url-fragment pos found))))))))
+          (when (= pos frag-len)
+            acc))))))
+
 (defn- expand-target-tokens
   [tokens vars]
   (let [sb (StringBuilder.)]
@@ -503,29 +631,30 @@
     (.toString sb)))
 
 (defn- match-compiled-route
-  [route {:keys [scheme host segments path query presentation_url]}]
+  [route {:keys [scheme host segments path query fragment presentation_url]}]
   (when (and (contains? (:schemes route) scheme)
              (host-matches? (:host-spec route) host))
     (when-let [path-params (match-segments (:segments route) segments)]
-      (when-let [all-params (match-query (:query-bindings route) query path-params)]
-        (let [tpl-vars (merge {"scheme" scheme
-                               "host" host
-                               "path" path
-                               "presentation_url" presentation_url}
-                              all-params)
-              target (reduce-kv (fn [acc k tokens]
-                                  (assoc acc k (expand-target-tokens tokens tpl-vars)))
-                                {}
-                                (:targets route))]
-          (medley/assoc-some
-           {:route_id (:route_id route)
-            :layer (:layer route)
-            :provider (:provider route)
-            :params all-params
-            :presentation_url presentation_url
-            :target target
-            :private (:private route)}
-           :witness_kind (:witness_kind route)))))))
+      (when-let [query-params (match-query (:query-bindings route) query path-params)]
+        (when-let [all-params (match-fragment (:fragment-tokens route) fragment query-params)]
+          (let [tpl-vars (merge {"scheme" scheme
+                                 "host" host
+                                 "path" path
+                                 "presentation_url" presentation_url}
+                                all-params)
+                target (reduce-kv (fn [acc k tokens]
+                                    (assoc acc k (expand-target-tokens tokens tpl-vars)))
+                                  {}
+                                  (:targets route))]
+            (medley/assoc-some
+             {:route_id (:route_id route)
+              :layer (:layer route)
+              :provider (:provider route)
+              :params all-params
+              :presentation_url presentation_url
+              :target target
+              :private (:private route)}
+             :witness_kind (:witness_kind route))))))))
 
 (defn redact-route-match
   "Redacts private route host/path/target details unless `:show-private true`."

@@ -55,7 +55,7 @@
   [:markdown :json :html :cli])
 
 (def provider-projection-kind-values
-  [:raw :json_pointer :html_element :heading_section :output_scope])
+  [:raw :json_pointer :html_element :heading_section :output_scope :thread_snapshot])
 
 (def attestation-tier-values
   [:ci_signed :ci_logged :local_reproducible :local_claimed])
@@ -158,6 +158,7 @@
    [:host non-empty-string]
    [:path non-empty-string]
    [:query {:optional true} [:map-of map-key non-empty-string]]
+   [:fragment {:optional true} non-empty-string]
    [:provider non-empty-string]
    [:witness_kind {:optional true} witness-kind]
    [:target {:optional true} [:map-of map-key :string]]

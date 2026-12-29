@@ -13,6 +13,7 @@
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
+   [citena.provider :as provider]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.source-cache :as source-cache]
@@ -227,17 +228,78 @@
             effective-container (policy/effective-container declared-container source-effective-policy)
             output-scope (:output_scope source-entry)
             has-container? (some? effective-container)
-            has-level2? (or has-container? (some? output-scope))]
-        (if-not has-level2?
+            has-level2? (or has-container? (some? output-scope))
+            thread-snapshot? (boolean (provider/thread-snapshot-provider? source-entry cache-opts))]
+        (cond
+          (and (not has-level2?) thread-snapshot?)
+          (let [ts-opts (assoc cache-opts :projection-mode :thread-snapshot)
+                cand-proj (provider/project-source source-entry candidate-bytes ts-opts)
+                base-proj (when (some? mounted-baseline-bytes)
+                            (provider/project-source source-entry mounted-baseline-bytes ts-opts))
+                base-kernel-sha (cond
+                                  (and (some? base-proj) (result/ok? base-proj))
+                                  (hash/sha256-bytes (:bytes (:value base-proj)))
+
+                                  (and (nil? mounted-baseline-bytes) (some? (:hashes source-entry)))
+                                  (get-in source-entry [:hashes :container_exact_sha256])
+
+                                  :else nil)
+                cand-kernel-sha (when (result/ok? cand-proj)
+                                  (hash/sha256-bytes (:bytes (:value cand-proj))))]
+            (cond
+              (nil? base-kernel-sha)
+              (finish-report :kernel_changed true true true
+                             "No mounted baseline thread snapshot available for kernel comparison"
+                             cache1
+                             :observed-kernel cand-kernel-sha)
+
+              (result/err? cand-proj)
+              (finish-report :kernel_changed true true true
+                             (or (-> cand-proj :errors first :message)
+                                 "Candidate failed canonical thread snapshot normalization")
+                             cache1
+                             :baseline-kernel base-kernel-sha)
+
+              (= base-kernel-sha cand-kernel-sha)
+              (finish-report :outer_churn_only true false
+                             (and (not kernel-only?) (= :report source-outer-churn))
+                             "Outer bytes changed while canonical thread snapshot kernel remained identical"
+                             (source-cache/record-stat cache1 :short_circuited_container)
+                             :baseline-kernel base-kernel-sha
+                             :observed-kernel cand-kernel-sha)
+
+              :else
+              (finish-report :kernel_changed true true true
+                             "Canonical thread snapshot kernel changed"
+                             cache1
+                             :baseline-kernel base-kernel-sha
+                             :observed-kernel cand-kernel-sha)))
+
+          (not has-level2?)
           (finish-report :kernel_changed true true true
                          "Source declares no Level 2 container or output_scope boundary for kernel comparison"
                          cache1)
+
+          :else
           (let [extraction-pol (policy/extraction-policy declared-container source-effective-policy)
                 anchor-spec {:output_scope output-scope :container effective-container}
-                [cache2 cand-l2-res] (source-cache/resolve-container-level
-                                      cache1 source-id target-path candidate-bytes anchor-spec extraction-pol)
-                base-l2-res (extract-baseline-kernel
-                             mounted-baseline-bytes source-id target-path anchor-spec extraction-pol cache-opts)
+                project-for-l2? (provider/should-project-overlay? source-entry cache-opts)
+                cand-proj-res (if project-for-l2?
+                                (provider/project-source source-entry candidate-bytes cache-opts)
+                                (result/ok {:bytes candidate-bytes}))
+                base-proj-res (when (some? mounted-baseline-bytes)
+                                (if project-for-l2?
+                                  (provider/project-source source-entry mounted-baseline-bytes cache-opts)
+                                  (result/ok {:bytes mounted-baseline-bytes})))
+                [cache2 cand-l2-res] (if (result/err? cand-proj-res)
+                                       [cache1 cand-proj-res]
+                                       (source-cache/resolve-container-level
+                                        cache1 source-id target-path (:bytes (:value cand-proj-res))
+                                        anchor-spec extraction-pol))
+                base-l2-res (when (and (some? base-proj-res) (result/ok? base-proj-res))
+                              (extract-baseline-kernel
+                               (:bytes (:value base-proj-res)) source-id target-path
+                               anchor-spec extraction-pol cache-opts))
                 base-kernel-sha (cond
                                   (and (some? base-l2-res) (result/ok? base-l2-res))
                                   (level2-kernel-digest (:value base-l2-res) has-container?)
@@ -374,10 +436,12 @@
                                (result/ok {:target-path nil
                                            :matching same-source-cits}))))
                          :let [snapshot-sha (get-in source-entry [:snapshot :sha256])
-                               cache-opts {:parsers parsers
-                                           :max-file-bytes max-file-bytes
-                                           :max-ast-nodes max-ast-nodes
-                                           :max-ignore-span-chars max-ignore-span-chars}
+                               provider-opts (select-keys opts [:providers :user-providers :project-providers :source-providers])
+                               cache-opts (merge {:parsers parsers
+                                                  :max-file-bytes max-file-bytes
+                                                  :max-ast-nodes max-ast-nodes
+                                                  :max-ignore-span-chars max-ignore-span-chars}
+                                                 provider-opts)
                                mounted-baseline-bytes (load-mounted-baseline-bytes
                                                        source-store source-id target-path source-entry max-file-bytes)
                                cand-store (fn [{sid :source-id p :path}]
@@ -410,18 +474,19 @@
                                                             matching))]
                                (let [drift-report (drift/evaluate-drift
                                                    matching
-                                                   {:sources sources-map
-                                                    :all-profiles combined-profiles
-                                                    :profiles profiles
-                                                    :base-profiles base-profiles
-                                                    :source-store cand-store
-                                                    :watch-gaps? false
-                                                    :strict? false
-                                                    :check-mode :layered
-                                                    :no-suppress? false
-                                                    :show-private show-private
-                                                    :max-ignore-span-chars max-ignore-span-chars
-                                                    :parsers parsers})
+                                                   (merge {:sources sources-map
+                                                           :all-profiles combined-profiles
+                                                           :profiles profiles
+                                                           :base-profiles base-profiles
+                                                           :source-store cand-store
+                                                           :watch-gaps? false
+                                                           :strict? false
+                                                           :check-mode :layered
+                                                           :no-suppress? false
+                                                           :show-private show-private
+                                                           :max-ignore-span-chars max-ignore-span-chars
+                                                           :parsers parsers}
+                                                          provider-opts))
                                      raw-items (:results drift-report)]
                                  (if (every? #(= :unanchored (:status %)) raw-items)
                                    (result/ok

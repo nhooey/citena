@@ -1,6 +1,6 @@
 # ADR 0006 — Defer native Rust core rewrite in favor of GraalVM native image and external parser workers
 
-- **Status:** Accepted.
+- **Status:** Accepted (updated: `provenance.yaml` and `synth.lock.yaml` superseded `.json` outputs, and `packages.<system>.default` now selects `citena-graal` with `citena-leyden` fallback).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Keep Clojure as the sole core engine
@@ -10,12 +10,12 @@ Every spreading artifact—YAML 1.2 manifests, `provenance.json`, `synth.lock.js
 
 Empirical `bench-variants` measurements on `aarch64-darwin` (`master` `3ed00fc`) showed that `packages.<system>.citena-graal` already satisfies the `<10 ms`, zero-JRE native CLI goals that motivated the Rust rewrite while preserving warm `nREPL` iteration during development:
 
-| Variant | `--help` (startup) | `verify` net | `build` net | Runtime closure |
-| --- | ---: | ---: | ---: | ---: |
-| `citena-jvm` | `637.7 ms` | `186.6 ms` | `91.3 ms` | `396.8 MiB` |
-| `citena-leyden` | `317.5 ms` | `100.7 ms` | `107.7 ms` | `442.9 MiB` |
-| `citena-custom-jdk` | `718.5 ms` | `154.6 ms` | `82.0 ms` | `70.1 MiB` |
-| `citena-graal` | `8.2 ms` | `31.0 ms` | `14.3 ms` | `47.9 MiB` |
+| Variant             | `--help` (startup) | `verify` net | `build` net | Runtime closure |
+| ------------------- | -----------------: | -----------: | ----------: | --------------: |
+| `citena-jvm`        |         `637.7 ms` |   `186.6 ms` |   `91.3 ms` |     `396.8 MiB` |
+| `citena-leyden`     |         `317.5 ms` |   `100.7 ms` |  `107.7 ms` |     `442.9 MiB` |
+| `citena-custom-jdk` |         `718.5 ms` |   `154.6 ms` |   `82.0 ms` |      `70.1 MiB` |
+| `citena-graal`      |           `8.2 ms` |    `31.0 ms` |   `14.3 ms` |      `47.9 MiB` |
 
 - **Rejected — maintaining a parallel Rust core implementation:** duplicates anchoring, drift, provenance, schema export, and synthesis logic across two languages when `citena-graal` already delivers `8.2 ms` startup (`78×` faster than `citena-jvm`) and a `47.9 MiB` closure (`8.3×` smaller) from a single Clojure codebase.
 

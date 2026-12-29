@@ -15,8 +15,8 @@
 
     dev-systems.url = "github:nix-systems/default";
 
-    clojure-repl-nix = {
-      url = "github:nhooey/clojure-repl-nix";
+    declarative-plans = {
+      url = "github:nhooey/declarative-plans";
       inputs = {
         flake-parts.follows = "dev-flake-parts";
         nixpkgs.follows = "dev-nixpkgs";
@@ -38,9 +38,13 @@
       };
     };
 
-    nix-perf = {
-      url = "github:nhooey/nix-perf";
-      inputs.nixpkgs.follows = "dev-nixpkgs";
+    nix-dev-modules = {
+      url = "github:nhooey/nix-dev-modules";
+      inputs = {
+        flake-parts.follows = "dev-flake-parts";
+        nixpkgs.follows = "dev-nixpkgs";
+        systems.follows = "dev-systems";
+      };
     };
 
     treefmt-nix = {

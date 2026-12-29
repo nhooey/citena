@@ -71,24 +71,13 @@
 
 (defn parse-cli-capture-cmd-spec
   "Parses a CLI `--capture-cmd <provider>=<argv>` string into
-  `[provider-str argv-vec]` wrapped in a `citena.result` envelope."
+  `[provider-str argv-vec]` wrapped in a `citena.result` envelope, honoring
+  shell-style quoting and escapes for paths with spaces."
   [spec]
-  (if-not (and (string? spec) (not (string/blank? spec)))
-    (result/err :capture/invalid-command
-                "Capture command flag must have the form <provider>=<command ...>")
-    (let [eq-idx (.indexOf ^String spec (int \=))]
-      (if (or (neg? eq-idx) (zero? eq-idx) (>= (inc eq-idx) (.length ^String spec)))
-        (result/err :capture/invalid-command
-                    (str "Capture command flag must have the form <provider>=<command ...>, got: " (pr-str spec)))
-        (let [prov-str (string/trim (subs spec 0 eq-idx))
-              cmd-str (string/trim (subs spec (inc eq-idx)))
-              argv (into [] (remove string/blank?) (string/split cmd-str #"\s+"))]
-          (if (string/blank? prov-str)
-            (result/err :capture/invalid-command "Capture command provider must not be blank")
-            (result/map-ok
-             (validate-argv argv)
-             (fn [valid-argv]
-               [prov-str valid-argv]))))))))
+  (shell-proc/parse-kv-command-spec spec {:error-code :capture/invalid-command
+                                          :flag-label "Capture command flag"
+                                          :key-label "Capture command provider"
+                                          :key-placeholder "provider"}))
 
 (defn- normalize-command-entry
   [v]

@@ -2,14 +2,18 @@
   "Internal offline Draft 2020-12 JSON Schema generation and export helpers
   backing `citena.schema`."
   (:require
+   [babashka.fs :as bfs]
    [cheshire.core :as json]
    [citena.defaults :as defaults]
-   [clojure.java.io :as io]
    [clojure.string :as string]
    [clojure.walk :as walk]
    [malli.core :as m]
    [malli.json-schema :as json-schema]
-   [malli.registry :as mr]))
+   [malli.registry :as mr])
+  (:import
+   (java.io IOException)
+   (java.nio.charset StandardCharsets)
+   (java.nio.file AtomicMoveNotSupportedException CopyOption Files OpenOption Path StandardCopyOption)))
 
 (defn compile-schema
   "Compiles `schema-or-key` against `definitions` combined with Malli's default
@@ -35,41 +39,57 @@
 
 (defn- collect-and-normalize-defs
   [schema-map defs-path]
-  (let [collected (atom {})
-        rewrite (fn rewrite [node]
-                  (cond
-                    (map? node)
-                    (let [nested (merge (get node :$defs)
-                                        (get node :definitions)
-                                        (get node "$defs")
-                                        (get node "definitions"))
-                          _ (when (map? nested)
-                              (doseq [[k v] nested]
-                                (let [dk (ref-key->def-name k)]
-                                  (when-not (contains? @collected dk)
-                                    (swap! collected assoc dk (rewrite v))))))
-                          cleaned (dissoc node :$defs :definitions "$defs" "definitions")]
-                      (reduce-kv (fn [acc k v]
-                                   (let [nk (if (keyword? k) (name k) k)
-                                         nv (cond
-                                              (and (= nk "$ref") (string? v))
-                                              (normalize-ref-string v defs-path)
+  (letfn [(rewrite [node collected]
+            (cond
+              (map? node)
+              (let [nested (merge (get node :$defs)
+                                  (get node :definitions)
+                                  (get node "$defs")
+                                  (get node "definitions"))
+                    collected1 (if (map? nested)
+                                 (reduce-kv (fn [col k v]
+                                              (let [dk (ref-key->def-name k)]
+                                                (if (contains? col dk)
+                                                  col
+                                                  (let [[rv col'] (rewrite v col)]
+                                                    (assoc col' dk rv)))))
+                                            collected
+                                            nested)
+                                 collected)
+                    cleaned (dissoc node :$defs :definitions "$defs" "definitions")]
+                (reduce-kv (fn [[acc col] k v]
+                             (let [nk (if (keyword? k) (name k) k)]
+                               (cond
+                                 (and (= nk "$ref") (string? v))
+                                 [(assoc acc nk (normalize-ref-string v defs-path)) col]
 
-                                              (and (= nk "const") (keyword? v))
-                                              (name v)
+                                 (and (= nk "const") (keyword? v))
+                                 [(assoc acc nk (name v)) col]
 
-                                              :else (rewrite v))]
-                                     (assoc acc nk nv)))
-                                 {}
-                                 cleaned))
+                                 :else
+                                 (let [[rv col'] (rewrite v col)]
+                                   [(assoc acc nk rv) col']))))
+                           [{} collected1]
+                           cleaned))
 
-                    (vector? node) (mapv rewrite node)
-                    (instance? java.util.regex.Pattern node) (.pattern ^java.util.regex.Pattern node)
-                    (keyword? node) (name node)
-                    :else node))
-        root (rewrite schema-map)]
-    (cond-> root
-      (seq @collected) (assoc "$defs" @collected))))
+              (vector? node)
+              (reduce (fn [[acc col] item]
+                        (let [[ri col'] (rewrite item col)]
+                          [(conj acc ri) col']))
+                      [[] collected]
+                      node)
+
+              (instance? java.util.regex.Pattern node)
+              [(.pattern ^java.util.regex.Pattern node) collected]
+
+              (keyword? node)
+              [(name node) collected]
+
+              :else
+              [node collected]))]
+    (let [[root collected] (rewrite schema-map {})]
+      (cond-> root
+        (seq collected) (assoc "$defs" collected)))))
 
 (defn sort-keys-deep
   "Recursively converts every map in `node` to a deterministically sorted map."
@@ -225,13 +245,38 @@
                     (str (json/generate-string schema-doc {:pretty true}) "\n")])))
           pairs)))
 
+(def ^:private atomic-move-opts
+  (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+
+(def ^:private replace-move-opts
+  (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))
+
+(def ^:private empty-open-opts
+  (make-array OpenOption 0))
+
+(defn- write-file-atomic!
+  [^Path target ^String content]
+  (let [parent (bfs/parent target)
+        bs (.getBytes content StandardCharsets/UTF_8)
+        ^Path tmp (bfs/create-temp-file {:dir parent :prefix ".citena-schema-" :suffix ".part"})]
+    (try
+      (Files/write tmp bs empty-open-opts)
+      (try
+        (Files/move tmp target atomic-move-opts)
+        (catch AtomicMoveNotSupportedException _
+          (Files/move tmp target replace-move-opts)))
+      (finally
+        (try
+          (bfs/delete-if-exists tmp)
+          (catch IOException _ nil))))))
+
 (defn write-json-schemas!
-  "Thin effectful shell writing exported Draft 2020-12 JSON Schemas into
-  `out-dir`."
+  "Thin effectful shell writing exported Draft 2020-12 JSON Schemas atomically
+  into `out-dir`."
   [out-dir opts]
-  (let [dir (io/file out-dir)
+  (let [dir (bfs/path (str out-dir))
         schemas (export-json-schemas opts)]
-    (.mkdirs dir)
+    (bfs/create-dirs dir)
     (doseq [[filename content] schemas]
-      (spit (io/file dir filename) content))
+      (write-file-atomic! (bfs/path dir filename) content))
     (vec (keys schemas))))

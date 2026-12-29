@@ -77,17 +77,17 @@ results:
   - witness:
       witness_id: w-local
       kind: local_file
-      path: '[redacted-local-file]'
+      path: "[redacted-local-file]"
       redacted: true
     whole_file: true
     failed: true
-    path: '[redacted-local-file]'
+    path: "[redacted-local-file]"
     diff:
-      expected: '[redacted-excerpt]'
-      actual: '[redacted-excerpt]'
-      diff: '[redacted-excerpt]'
+      expected: "[redacted-excerpt]"
+      actual: "[redacted-excerpt]"
+      diff: "[redacted-excerpt]"
       lines:
-        - '[redacted-excerpt]'
+        - "[redacted-excerpt]"
       redacted: true
     status: quote_drift
     evaluated_to: span

@@ -7,7 +7,9 @@
    [citena.hash :as hash]
    [citena.result :as result]
    [citena.schema :as schema]
+   [citena.shell.capture-cmd :as capture-cmd]
    [citena.shell.fs :as fs]
+   [citena.shell.parser-worker :as parser-worker]
    [citena.shell.sources :as sources]
    [citena.shell.synth-cmd :as synth-cmd]
    [citena.yaml :as yaml]
@@ -202,26 +204,29 @@
       (write-file! proj "ledger.yaml" ledger-yaml)
       (write-file! srcs "guide.md" orig-md)
 
-      (testing "verify fresh exits 0 and emits valid JSON"
-        (let [res (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
-                                "--as-of" "2026-01-10" "--format" "json"])
-              parsed (json/parse-string (:out res))]
-          (is (= 0 (:exit res)))
+      (testing "verify fresh with inconclusive ledger exits 1 by default (strict) and 0 under --no-strict"
+        (let [strict-default (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
+                                           "--as-of" "2026-01-10" "--format" "json"])
+              non-strict (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
+                                       "--as-of" "2026-01-10" "--no-strict" "--format" "json"])
+              parsed (json/parse-string (:out non-strict))]
+          (is (= 1 (:exit strict-default)))
+          (is (= 0 (:exit non-strict)))
           (is (true? (get parsed "passed")))
           (is (not (contains? parsed "passed?")))))
 
-      (testing "inconclusive ledger exits 0 normally and 1 under --strict"
+      (testing "inconclusive ledger exits 0 under --no-strict and 1 by default (strict)"
         (let [non-strict (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
-                                       "--format" "json"])
+                                       "--no-strict" "--format" "json"])
               strict (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)
-                                   "--strict" "--format" "json"])]
+                                   "--format" "json"])]
           (is (= 0 (:exit non-strict)))
           (is (= 1 (:exit strict)))))
 
-      (testing "context_drift exits 0 non-strict and 1 under --strict"
+      (testing "context_drift exits 0 under --no-strict and 1 by default (strict)"
         (write-file! srcs "guide.md" rewrap-md)
-        (let [non-strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--format" "json"])
-              strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--strict" "--format" "json"])]
+        (let [non-strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--no-strict" "--format" "json"])
+              strict (cli/run-cli ["drift" "--project" proj "--source" (str "guide=" srcs) "--format" "json"])]
           (is (= 0 (:exit non-strict)))
           (is (= 1 (:exit strict)))))
 
@@ -582,11 +587,12 @@
 
       (testing "auto-discovered citena.yaml and --config override defaults while CLI flags override config"
         (write-file! srcs "guide.md" rewrap-md)
-        (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
-
-        (write-file! proj "citena.yaml" "drift:\n  strict: true\n")
         (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
         (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs) "--no-strict"]))))
+
+        (write-file! proj "citena.yaml" "drift:\n  strict: false\n")
+        (is (= 0 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
+        (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs) "--strict"]))))
 
         (let [custom-cfg (write-file! proj "custom-config.yaml"
                                       "drift:\n  strict: false\n  fail_on:\n    - ambient_update\n    - quote_drift\n")]
@@ -715,10 +721,10 @@
                               "        - --version\n"))
             (write-file! reg-dir "citations.yaml"
                          "schema_version: 1\ncitations:\n  - source_id: web-spec\n    mode: cite\n")
-            (let [graph-only-human (cli/run-cli ["verify" "--project" reg-dir "--graph-only"])
-                  graph-only (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--format" "json"])
-                  strict-unused (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--strict" "--format" "json"])
-                  pub-ok (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--public-only"])]
+            (let [graph-only-human (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--no-strict"])
+                  graph-only (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--no-strict" "--format" "json"])
+                  strict-unused (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--format" "json"])
+                  pub-ok (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--no-strict" "--public-only"])]
               (is (= 0 (:exit graph-only-human)))
               (is (string/includes? (:out graph-only-human) "drift: skipped"))
               (is (string/includes? (:out graph-only-human) "warnings: 1 unused witness(es): unused-cli"))
@@ -734,9 +740,9 @@
                 (write-file! watch-src "docs/new.md" "# New\n")
                 (write-file! reg-dir "watch.yaml"
                              "schema_version: 1\nwatch:\n  - source_id: web-spec\n    patterns:\n      - 'docs/**/*.md'\n")
-                (let [w-res (cli/run-cli ["verify" "--project" reg-dir "--graph-only"
+                (let [w-res (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--no-strict"
                                           "--source" (str "web-spec=" watch-src) "--format" "json"])
-                      w-strict (cli/run-cli ["verify" "--project" reg-dir "--graph-only" "--strict"
+                      w-strict (cli/run-cli ["verify" "--project" reg-dir "--graph-only"
                                              "--source" (str "web-spec=" watch-src) "--format" "json"])]
                   (is (= 0 (:exit w-res)))
                   (is (= 1 (get-in (json/parse-string (:out w-res) true) [:drift :summary :watch_gaps])))
@@ -2257,3 +2263,60 @@
         (delete-tree! srcs)
         (delete-tree! out-yaml)
         (delete-tree! out-json)))))
+
+(deftest cli-snapshot-watch-inventory-and-quoted-command-specs-test
+  (testing "CLI verify scans watch.yaml gaps against citena/snapshots/ via fs/load-project-dir"
+    (let [proj (temp-dir "citena-cli-snap-watch-")
+          snap-content "# Snap\n\nBody.\n"
+          snap-sha (hash/sha256-string snap-content)]
+      (try
+        (write-file! proj "snapshots/web-doc/docs/new.md" snap-content)
+        (write-file! proj "sources.yaml"
+                     (str "schema_version: 1\n"
+                          "sources:\n"
+                          "  web-doc:\n"
+                          "    witness:\n"
+                          "      witness_id: w-web\n"
+                          "      kind: web_doc\n"
+                          "      url: https://example.org/docs\n"
+                          "    snapshot:\n"
+                          "      path: web-doc/docs/new.md\n"
+                          "      sha256: " snap-sha "\n"))
+        (write-file! proj "citations.yaml"
+                     "schema_version: 1\ncitations:\n  - source_id: web-doc\n    mode: cite\n")
+        (write-file! proj "watch.yaml"
+                     "schema_version: 1\nwatch:\n  - source_id: web-doc\n    patterns:\n      - 'docs/**/*.md'\n")
+        (let [strict-res (cli/run-cli ["verify" "--project" proj "--graph-only" "--format" "json"])
+              non-strict-res (cli/run-cli ["verify" "--project" proj "--graph-only" "--no-strict" "--format" "json"])
+              parsed (json/parse-string (:out non-strict-res) true)]
+          (is (= 1 (:exit strict-res)))
+          (is (= 0 (:exit non-strict-res)))
+          (is (= 1 (get-in parsed [:drift :summary :watch_gaps]))))
+        (finally
+          (delete-tree! proj)))))
+
+  (testing "CLI worker and capture command specs support quoted paths with spaces and reject unclosed quotes"
+    (let [pw-ok (parser-worker/parse-cli-worker-spec
+                 "markdown=\"/opt/my tools/worker\" --flag 'arg with spaces' plain\\ arg")
+          cap-ok (capture-cmd/parse-cli-capture-cmd-spec
+                  "web=\"/opt/my tools/fetch\" --header \"Accept: text/html\"")
+          pw-bad (parser-worker/parse-cli-worker-spec
+                  "markdown=\"/unterminated/path")]
+      (is (result/ok? pw-ok))
+      (is (= [:markdown ["/opt/my tools/worker" "--flag" "arg with spaces" "plain arg"]]
+             (:value pw-ok)))
+      (is (result/ok? cap-ok))
+      (is (= ["web" ["/opt/my tools/fetch" "--header" "Accept: text/html"]]
+             (:value cap-ok)))
+      (is (result/err? pw-bad))
+      (is (= :parser/invalid-command (-> pw-bad :errors first :code)))))
+
+  (testing "fs/read-json-file uses strict single-value JSON parsing"
+    (let [dir (temp-dir "citena-strict-json-")]
+      (try
+        (let [bad-file (write-file! dir "trailing.json" "{\"a\": 1} {\"b\": 2}\n")
+              res (fs/read-json-file bad-file)]
+          (is (result/err? res))
+          (is (= :fs/json-parse-error (-> res :errors first :code))))
+        (finally
+          (delete-tree! dir))))))

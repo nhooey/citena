@@ -12,7 +12,7 @@ properties:
   capabilities:
     type: array
     items:
-      $ref: '#/$defs/CapabilityRecord'
+      $ref: "#/$defs/CapabilityRecord"
 $defs:
   CapabilityRecord:
     type: object

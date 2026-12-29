@@ -565,7 +565,7 @@
                               source-args
                               (when (:graph_only case-spec) ["--graph-only"])
                               (when (:as_of case-spec) ["--as-of" (:as_of case-spec)])
-                              (when (:strict case-spec) ["--strict"])
+                              (if (:strict case-spec) ["--strict"] ["--no-strict"])
                               (when (:full_audit case-spec) ["--full-audit"]))
             res (exec-bin base-args (when auto? dir))
             parsed (json/parse-string (:out res) true)]
@@ -671,7 +671,7 @@
         (when (contains? case-spec :full_audit_expected_exit)
           (let [fa-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json" "--full-audit"]
                                 source-args
-                                (when (:strict case-spec) ["--strict"])
+                                (if (:strict case-spec) ["--strict"] ["--no-strict"])
                                 (when (:as_of case-spec) ["--as-of" (:as_of case-spec)]))
                 fa-res (exec-bin fa-args)]
             (assert-eq! (str "CLI verify --full-audit exit mismatch in " label)
@@ -680,7 +680,7 @@
         (when (contains? case-spec :no_suppress_expected_exit)
           (let [ns-args (concat [bin-path "verify" "--project" (.getPath dir) "--format" "json" "--no-suppress"]
                                 source-args
-                                (when (:strict case-spec) ["--strict"])
+                                (if (:strict case-spec) ["--strict"] ["--no-strict"])
                                 (when (:as_of case-spec) ["--as-of" (:as_of case-spec)]))
                 ns-res (exec-bin ns-args)
                 ns-json (json/parse-string (:out ns-res) true)]

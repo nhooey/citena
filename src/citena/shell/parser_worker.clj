@@ -20,7 +20,6 @@
    [citena.shell.proc :as shell-proc]
    [citena.utf8 :as utf8]
    [clojure.java.process :as proc]
-   [clojure.string :as string]
    [medley.core :as medley])
   (:import
    (java.io BufferedInputStream Closeable IOException OutputStream)
@@ -56,24 +55,16 @@
 
 (defn parse-cli-worker-spec
   "Parses a CLI `--parser-worker <format>=<argv>` string into `[format-kw argv-vec]`
-  wrapped in a `citena.result` envelope."
+  wrapped in a `citena.result` envelope, honoring shell-style quoting and
+  escapes for paths with spaces."
   [spec]
-  (if-not (and (string? spec) (not (string/blank? spec)))
-    (result/err :parser/invalid-command
-                "Parser worker flag must have the form <format>=<command ...>")
-    (let [eq-idx (.indexOf ^String spec (int \=))]
-      (if (or (neg? eq-idx) (zero? eq-idx) (>= (inc eq-idx) (.length ^String spec)))
-        (result/err :parser/invalid-command
-                    (str "Parser worker flag must have the form <format>=<command ...>, got: " (pr-str spec)))
-        (let [fmt-str (string/trim (subs spec 0 eq-idx))
-              cmd-str (string/trim (subs spec (inc eq-idx)))
-              argv (into [] (remove string/blank?) (string/split cmd-str #"\s+"))]
-          (if (string/blank? fmt-str)
-            (result/err :parser/invalid-command "Parser worker format must not be blank")
-            (result/map-ok
-             (validate-argv argv)
-             (fn [valid-argv]
-               [(keyword fmt-str) valid-argv]))))))))
+  (result/map-ok
+   (shell-proc/parse-kv-command-spec spec {:error-code :parser/invalid-command
+                                           :flag-label "Parser worker flag"
+                                           :key-label "Parser worker format"
+                                           :key-placeholder "format"})
+   (fn [[fmt-str valid-argv]]
+     [(keyword fmt-str) valid-argv])))
 
 (defn- encode-base64
   ^String [^bytes bs]

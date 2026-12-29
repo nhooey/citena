@@ -1,0 +1,996 @@
+(ns citena.schema.definitions
+  "Authoritative closed Malli schema definitions and programmatic IR node
+  extension helpers backing `citena.schema`."
+  (:require
+   [citena.schema.primitives :as prim]))
+
+(def ^:private policy-entries
+  [[:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
+   [:html_exclude {:optional true} [:vector prim/non-empty-string]]
+   [:html_exclude_extra {:optional true} [:vector prim/non-empty-string]]
+   [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]])
+
+(def ^:private span-common-entries
+  [[:match_mode [:ref :citena/MatchMode]]
+   [:prefix {:optional true} :string]
+   [:suffix {:optional true} :string]
+   [:occurrence {:optional true} prim/positive-int]])
+
+(def ^:private anchor-overlay-entries
+  [[:path {:optional true} prim/non-empty-string]
+   [:output_scope {:optional true} [:ref :citena/OutputScope]]
+   [:container {:optional true} [:ref :citena/Container]]
+   [:span {:optional true} [:ref :citena/SpanSelector]]])
+
+(def ^:private citation-head-entries
+  (into [[:source_id prim/non-empty-string]
+         [:mode [:ref :citena/Mode]]
+         [:verification_status {:optional true} [:ref :citena/VerificationStatus]]]
+        (concat anchor-overlay-entries
+                [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
+                 [:check_policy {:optional true} [:ref :citena/CheckPolicy]]])))
+
+(def ^:private citation-tail-entries
+  [[:origin {:optional true} [:ref :citena/Origin]]
+   [:disposition {:optional true} [:ref :citena/Disposition]]
+   [:reasons {:optional true} [:ref :citena/Reasons]]
+   [:traces_to {:optional true} [:vector prim/non-empty-string]]
+   [:release_range {:optional true} [:ref :citena/ReleaseRange]]
+   [:notes {:optional true} :string]])
+
+(def ^:private witness-metadata-entries
+  [[:work_id {:optional true} prim/non-empty-string]
+   [:provider {:optional true} prim/non-empty-string]
+   [:presentation_url {:optional true} prim/non-empty-string]
+   [:title {:optional true} prim/non-empty-string]
+   [:authors {:optional true} [:vector prim/non-empty-string]]
+   [:visibility {:optional true} prim/visibility-schema]
+   [:private {:optional true} :boolean]
+   [:copyrighted {:optional true} :boolean]
+   [:license {:optional true} prim/non-empty-string]
+   [:notes {:optional true} :string]])
+
+(defn- closed-witness
+  [kind fields]
+  (into [:map {:closed true}
+         [:witness_id {:optional true} prim/non-empty-string]
+         [:kind [:= kind]]]
+        (concat fields witness-metadata-entries)))
+
+(defn- indexed-container
+  ([kind]
+   (indexed-container kind nil))
+  ([kind extra-entries]
+   (into [:map {:closed true}
+          [:kind [:= kind]]
+          [:heading_path {:optional true} [:vector prim/non-empty-string]]]
+         (concat extra-entries
+                 [[:index prim/non-negative-int]
+                  [:occurrence {:optional true} prim/positive-int]]))))
+
+(defn- count-map
+  [ks]
+  (into [:map {:closed true}]
+        (map (fn [k] [k prim/non-negative-int]))
+        ks))
+
+(def ir-common-node-entries
+  "Shared Malli `:map` entry vectors present on every IR node schema."
+  [[:id prim/non-empty-string]
+   [:title {:optional true} prim/non-empty-string]
+   [:disposition {:optional true} [:ref :citena/Disposition]]
+   [:reasons {:optional true} [:ref :citena/Reasons]]
+   [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
+   [:traces_to {:optional true} [:vector prim/non-empty-string]]
+   [:origin {:optional true} [:ref :citena/Origin]]
+   [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
+   [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
+   [:witness_ids {:optional true} [:vector prim/non-empty-string]]
+   [:tags {:optional true} [:vector prim/non-empty-string]]
+   [:extensions {:optional true} [:map]]])
+
+(def ir-node-kinds
+  "Ordered built-in IR node kinds."
+  [:section :prose :excerpt :observation :bibliographic :combine :synthesize])
+
+(def ir-node-schema-names
+  "Maps each built-in IR node kind to its canonical schema suffix."
+  {:section "IrSectionNode"
+   :prose "IrProseNode"
+   :excerpt "IrExcerptNode"
+   :observation "IrObservationNode"
+   :bibliographic "IrBibliographicNode"
+   :combine "IrCombineNode"
+   :synthesize "IrSynthesizeNode"})
+
+(defn ir-node-field-specs
+  "Returns a map `{kind [malli-map-entries...]}` for all 7 built-in IR node
+  kinds, parameterizing recursive `:children` vectors by `child-node-ref`
+  (default `:citena/IrNode`)."
+  ([]
+   (ir-node-field-specs :citena/IrNode))
+  ([child-node-ref]
+   (let [children-entry [:children [:vector [:ref child-node-ref]]]
+         level-entry [:level {:optional true} [:int {:min 1 :max 6}]]
+         slots-entry [:slots {:optional true} [:vector prim/non-empty-string]]]
+     {:section [level-entry
+                [:body {:optional true} :string]
+                slots-entry
+                children-entry]
+      :prose [level-entry
+              [:body :string]
+              slots-entry]
+      :excerpt [[:source_id {:optional true} prim/non-empty-string]
+                [:citation_id {:optional true} prim/non-empty-string]
+                [:quote {:optional true} :string]
+                [:body {:optional true} :string]
+                slots-entry]
+      :observation [[:ledger_id {:optional true} prim/non-empty-string]
+                    [:entry_id {:optional true} prim/non-empty-string]
+                    [:subject {:optional true} prim/non-empty-string]
+                    [:body {:optional true} :string]
+                    slots-entry
+                    [:details {:optional true} [:map]]]
+      :bibliographic [[:work_id {:optional true} prim/non-empty-string]
+                      [:witness_id {:optional true} prim/non-empty-string]
+                      [:body {:optional true} :string]
+                      slots-entry]
+      :combine [level-entry
+                [:separator {:optional true} :string]
+                [:body {:optional true} :string]
+                slots-entry
+                children-entry]
+      :synthesize [level-entry
+                   [:prompt prim/non-empty-string]
+                   [:model prim/non-empty-string]
+                   [:params {:optional true} [:map]]
+                   [:lock_id {:optional true} prim/non-empty-string]
+                   children-entry]})))
+
+(defn build-ir-node-schemas
+  "Builds closed Malli schemas for all 7 built-in IR node kinds plus a
+  `:multi {:dispatch :kind}` union schema under `:node-ref`.
+
+  Downstream consumers can extend citena's IR without copy-pasting the 7 core
+  `Ir*Node` schemas by passing:
+  - `:node-ref` — registry keyword for the union schema and `:children`
+    recursive references (default `:citena/IrNode`).
+  - `:ns` — namespace string for the generated `Ir*Node` registry keys
+    (defaults to `(namespace node-ref)` or `\"citena\"`).
+  - `:extra-common-entries` — optional Malli `:map` entries appended to every
+    built-in IR node schema.
+  - `:extra-kind-entries` — optional `{kind-kw [entries...]}` map appended to
+    specific built-in IR node kinds.
+  - `:extra-branches` — optional sequence of `[dispatch-kw schema-form]` pairs
+    appended to the `:multi` union."
+  ([]
+   (build-ir-node-schemas {}))
+  ([{:keys [ns node-ref extra-common-entries extra-kind-entries extra-branches]
+     :or {node-ref :citena/IrNode}}]
+   (let [schema-ns (or ns (namespace node-ref) "citena")
+         field-specs (ir-node-field-specs node-ref)
+         common (into ir-common-node-entries extra-common-entries)
+         node-defs (into {}
+                         (map (fn [kind]
+                                (let [k (keyword schema-ns (get ir-node-schema-names kind))
+                                      fields (concat (get field-specs kind)
+                                                     (get extra-kind-entries kind))]
+                                  [k (into [:map {:closed true}
+                                            [:kind [:= kind]]]
+                                           (concat common fields))])))
+                         ir-node-kinds)
+         core-branches (mapv (fn [kind]
+                               [kind [:ref (keyword schema-ns (get ir-node-schema-names kind))]])
+                             ir-node-kinds)
+         multi-schema (into [:multi {:dispatch :kind}]
+                            (concat core-branches extra-branches))]
+     (assoc node-defs node-ref multi-schema))))
+
+(def core-definitions
+  "Authoritative immutable map of core citena Malli schema definitions."
+  (merge
+   {:citena/NonEmptyString prim/non-empty-string
+    :citena/Sha256 prim/sha256-digest
+    :citena/GitRev prim/git-rev
+    :citena/Iso8601 prim/iso8601-string
+    :citena/Audience [:enum :maintainer :agent]
+    :citena/Mode [:enum :transclude :cite :diverge :absence]
+    :citena/Disposition [:enum :included :omitted :rejected :superseded]
+    :citena/VerificationStatus [:enum :verified :partial :unverified :unsupported]
+    :citena/Origin [:enum :original :derived :untraced]
+    :citena/MatchMode (prim/keyword-enum prim/match-mode-values)
+    :citena/Outcome [:enum :confirmed :changed :inconclusive]
+    :citena/Visibility prim/visibility-schema
+    :citena/OuterChurnPolicy (prim/keyword-enum prim/outer-churn-policy-values)
+
+    :citena/IgnoreSpan prim/ignore-span-schema
+
+    :citena/CheckPolicy
+    (into [:map {:closed true}] policy-entries)
+
+    :citena/SourceProfile
+    (into [:map {:closed true}
+           [:extends {:optional true} prim/non-empty-string]]
+          policy-entries)
+
+    :citena/Reason
+    [:map {:closed true}
+     [:audience [:ref :citena/Audience]]
+     [:text prim/non-empty-string]]
+
+    :citena/Reasons
+    [:vector [:ref :citena/Reason]]
+
+    :citena/ReleaseRange
+    [:map {:closed true}
+     [:since {:optional true} prim/non-empty-string]
+     [:changed_in {:optional true} prim/non-empty-string]
+     [:differs_in {:optional true} prim/non-empty-string]
+     [:fails_in {:optional true} prim/non-empty-string]]
+
+    :citena/RejectedAlternative
+    [:map {:closed true}
+     [:option prim/non-empty-string]
+     [:reasons [:ref :citena/Reasons]]
+     [:witness_ids {:optional true} [:vector prim/non-empty-string]]]
+
+    :citena/Work
+    [:map {:closed true}
+     [:work_id prim/non-empty-string]
+     [:title prim/non-empty-string]
+     [:authors {:optional true} [:vector prim/non-empty-string]]
+     [:publisher {:optional true} prim/non-empty-string]
+     [:year {:optional true} :int]
+     [:identifiers {:optional true} [:map-of prim/non-empty-string prim/non-empty-string]]
+     [:url {:optional true} prim/non-empty-string]
+     [:notes {:optional true} :string]]
+
+    :citena/AttestationTier (prim/keyword-enum prim/attestation-tier-values)
+
+    :citena/CiSignedAttestation
+    [:map {:closed true}
+     [:tier [:= :ci_signed]]
+     [:run_url prim/non-empty-string]
+     [:workflow prim/non-empty-string]
+     [:commit [:ref :citena/GitRev]]
+     [:oidc_issuer {:optional true} prim/non-empty-string]
+     [:slsa_provenance_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:artifact_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:job_name {:optional true} prim/non-empty-string]
+     [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+    :citena/CiLoggedAttestation
+    [:map {:closed true}
+     [:tier [:= :ci_logged]]
+     [:run_url prim/non-empty-string]
+     [:workflow prim/non-empty-string]
+     [:commit [:ref :citena/GitRev]]
+     [:job_name {:optional true} prim/non-empty-string]
+     [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+    :citena/LocalReproducibleAttestation
+    [:map {:closed true}
+     [:tier [:= :local_reproducible]]
+     [:repo prim/non-empty-string]
+     [:rev [:ref :citena/GitRev]]
+     [:env_lock_sha256 [:ref :citena/Sha256]]
+     [:command [:vector {:min 1} prim/non-empty-string]]
+     [:stdout_sha256 [:ref :citena/Sha256]]
+     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:observed_at {:optional true} [:ref :citena/Iso8601]]]
+
+    :citena/LocalClaimedAttestation
+    [:map {:closed true}
+     [:tier [:= :local_claimed]]
+     [:observed_at [:ref :citena/Iso8601]]
+     [:command {:optional true} [:vector {:min 1} prim/non-empty-string]]
+     [:host_note {:optional true} prim/non-empty-string]]
+
+    :citena/Attestation
+    [:multi {:dispatch :tier}
+     [:ci_signed [:ref :citena/CiSignedAttestation]]
+     [:ci_logged [:ref :citena/CiLoggedAttestation]]
+     [:local_reproducible [:ref :citena/LocalReproducibleAttestation]]
+     [:local_claimed [:ref :citena/LocalClaimedAttestation]]]
+
+    :citena/CodeRef
+    [:map {:closed true}
+     [:source_id prim/non-empty-string]
+     [:rev {:optional true} [:ref :citena/GitRev]]
+     [:path {:optional true} prim/non-empty-string]
+     [:hashes {:optional true} [:ref :citena/AnchorHashes]]]
+
+    :citena/CodeRefStatus
+    [:map {:closed true}
+     [:source_id prim/non-empty-string]
+     [:status [:enum :fresh :stale :missing]]
+     [:reason [:enum :unchanged :rev_mismatch :hash_mismatch :source_drifted :missing_source :missing_file]]
+     [:pinned_rev {:optional true} [:ref :citena/GitRev]]
+     [:observed_rev {:optional true} [:ref :citena/GitRev]]
+     [:pinned_file_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:observed_file_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:message {:optional true} :string]]
+
+    :citena/ProviderFormat (prim/keyword-enum prim/provider-format-values)
+
+    :citena/ProviderProjection
+    (prim/build-provider-projection-schema
+     {:kind (prim/keyword-enum prim/provider-projection-kind-values)
+      :provider-format [:ref :citena/ProviderFormat]})
+
+    :citena/ProviderDescriptor
+    (prim/build-provider-descriptor-schema
+     {:witness-kind prim/witness-kind-enum
+      :provider-format [:ref :citena/ProviderFormat]
+      :projection [:ref :citena/ProviderProjection]
+      :required-base? true})
+
+    :citena/RouteLayer (prim/keyword-enum prim/route-layer-values)
+    :citena/RouteScheme (prim/keyword-enum prim/route-scheme-values)
+
+    :citena/RouteRule
+    (prim/build-route-rule-schema
+     {:map-key prim/non-empty-string
+      :scheme [:ref :citena/RouteScheme]
+      :witness-kind prim/witness-kind-enum
+      :layer [:ref :citena/RouteLayer]})
+
+    :citena/RouteTable
+    [:map {:closed true}
+     [:schema_version {:optional true} [:= 1]]
+     [:routes [:map-of prim/non-empty-string [:ref :citena/RouteRule]]]]
+
+    :citena/GitFileWitness
+    (closed-witness :git_file
+                    [[:repo prim/non-empty-string]
+                     [:rev [:ref :citena/GitRev]]
+                     [:path prim/non-empty-string]
+                     [:blob_sha {:optional true} prim/non-empty-string]
+                     [:accessed_at {:optional true} [:ref :citena/Iso8601]]])
+
+    :citena/GithubIssueWitness
+    (closed-witness :github_issue
+                    [[:repo prim/non-empty-string]
+                     [:number prim/positive-int]
+                     [:api_url {:optional true} prim/non-empty-string]
+                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                     [:etag {:optional true} prim/non-empty-string]])
+
+    :citena/GithubPrWitness
+    (closed-witness :github_pr
+                    [[:repo prim/non-empty-string]
+                     [:number prim/positive-int]
+                     [:head_rev {:optional true} [:ref :citena/GitRev]]
+                     [:base_rev {:optional true} [:ref :citena/GitRev]]
+                     [:api_url {:optional true} prim/non-empty-string]
+                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                     [:etag {:optional true} prim/non-empty-string]])
+
+    :citena/GithubPrCommentWitness
+    (closed-witness :github_pr_comment
+                    [[:repo prim/non-empty-string]
+                     [:number prim/positive-int]
+                     [:comment_id [:or prim/positive-int prim/non-empty-string]]
+                     [:api_url {:optional true} prim/non-empty-string]
+                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                     [:etag {:optional true} prim/non-empty-string]])
+
+    :citena/CiRunWitness
+    (closed-witness :ci_run
+                    [[:repo prim/non-empty-string]
+                     [:run_id [:or prim/positive-int prim/non-empty-string]]
+                     [:workflow {:optional true} prim/non-empty-string]
+                     [:commit {:optional true} [:ref :citena/GitRev]]
+                     [:job_name {:optional true} prim/non-empty-string]
+                     [:api_url {:optional true} prim/non-empty-string]
+                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
+                     [:attestation {:optional true} [:ref :citena/Attestation]]
+                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
+
+    :citena/WebDocWitness
+    (closed-witness :web_doc
+                    [[:url prim/non-empty-string]
+                     [:retrieved_at {:optional true} [:ref :citena/Iso8601]]
+                     [:archive_url {:optional true} prim/non-empty-string]
+                     [:etag {:optional true} prim/non-empty-string]
+                     [:last_modified {:optional true} prim/non-empty-string]])
+
+    :citena/LocalFileWitness
+    (closed-witness :local_file
+                    [[:path prim/non-empty-string]])
+
+    :citena/ColumnsOutputScope
+    [:map {:closed true}
+     [:kind [:= :columns]]
+     [:delimiter [:or [:= :whitespace] [:string {:min 1 :max 1}]]]
+     [:columns [:vector {:min 1} [:or prim/positive-int prim/non-empty-string]]]
+     [:header_row {:optional true} [:or :boolean prim/positive-int]]
+     [:key_column {:optional true} [:or prim/positive-int prim/non-empty-string]]
+     [:row_key {:optional true} prim/non-empty-string]
+     [:join {:optional true} [:enum :space :tab]]]
+
+    :citena/BorderSectionOutputScope
+    [:map {:closed true}
+     [:kind [:= :border_section]]
+     [:start prim/non-empty-string]
+     [:end prim/non-empty-string]
+     [:prefix {:optional true} :string]
+     [:suffix {:optional true} :string]
+     [:occurrence {:optional true} prim/positive-int]]
+
+    :citena/OutputScope
+    [:multi {:dispatch :kind}
+     [:columns [:ref :citena/ColumnsOutputScope]]
+     [:border_section [:ref :citena/BorderSectionOutputScope]]]
+
+    :citena/LocalCliWitness
+    (closed-witness :local_cli
+                    [[:command [:vector {:min 1} prim/non-empty-string]]
+                     [:tool {:optional true} prim/non-empty-string]
+                     [:version {:optional true} prim/non-empty-string]
+                     [:observed_at {:optional true} [:ref :citena/Iso8601]]
+                     [:exit_code {:optional true} :int]
+                     [:stderr_sha256 {:optional true} [:ref :citena/Sha256]]
+                     [:attestation {:optional true} [:ref :citena/Attestation]]
+                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
+
+    :citena/ExperimentWitness
+    (closed-witness :experiment
+                    [[:experiment_id prim/non-empty-string]
+                     [:observed_at [:ref :citena/Iso8601]]
+                     [:command {:optional true} [:vector {:min 1} prim/non-empty-string]]
+                     [:protocol {:optional true} prim/non-empty-string]
+                     [:harness {:optional true} prim/non-empty-string]
+                     [:model {:optional true} prim/non-empty-string]
+                     [:artifact_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
+                     [:details {:optional true} [:map]]
+                     [:attestation {:optional true} [:ref :citena/Attestation]]
+                     [:code_ref {:optional true} [:ref :citena/CodeRef]]])
+
+    :citena/BibliographicWitness
+    (closed-witness :bibliographic
+                    [[:publisher {:optional true} prim/non-empty-string]
+                     [:venue {:optional true} prim/non-empty-string]
+                     [:edition {:optional true} prim/non-empty-string]
+                     [:year {:optional true} :int]
+                     [:isbn {:optional true} prim/non-empty-string]
+                     [:doi {:optional true} prim/non-empty-string]
+                     [:url {:optional true} prim/non-empty-string]
+                     [:pages {:optional true} prim/non-empty-string]])
+
+    :citena/Witness
+    [:multi {:dispatch :kind}
+     [:git_file [:ref :citena/GitFileWitness]]
+     [:github_issue [:ref :citena/GithubIssueWitness]]
+     [:github_pr [:ref :citena/GithubPrWitness]]
+     [:github_pr_comment [:ref :citena/GithubPrCommentWitness]]
+     [:ci_run [:ref :citena/CiRunWitness]]
+     [:web_doc [:ref :citena/WebDocWitness]]
+     [:local_file [:ref :citena/LocalFileWitness]]
+     [:local_cli [:ref :citena/LocalCliWitness]]
+     [:experiment [:ref :citena/ExperimentWitness]]
+     [:bibliographic [:ref :citena/BibliographicWitness]]]
+
+    :citena/HeadingSectionContainer
+    [:map {:closed true}
+     [:kind [:= :heading_section]]
+     [:heading_path [:vector {:min 1} prim/non-empty-string]]
+     [:occurrence {:optional true} prim/positive-int]]
+
+    :citena/ParagraphContainer (indexed-container :paragraph)
+    :citena/ListItemContainer (indexed-container :list_item)
+    :citena/BlockquoteContainer (indexed-container :blockquote)
+    :citena/FencedCodeContainer (indexed-container :fenced_code [[:lang {:optional true} :string]])
+    :citena/TableContainer (indexed-container :table)
+
+    :citena/HtmlElementContainer
+    [:map {:closed true}
+     [:kind [:= :html_element]]
+     [:selector prim/non-empty-string]
+     [:exclude {:optional true} [:vector {:min 1} prim/non-empty-string]]
+     [:inherit_exclude {:optional true} :boolean]
+     [:occurrence {:optional true} prim/positive-int]]
+
+    :citena/JsonPointerContainer
+    [:map {:closed true}
+     [:kind [:= :json_pointer]]
+     [:pointer prim/rfc6901-pointer-schema]]
+
+    :citena/Container
+    [:multi {:dispatch :kind}
+     [:heading_section [:ref :citena/HeadingSectionContainer]]
+     [:paragraph [:ref :citena/ParagraphContainer]]
+     [:list_item [:ref :citena/ListItemContainer]]
+     [:blockquote [:ref :citena/BlockquoteContainer]]
+     [:fenced_code [:ref :citena/FencedCodeContainer]]
+     [:table [:ref :citena/TableContainer]]
+     [:html_element [:ref :citena/HtmlElementContainer]]
+     [:json_pointer [:ref :citena/JsonPointerContainer]]]
+
+    :citena/ExactSpan
+    (into [:map {:closed true}
+           [:exact prim/non-empty-string]]
+          span-common-entries)
+
+    :citena/BorderSpan
+    (into [:map {:closed true}
+           [:start prim/non-empty-string]
+           [:end prim/non-empty-string]]
+          span-common-entries)
+
+    :citena/SpanSelector
+    [:or
+     [:ref :citena/ExactSpan]
+     [:ref :citena/BorderSpan]]
+
+    :citena/AnchorHashes
+    [:map {:closed true}
+     [:file_sha256 [:ref :citena/Sha256]]
+     [:container_exact_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:container_norm_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:quote_sha256 [:ref :citena/Sha256]]]
+
+    :citena/Anchor
+    (into [:map {:closed true}
+           [:source_id prim/non-empty-string]]
+          (concat anchor-overlay-entries
+                  [[:hashes [:ref :citena/AnchorHashes]]]))
+
+    :citena/Citation
+    (into [:map {:closed true}]
+          (concat citation-head-entries citation-tail-entries))
+
+    :citena/CitationsManifest
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:citations [:vector [:ref :citena/Citation]]]
+     [:origin {:optional true} [:ref :citena/Origin]]
+     [:disposition {:optional true} [:ref :citena/Disposition]]
+     [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
+     [:traces_to {:optional true} [:vector prim/non-empty-string]]
+     [:reasons {:optional true} [:ref :citena/Reasons]]
+     [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
+     [:release_range {:optional true} [:ref :citena/ReleaseRange]]]
+
+    :citena/SnapshotMode [:enum :verbatim :excerpt]
+
+    :citena/SnapshotExcerpt
+    [:map {:closed true}
+     [:lines {:optional true} [:tuple prim/positive-int prim/positive-int]]
+     [:container {:optional true} [:ref :citena/Container]]]
+
+    :citena/SnapshotDescriptor
+    [:map {:closed true}
+     [:path {:optional true} prim/snapshot-path-schema]
+     [:sha256 [:ref :citena/Sha256]]
+     [:mode {:optional true} [:ref :citena/SnapshotMode]]
+     [:excerpt {:optional true} [:ref :citena/SnapshotExcerpt]]
+     [:upstream_sha256 {:optional true} [:ref :citena/Sha256]]]
+
+    :citena/SourceEntry
+    (into [:map {:closed true}
+           [:witness [:ref :citena/Witness]]]
+          (concat anchor-overlay-entries
+                  [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
+                   [:snapshot {:optional true} [:ref :citena/SnapshotDescriptor]]
+                   [:profile {:optional true} prim/non-empty-string]
+                   [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
+                   [:tags {:optional true} [:vector prim/non-empty-string]]
+                   [:notes {:optional true} :string]]))
+
+    :citena/SourcesCatalog
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:works {:optional true} [:map-of prim/non-empty-string [:ref :citena/Work]]]
+     [:profiles {:optional true} [:map-of prim/non-empty-string [:ref :citena/SourceProfile]]]
+     [:sources [:map-of prim/non-empty-string [:ref :citena/SourceEntry]]]]
+
+    :citena/ObservationEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:subject {:optional true} prim/non-empty-string]
+     [:observed_at [:ref :citena/Iso8601]]
+     [:outcome [:ref :citena/Outcome]]
+     [:artifact_hashes [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
+     [:max_age_days {:optional true} prim/positive-int]
+     [:release_range {:optional true} [:ref :citena/ReleaseRange]]
+     [:witness_ids {:optional true} [:vector prim/non-empty-string]]
+     [:reasons {:optional true} [:ref :citena/Reasons]]
+     [:details {:optional true} [:map]]]
+
+    :citena/DriftStatus (prim/keyword-enum prim/drift-status-values)
+    :citena/DriftReason [:enum :unchanged :ambient_edit :outer_churn_suppressed
+                         :rewrap_only :semantic_edit
+                         :quote_changed :missing_file :missing_container
+                         :ambiguous_container :missing_span :ambiguous_span
+                         :border_mismatch :source_missing :invalid_anchor
+                         :no_local_snapshot :unanchored_witness :snapshot_mismatch]
+
+    :citena/DriftDiff
+    [:map {:closed true}
+     [:expected {:optional true} :string]
+     [:actual {:optional true} :string]
+     [:diff {:optional true} :string]
+     [:lines {:optional true} [:vector :string]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/ObservedHashes
+    [:map {:closed true}
+     [:file_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:container_exact_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:container_norm_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:quote_sha256 {:optional true} [:ref :citena/Sha256]]]
+
+    :citena/DriftWitness
+    [:map {:closed true}
+     [:witness_id prim/non-empty-string]
+     [:kind prim/witness-kind-enum]
+     [:provider {:optional true} prim/non-empty-string]
+     [:presentation_url {:optional true} prim/non-empty-string]
+     [:attestation_tier {:optional true} [:ref :citena/AttestationTier]]
+     [:path {:optional true} prim/non-empty-string]
+     [:visibility {:optional true} prim/visibility-schema]
+     [:private {:optional true} :boolean]
+     [:copyrighted {:optional true} :boolean]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/EvaluatedTo [:enum :file :container :span :none]
+
+    :citena/DriftStats
+    (count-map [:sources_loaded :files_parsed :containers_evaluated
+                :short_circuited_file :short_circuited_container
+                :full_span_evaluations])
+
+    :citena/DriftItem
+    [:map {:closed true}
+     [:citation_id {:optional true} prim/non-empty-string]
+     [:source_id prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:disposition {:optional true} [:ref :citena/Disposition]]
+     [:status [:ref :citena/DriftStatus]]
+     [:reason [:ref :citena/DriftReason]]
+     [:evaluated_to [:ref :citena/EvaluatedTo]]
+     [:short_circuited :boolean]
+     [:outer_churn_suppressed {:optional true} :boolean]
+     [:rewrap_only {:optional true} :boolean]
+     [:whole_file {:optional true} :boolean]
+     [:failed :boolean]
+     [:rejected_alert {:optional true} :boolean]
+     [:message {:optional true} :string]
+     [:pinned_hashes {:optional true} [:ref :citena/AnchorHashes]]
+     [:observed_hashes {:optional true} [:ref :citena/ObservedHashes]]
+     [:diff {:optional true} [:ref :citena/DriftDiff]]
+     [:witness {:optional true} [:ref :citena/DriftWitness]]
+     [:code_ref_status {:optional true} [:ref :citena/CodeRefStatus]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/WatchGap
+    [:map {:closed true}
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path prim/non-empty-string]
+     [:pattern prim/non-empty-string]
+     [:change [:enum :added :modified]]]
+
+    :citena/WatchEntry
+    [:map {:closed true}
+     [:source_id {:optional true} prim/non-empty-string]
+     [:patterns [:vector {:min 1} prim/non-empty-string]]
+     [:pinned_paths {:optional true} [:vector prim/non-empty-string]]
+     [:pinned_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]]
+
+    :citena/WatchDocument
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:watch [:vector [:ref :citena/WatchEntry]]]]
+
+    :citena/DriftSummary
+    (conj (count-map [:total :fresh :suppressed_outer_churn :ambient_update
+                      :context_drift :quote_drift :unanchored :failed
+                      :rejected_alerts :watch_gaps])
+          [:stale_code_refs {:optional true} prim/non-negative-int])
+
+    :citena/DriftReport
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:strict :boolean]
+     [:summary [:ref :citena/DriftSummary]]
+     [:stats [:ref :citena/DriftStats]]
+     [:results [:vector [:ref :citena/DriftItem]]]
+     [:watch_gaps [:vector [:ref :citena/WatchGap]]]]
+
+    :citena/SnapshotVerdict
+    [:enum :identical :outer_churn_only :kernel_changed]
+
+    :citena/SnapshotCheckReport
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:source_id prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:verdict [:ref :citena/SnapshotVerdict]]
+     [:raw_changed :boolean]
+     [:kernel_changed :boolean]
+     [:should_update :boolean]
+     [:outer_churn [:ref :citena/OuterChurnPolicy]]
+     [:kernel_only :boolean]
+     [:observed_file_sha256 [:ref :citena/Sha256]]
+     [:baseline_file_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:observed_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:baseline_kernel_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:citations_checked prim/non-negative-int]
+     [:affected_citation_ids [:vector prim/non-empty-string]]
+     [:message {:optional true} :string]
+     [:stats [:ref :citena/DriftStats]]
+     [:results [:vector [:ref :citena/DriftItem]]]
+     [:witness {:optional true} [:ref :citena/DriftWitness]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/Ledger
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:ledger_id {:optional true} prim/non-empty-string]
+     [:description {:optional true} :string]
+     [:entries [:vector [:ref :citena/ObservationEntry]]]]
+
+    :citena/IrCitation
+    (into [:map {:closed true}
+           [:id {:optional true} prim/non-empty-string]]
+          (concat citation-head-entries
+                  [[:pinned_text {:optional true} :string]]
+                  citation-tail-entries))
+
+    :citena/IrDocument
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:id {:optional true} prim/non-empty-string]
+     [:title {:optional true} prim/non-empty-string]
+     [:description {:optional true} :string]
+     [:tags {:optional true} [:vector prim/non-empty-string]]
+     [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
+     [:extensions {:optional true} [:map]]
+     [:nodes [:vector [:ref :citena/IrNode]]]]
+
+    :citena/SynthStatus
+    [:enum :fresh :stale_inputs :stale_prompt :stale_config :missing_lock :corrupt_output]
+
+    :citena/SynthLockEntry
+    [:map {:closed true}
+     [:node_id prim/non-empty-string]
+     [:input_hash [:ref :citena/Sha256]]
+     [:prompt_hash [:ref :citena/Sha256]]
+     [:config_hash [:ref :citena/Sha256]]
+     [:output_hash [:ref :citena/Sha256]]
+     [:output :string]
+     [:model {:optional true} prim/non-empty-string]
+     [:params {:optional true} [:map]]
+     [:input_ids {:optional true} [:vector prim/non-empty-string]]
+     [:witness_ids {:optional true} [:vector prim/non-empty-string]]
+     [:source_ids {:optional true} [:vector prim/non-empty-string]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/SynthLock
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:entries [:map-of prim/non-empty-string [:ref :citena/SynthLockEntry]]]]
+
+    :citena/ProvenanceNode
+    [:map {:closed true}
+     [:id prim/non-empty-string]
+     [:kind {:optional true} prim/non-empty-string]
+     [:declared_disposition [:ref :citena/Disposition]]
+     [:disposition [:ref :citena/Disposition]]
+     [:maintainer_reasons [:ref :citena/Reasons]]
+     [:agent_reasons [:ref :citena/Reasons]]
+     [:citation_reasons [:vector [:map]]]
+     [:non_included_citations [:vector [:map]]]
+     [:rejected_alternatives [:vector [:map]]]
+     [:classifier_reason {:optional true} [:ref :citena/Reason]]
+     [:origin {:optional true} [:ref :citena/Origin]]
+     [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
+     [:traces_to {:optional true} [:vector prim/non-empty-string]]
+     [:witness_ids {:optional true} [:vector prim/non-empty-string]]
+     [:citations {:optional true} [:vector [:map]]]
+     [:collapsed {:optional true} :boolean]
+     [:omitted_by_renderer {:optional true} :boolean]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/TraceEdge
+    [:map {:closed true}
+     [:from prim/non-empty-string]
+     [:to prim/non-empty-string]]
+
+    :citena/AuthorClusters
+    [:map {:closed true}
+     [:works [:vector [:map]]]
+     [:sources [:vector [:map]]]]
+
+    :citena/FirstPartyFrontier
+    [:map {:closed true}
+     [:original [:vector prim/non-empty-string]]
+     [:derived [:vector prim/non-empty-string]]
+     [:untraced [:vector prim/non-empty-string]]
+     [:counts (count-map [:original :derived :untraced])]]
+
+    :citena/SynthProvenanceEntry
+    [:map {:closed true}
+     [:node_id prim/non-empty-string]
+     [:status [:ref :citena/SynthStatus]]
+     [:input_hash {:optional true} [:ref :citena/Sha256]]
+     [:prompt_hash {:optional true} [:ref :citena/Sha256]]
+     [:config_hash {:optional true} [:ref :citena/Sha256]]
+     [:output_hash {:optional true} [:ref :citena/Sha256]]
+     [:model {:optional true} prim/non-empty-string]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/LedgerSummary
+    (count-map [:total :confirmed :changed :inconclusive
+                :expired :hash_drifted :hash_missing :release_triggered])
+
+    :citena/LedgerProvenanceEntry
+    [:map {:closed true}
+     [:ledger_id {:optional true} prim/non-empty-string]
+     [:as_of {:optional true} [:ref :citena/Iso8601]]
+     [:summary [:ref :citena/LedgerSummary]]]
+
+    :citena/PolicySeverity [:enum :error :warning :info]
+
+    :citena/PolicyFinding
+    [:map {:closed true}
+     [:code :qualified-keyword]
+     [:severity [:ref :citena/PolicySeverity]]
+     [:message prim/non-empty-string]
+     [:path {:optional true} [:vector [:or :keyword prim/non-empty-string prim/non-negative-int]]]
+     [:details {:optional true} [:map]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/PolicyConfig
+    (prim/build-policy-config-schema
+     {:attestation-tier [:ref :citena/AttestationTier]})
+
+    :citena/CheckMode (prim/keyword-enum prim/check-mode-values)
+
+    :citena/ProviderOverride
+    (prim/build-provider-descriptor-schema
+     {:witness-kind prim/witness-kind-enum
+      :provider-format [:ref :citena/ProviderFormat]
+      :projection [:ref :citena/ProviderProjection]
+      :required-base? false})
+
+    :citena/Config
+    (prim/build-config-schema
+     {:map-key prim/non-empty-string
+      :match-mode [:ref :citena/MatchMode]
+      :check-mode [:ref :citena/CheckMode]
+      :drift-status [:ref :citena/DriftStatus]
+      :profile [:ref :citena/SourceProfile]
+      :policy-config [:ref :citena/PolicyConfig]
+      :provider-override [:ref :citena/ProviderOverride]
+      :route-rule [:ref :citena/RouteRule]})
+
+    :citena/VerifyFailureCode
+    [:or
+     [:enum :quote_drift :context_drift :ambient_update :unanchored :fresh
+      :stale_code_ref :watch_gaps :stale_synth
+      :ledger_changed :ledger_expired :ledger_inconclusive :unused_witnesses]
+     [:qualified-keyword {:json-schema/pattern "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}]]
+
+    :citena/UnusedWitness
+    [:map {:closed true}
+     [:source_id prim/non-empty-string]
+     [:witness_id {:optional true} prim/non-empty-string]
+     [:kind {:optional true} prim/witness-kind-enum]
+     [:witness {:optional true} [:map]]
+     [:redacted {:optional true} :boolean]]
+
+    :citena/SynthStaleField
+    [:enum :input_hash :prompt_hash :config_hash :output_hash]
+
+    :citena/SynthSummary
+    (count-map [:total :fresh :stale_inputs :stale_prompt
+                :stale_config :missing_lock :corrupt_output])
+
+    :citena/SynthVerifyItem
+    [:map {:closed true}
+     [:node_id prim/non-empty-string]
+     [:status [:ref :citena/SynthStatus]]
+     [:stale_fields [:vector [:ref :citena/SynthStaleField]]]
+     [:input_hash [:ref :citena/Sha256]]
+     [:prompt_hash [:ref :citena/Sha256]]
+     [:config_hash [:ref :citena/Sha256]]
+     [:model :string]
+     [:redacted :boolean]
+     [:locked_input_hash {:optional true} [:ref :citena/Sha256]]
+     [:locked_prompt_hash {:optional true} [:ref :citena/Sha256]]
+     [:locked_config_hash {:optional true} [:ref :citena/Sha256]]
+     [:output_hash {:optional true} [:ref :citena/Sha256]]
+     [:output {:optional true} :string]]
+
+    :citena/SynthVerifyReport
+    [:map {:closed true}
+     [:fresh :boolean]
+     [:results [:vector [:ref :citena/SynthVerifyItem]]]
+     [:outputs [:map-of prim/non-empty-string :string]]
+     [:summary [:ref :citena/SynthSummary]]]
+
+    :citena/LedgerHashMismatch
+    [:map {:closed true}
+     [:expected [:ref :citena/Sha256]]
+     [:actual [:ref :citena/Sha256]]]
+
+    :citena/LedgerReleaseEvaluation
+    [:map {:closed true}
+     [:status [:enum :not_checked :applicable :before_since :changed :differs :fails :incomparable]]
+     [:triggered [:vector [:enum :before_since :changed_in :differs_in :fails_in]]]
+     [:target_release [:maybe prim/non-empty-string]]
+     [:release_range [:maybe [:ref :citena/ReleaseRange]]]]
+
+    :citena/LedgerEntryEvaluation
+    [:map {:closed true}
+     [:index prim/non-negative-int]
+     [:id {:optional true} prim/non-empty-string]
+     [:subject {:optional true} prim/non-empty-string]
+     [:observed_at [:ref :citena/Iso8601]]
+     [:outcome [:ref :citena/Outcome]]
+     [:max_age_days {:optional true} prim/positive-int]
+     [:age_days [:maybe :int]]
+     [:age_status [:enum :not_checked :fresh :expired :future]]
+     [:expired :boolean]
+     [:hash_status [:enum :not_checked :matched :drifted :missing]]
+     [:mismatched_hashes [:map-of prim/non-empty-string [:ref :citena/LedgerHashMismatch]]]
+     [:missing_artifacts [:vector prim/non-empty-string]]
+     [:release [:ref :citena/LedgerReleaseEvaluation]]
+     [:flags [:vector [:enum :outcome_changed :outcome_inconclusive :expired
+                       :future_observation :hash_drift :missing_artifact
+                       :release_before_since :release_incomparable
+                       :release_fails :release_differs :release_changed]]]
+     [:details {:optional true} [:map]]]
+
+    :citena/LedgerReport
+    [:map {:closed true}
+     [:ledger_id {:optional true} prim/non-empty-string]
+     [:as_of [:maybe [:ref :citena/Iso8601]]]
+     [:target_release [:maybe prim/non-empty-string]]
+     [:entries [:vector [:ref :citena/LedgerEntryEvaluation]]]
+     [:summary [:ref :citena/LedgerSummary]]]
+
+    :citena/VerifyReport
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:passed :boolean]
+     [:strict :boolean]
+     [:drift_skipped :boolean]
+     [:exit_code [:enum 0 1]]
+     [:failures [:vector [:ref :citena/VerifyFailureCode]]]
+     [:policy_findings [:vector [:ref :citena/PolicyFinding]]]
+     [:unused_witnesses [:vector [:ref :citena/UnusedWitness]]]
+     [:drift [:ref :citena/DriftReport]]
+     [:synth [:ref :citena/SynthVerifyReport]]
+     [:ledgers [:vector [:ref :citena/LedgerReport]]]]
+
+    :citena/ProvenanceReport
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:works [:map-of prim/non-empty-string [:map]]]
+     [:witnesses [:map-of prim/non-empty-string [:map]]]
+     [:nodes [:vector [:ref :citena/ProvenanceNode]]]
+     [:traces_to [:vector [:ref :citena/TraceEdge]]]
+     [:author_clusters [:ref :citena/AuthorClusters]]
+     [:first_party_frontier [:ref :citena/FirstPartyFrontier]]
+     [:synthesis [:vector [:ref :citena/SynthProvenanceEntry]]]
+     [:ledgers [:vector [:ref :citena/LedgerProvenanceEntry]]]]}
+   (build-ir-node-schemas {:ns "citena" :node-ref :citena/IrNode})))
+
+(def default-export-roots
+  "Maps exported schema base names to their root registry schema key."
+  {"citations" :citena/CitationsManifest
+   "config" :citena/Config
+   "drift-report" :citena/DriftReport
+   "ir" :citena/IrDocument
+   "ledger" :citena/Ledger
+   "policy" :citena/PolicyConfig
+   "provenance" :citena/ProvenanceReport
+   "routes" :citena/RouteTable
+   "snapshot-check" :citena/SnapshotCheckReport
+   "sources" :citena/SourcesCatalog
+   "synth-lock" :citena/SynthLock
+   "verify-report" :citena/VerifyReport
+   "watch" :citena/WatchDocument})

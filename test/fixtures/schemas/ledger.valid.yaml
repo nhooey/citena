@@ -3,7 +3,7 @@ ledger_id: observations-main
 entries:
   - id: obs-1
     subject: behavior-check
-    observed_at: '2026-04-01T12:34:56Z'
+    observed_at: "2026-04-01T12:34:56Z"
     outcome: confirmed
     artifact_hashes:
       fixture.md: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

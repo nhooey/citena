@@ -32,7 +32,7 @@ citations:
     verification_status: partial
     path: config/app.toml
     span:
-      start: '[section]'
+      start: "[section]"
       end: flag = true
       match_mode: rendered_text
     hashes:
@@ -65,8 +65,8 @@ citations:
       html_exclude_extra:
         - .currency-toggle
       ignore_spans:
-        - start: '(rendered '
-          end: ' UTC)'
+        - start: "(rendered "
+          end: " UTC)"
           max_chars: 40
     container:
       kind: html_element

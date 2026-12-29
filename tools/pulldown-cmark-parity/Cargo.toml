@@ -6,7 +6,7 @@ publish = false
 
 [[bin]]
 name = "verify-pulldown-cmark-parity"
-path = "../verify-pulldown-cmark-parity.rs"
+path = "src/main.rs"
 
 [dependencies]
 base64 = "0.22"

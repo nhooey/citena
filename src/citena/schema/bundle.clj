@@ -53,19 +53,22 @@
                       (subs r (count defs-path)))))))
         (schema-json/json-nodes node)))
 
-(defn- build-export-def-index
-  [registry default-roots draft defs-path all-defs]
-  (let [manifest-entries
-        (into {}
-              (map (fn [[base-name schema-key]]
-                     (let [doc (schema-json/transform-root-schema schema-key registry draft defs-path)
-                           root-def (schema-json/ref-key->def-name schema-key)
-                           def-names (conj (set (keys (get doc "$defs"))) root-def)]
-                       [base-name {:root-def root-def
-                                   :defs def-names}])))
-              default-roots)]
-    (assoc manifest-entries "defs" {:root-def nil
-                                    :defs (set (keys all-defs))})))
+(def ^:private memoized-export-catalog
+  (memoize
+   (fn [registry default-roots draft defs-path]
+     (let [all-defs (schema-json/collect-all-defs registry defs-path)
+           manifest-entries
+           (into {}
+                 (map (fn [[base-name schema-key]]
+                        (let [doc (schema-json/transform-root-schema schema-key registry draft defs-path)
+                              root-def (schema-json/ref-key->def-name schema-key)
+                              def-names (conj (set (keys (get doc "$defs"))) root-def)]
+                          [base-name {:root-def root-def
+                                      :defs def-names}])))
+                 default-roots)]
+       {:all-defs all-defs
+        :export-index (assoc manifest-entries "defs" {:root-def nil
+                                                      :defs (set (keys all-defs))})}))))
 
 (defn- resolve-citena-urn
   [urn export-index path]
@@ -94,97 +97,120 @@
                 path)))
 
 (defn- scan-consumer-schema
-  "Walks `node` validating `$id`, `$ref`, `$defs`, and legacy `definitions` on
-  schema objects (without misclassifying user property names under
-  `properties`/`$defs`), and collecting resolved URN targets partitioned by
-  whether each URN appears directly inside an `allOf` array."
+  "Walks `node` purely, validating `$id`, `$ref`, `$defs`, and legacy
+  `definitions` on schema objects (without misclassifying user property names
+  under `properties`/`$defs`), and collecting resolved URN targets partitioned
+  by whether each URN appears directly inside an `allOf` array."
   [node export-index]
-  (let [errors (atom [])
-        direct-targets (atom #{})
-        allof-targets (atom #{})
-        urn->def (atom {})
-        err! (fn [code msg p]
-               (swap! errors conj (result/error code msg p)))
-        scan
-        (fn scan [x path in-allof-item?]
-          (cond
-            (map? x)
-            (do
-              (when (contains? x "definitions")
-                (err! :schema/legacy-definitions
-                      "Legacy Draft-07 'definitions' keyword is forbidden; use Draft 2020-12 '$defs'"
-                      (conj path "definitions")))
-              (when (and (contains? x "$defs") (not (map? (get x "$defs"))))
-                (err! :schema/invalid-input
-                      "Consumer schema '$defs' must be a JSON object map"
-                      (conj path "$defs")))
-              (when (contains? x "$id")
-                (let [id-val (get x "$id")]
-                  (cond
-                    (not (string? id-val))
-                    (err! :schema/invalid-input "Consumer schema $id must be a string" (conj path "$id"))
+  (letfn [(add-err [state code msg p]
+            (update state :errors conj (result/error code msg p)))
+          (check-map-keywords [state x path in-allof-item?]
+            (let [s1 (if (contains? x "definitions")
+                       (add-err state
+                                :schema/legacy-definitions
+                                "Legacy Draft-07 'definitions' keyword is forbidden; use Draft 2020-12 '$defs'"
+                                (conj path "definitions"))
+                       state)
+                  s2 (if (and (contains? x "$defs") (not (map? (get x "$defs"))))
+                       (add-err s1
+                                :schema/invalid-input
+                                "Consumer schema '$defs' must be a JSON object map"
+                                (conj path "$defs"))
+                       s1)
+                  s3 (if (contains? x "$id")
+                       (let [id-val (get x "$id")]
+                         (cond
+                           (not (string? id-val))
+                           (add-err s2 :schema/invalid-input "Consumer schema $id must be a string" (conj path "$id"))
 
-                    (not (valid-offline-id? id-val))
-                    (err! :schema/remote-id
-                          (str "Consumer schema $id must be an offline urn: identifier without remote or filesystem paths: "
-                               id-val)
-                          (conj path "$id")))))
-              (when (contains? x "$ref")
+                           (not (valid-offline-id? id-val))
+                           (add-err s2
+                                    :schema/remote-id
+                                    (str "Consumer schema $id must be an offline urn: identifier without remote or filesystem paths: "
+                                         id-val)
+                                    (conj path "$id"))
+
+                           :else s2))
+                       s2)]
+              (if (contains? x "$ref")
                 (let [ref-val (get x "$ref")]
                   (cond
                     (not (string? ref-val))
-                    (err! :schema/invalid-input "Consumer schema $ref must be a string" (conj path "$ref"))
+                    (add-err s3 :schema/invalid-input "Consumer schema $ref must be a string" (conj path "$ref"))
 
                     (string/starts-with? ref-val "#/definitions/")
-                    (err! :schema/legacy-definitions
-                          (str "Legacy #/definitions/ $ref is forbidden; use #/$defs/: " ref-val)
-                          (conj path "$ref"))
+                    (add-err s3
+                             :schema/legacy-definitions
+                             (str "Legacy #/definitions/ $ref is forbidden; use #/$defs/: " ref-val)
+                             (conj path "$ref"))
 
                     (string/starts-with? ref-val "#")
-                    nil
+                    s3
 
                     (string/starts-with? ref-val "urn:citena:")
                     (let [res (resolve-citena-urn ref-val export-index (conj path "$ref"))]
                       (if (result/err? res)
-                        (swap! errors into (:errors res))
-                        (let [def-name (:value res)]
-                          (swap! urn->def assoc ref-val def-name)
-                          (swap! (if in-allof-item? allof-targets direct-targets) conj def-name))))
+                        (update s3 :errors into (:errors res))
+                        (let [def-name (:value res)
+                              target-key (if in-allof-item? :allof-targets :direct-targets)]
+                          (-> s3
+                              (assoc-in [:urn->def ref-val] def-name)
+                              (update target-key conj def-name)))))
 
                     (string/starts-with? ref-val "urn:")
-                    (err! :schema/unknown-urn
-                          (str "Unrecognized external URN $ref: " ref-val)
-                          (conj path "$ref"))
+                    (add-err s3
+                             :schema/unknown-urn
+                             (str "Unrecognized external URN $ref: " ref-val)
+                             (conj path "$ref"))
 
                     :else
-                    (err! :schema/remote-ref
-                          (str "Consumer schema $ref must be a local # fragment or urn:citena:schema: URN: "
-                               ref-val)
-                          (conj path "$ref")))))
-              (doseq [[k v] x]
-                (cond
-                  (contains? non-schema-value-keys k)
-                  nil
+                    (add-err s3
+                             :schema/remote-ref
+                             (str "Consumer schema $ref must be a local # fragment or urn:citena:schema: URN: "
+                                  ref-val)
+                             (conj path "$ref"))))
+                s3)))
+          (scan [state x path in-allof-item?]
+            (cond
+              (map? x)
+              (let [checked (check-map-keywords state x path in-allof-item?)]
+                (reduce-kv (fn [st k v]
+                             (cond
+                               (contains? non-schema-value-keys k)
+                               st
 
-                  (and (contains? schema-map-dict-keys k) (map? v))
-                  (doseq [[prop-k subschema] v]
-                    (scan subschema (conj path k prop-k) false))
+                               (and (contains? schema-map-dict-keys k) (map? v))
+                               (reduce-kv (fn [st' prop-k subschema]
+                                            (scan st' subschema (conj path k prop-k) false))
+                                          st
+                                          v)
 
-                  (and (= "allOf" k) (sequential? v))
-                  (doseq [[idx item] (map-indexed vector v)]
-                    (scan item (conj path "allOf" idx) true))
+                               (and (= "allOf" k) (sequential? v))
+                               (reduce (fn [st' [idx item]]
+                                         (scan st' item (conj path "allOf" idx) true))
+                                       st
+                                       (map-indexed vector v))
 
-                  :else
-                  (scan v (conj path k) false))))
+                               :else
+                               (scan st v (conj path k) false)))
+                           checked
+                           x))
 
-            (sequential? x)
-            (doseq [[idx item] (map-indexed vector x)]
-              (scan item (conj path idx) false))))]
-    (scan node [] false)
-    {:errors @errors
-     :direct-targets @direct-targets
-     :allof-targets @allof-targets
-     :urn->def @urn->def}))
+              (sequential? x)
+              (reduce (fn [st [idx item]]
+                        (scan st item (conj path idx) false))
+                      state
+                      (map-indexed vector x))
+
+              :else
+              state))]
+    (scan {:errors []
+           :direct-targets #{}
+           :allof-targets #{}
+           :urn->def {}}
+          node
+          []
+          false)))
 
 (defn- bfs-closure
   "Deterministically computes the reachable node set from `seeds` via sorted
@@ -409,8 +435,8 @@
         (result/err :schema/unsupported-draft
                     (str "Unsupported $schema dialect (expected " draft "): " (pr-str declared-draft))
                     ["$schema"])
-        (let [all-defs (schema-json/collect-all-defs registry defs-path)
-              export-index (build-export-def-index registry default-roots draft defs-path all-defs)
+        (let [{:keys [all-defs export-index]}
+              (memoized-export-catalog registry default-roots draft defs-path)
               {:keys [errors direct-targets allof-targets urn->def]}
               (scan-consumer-schema normalized export-index)]
           (if (seq errors)

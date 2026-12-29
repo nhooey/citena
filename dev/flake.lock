@@ -33,13 +33,16 @@
       "inputs": {
         "clojure-skills-src": "clojure-skills-src",
         "flake-parts": [
-          "dev-flake-parts"
+          "nix-dev-modules",
+          "flake-parts"
         ],
         "nixpkgs": [
-          "dev-nixpkgs"
+          "nix-dev-modules",
+          "nixpkgs"
         ],
         "systems": [
-          "dev-systems"
+          "nix-dev-modules",
+          "systems"
         ]
       },
       "locked": {
@@ -69,6 +72,32 @@
       "original": {
         "owner": "chaploud",
         "repo": "clojure-skills",
+        "type": "github"
+      }
+    },
+    "declarative-plans": {
+      "inputs": {
+        "flake-parts": [
+          "dev-flake-parts"
+        ],
+        "nixpkgs": [
+          "dev-nixpkgs"
+        ],
+        "systems": [
+          "dev-systems"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798371685,
+        "narHash": "sha256-0TRJVVP+ozSkFX0kbh1i+6uF8uSDdMNt3UPpE/NfBnk=",
+        "owner": "nhooey",
+        "repo": "declarative-plans",
+        "rev": "5f0b1848a35698c340ae299f5fe508fc25cb5f14",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nhooey",
+        "repo": "declarative-plans",
         "type": "github"
       }
     },
@@ -171,10 +200,39 @@
         "type": "github"
       }
     },
+    "nix-dev-modules": {
+      "inputs": {
+        "clojure-repl-nix": "clojure-repl-nix",
+        "flake-parts": [
+          "dev-flake-parts"
+        ],
+        "nix-perf": "nix-perf",
+        "nixpkgs": [
+          "dev-nixpkgs"
+        ],
+        "systems": [
+          "dev-systems"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798464989,
+        "narHash": "sha256-E1sY5BK1fHu31J5nMuGOS/8xmnZMMvT/Jc0A3Xcyl9U=",
+        "owner": "nhooey",
+        "repo": "nix-dev-modules",
+        "rev": "bd9ce3bef1783a840127c1a2182b9e717933ded2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nhooey",
+        "repo": "nix-dev-modules",
+        "type": "github"
+      }
+    },
     "nix-perf": {
       "inputs": {
         "nixpkgs": [
-          "dev-nixpkgs"
+          "nix-dev-modules",
+          "nixpkgs"
         ]
       },
       "locked": {
@@ -193,13 +251,13 @@
     },
     "root": {
       "inputs": {
-        "clojure-repl-nix": "clojure-repl-nix",
+        "declarative-plans": "declarative-plans",
         "dev-flake-parts": "dev-flake-parts",
         "dev-nixpkgs": "dev-nixpkgs",
         "dev-systems": "dev-systems",
         "devshell": "devshell",
         "document-skills": "document-skills",
-        "nix-perf": "nix-perf",
+        "nix-dev-modules": "nix-dev-modules",
         "treefmt-nix": "treefmt-nix"
       }
     },

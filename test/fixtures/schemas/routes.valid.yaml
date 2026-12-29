@@ -10,8 +10,8 @@ routes:
     layer: shipped
     target:
       repo: https://github.com/{owner}/{repo}.git
-      ref: '{ref}'
-      path: '{path}'
+      ref: "{ref}"
+      path: "{path}"
   vendor-docs:
     schemes:
       - https
@@ -27,10 +27,10 @@ routes:
     schemes:
       - https
       - http
-    host: '*'
+    host: "*"
     path: /{*rest}
     provider: web_doc
     witness_kind: web_doc
     layer: shipped
     target:
-      url: '{presentation_url}'
+      url: "{presentation_url}"

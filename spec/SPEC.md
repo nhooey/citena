@@ -16,16 +16,16 @@ Compliant implementations parse Markdown with CommonMark plus GFM tables and str
 
 ### Logical container kinds
 
-| Container kind | Addressing fields | Notes |
-| --- | --- | --- |
-| `heading_section` | `heading_path`, optional `occurrence` | Top-level heading through immediately before the next top-level heading of equal or lesser level, or EOF |
-| `paragraph` | Optional `heading_path`, `index`, optional `occurrence` | Includes logical paragraphs inside tight and loose list items |
-| `list_item` | Optional `heading_path`, `index`, optional `occurrence` | Bullet or ordered list item |
-| `blockquote` | Optional `heading_path`, `index`, optional `occurrence` | Single or nested blockquote |
-| `fenced_code` | Optional `heading_path`, optional `lang`, `index`, optional `occurrence` | Language is the first whitespace-separated token of the info string |
-| `table` | Optional `heading_path`, `index`, optional `occurrence` | GFM table block |
-| `html_element` | `selector`, optional `exclude`, optional `inherit_exclude`, optional `occurrence` | Offline HTML5 DOM-subset container hashed purely via the normative HTML plain-text walker |
-| `json_pointer` | `pointer` (RFC 6901) | Offline JSON container serialized via RFC 8785 JCS |
+| Container kind    | Addressing fields                                                                 | Notes                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `heading_section` | `heading_path`, optional `occurrence`                                             | Top-level heading through immediately before the next top-level heading of equal or lesser level, or EOF |
+| `paragraph`       | Optional `heading_path`, `index`, optional `occurrence`                           | Includes logical paragraphs inside tight and loose list items                                            |
+| `list_item`       | Optional `heading_path`, `index`, optional `occurrence`                           | Bullet or ordered list item                                                                              |
+| `blockquote`      | Optional `heading_path`, `index`, optional `occurrence`                           | Single or nested blockquote                                                                              |
+| `fenced_code`     | Optional `heading_path`, optional `lang`, `index`, optional `occurrence`          | Language is the first whitespace-separated token of the info string                                      |
+| `table`           | Optional `heading_path`, `index`, optional `occurrence`                           | GFM table block                                                                                          |
+| `html_element`    | `selector`, optional `exclude`, optional `inherit_exclude`, optional `occurrence` | Offline HTML5 DOM-subset container hashed purely via the normative HTML plain-text walker                |
+| `json_pointer`    | `pointer` (RFC 6901)                                                              | Offline JSON container serialized via RFC 8785 JCS                                                       |
 
 Raw line-number and `line_range` anchors are forbidden.
 
@@ -79,17 +79,17 @@ Heading rebasing edits only top-level `Heading` AST byte spans so lines starting
 
 `rendered_text` is computed by walking AST nodes recursively:
 
-| Node kind | Output rule |
-| --- | --- |
-| `Text`, `Code` | Literal node text |
-| `SoftLineBreak` | Single ASCII space `" "` |
-| `HardLineBreak` | Single LF `"\n"` |
-| `Emphasis`, `StrongEmphasis`, `Strikethrough`, `Link`, `Image`, `Heading`, `Paragraph`, `TableCell` | Direct concatenation of children |
-| `FencedCodeBlock`, `IndentedCodeBlock` | Literal body with one trailing `\r\n`, `\n`, or `\r` stripped |
-| `TableRow` (and `pulldown-cmark` `TableHead`) | Cell outputs joined with `" \| "` |
-| `TableHead` (when wrapping `TableRow`), `TableBody`, `TableBlock`, `BulletList`, `OrderedList` | Non-blank child outputs joined with `"\n"` |
-| `Document`, `BlockQuote`, `ListItem` | Non-empty child outputs joined with `"\n\n"` |
-| `HtmlInline`, `HtmlBlock`, `ThematicBreak` | Empty string `""` |
+| Node kind                                                                                           | Output rule                                                   |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `Text`, `Code`                                                                                      | Literal node text                                             |
+| `SoftLineBreak`                                                                                     | Single ASCII space `" "`                                      |
+| `HardLineBreak`                                                                                     | Single LF `"\n"`                                              |
+| `Emphasis`, `StrongEmphasis`, `Strikethrough`, `Link`, `Image`, `Heading`, `Paragraph`, `TableCell` | Direct concatenation of children                              |
+| `FencedCodeBlock`, `IndentedCodeBlock`                                                              | Literal body with one trailing `\r\n`, `\n`, or `\r` stripped |
+| `TableRow` (and `pulldown-cmark` `TableHead`)                                                       | Cell outputs joined with `" \| "`                             |
+| `TableHead` (when wrapping `TableRow`), `TableBody`, `TableBlock`, `BulletList`, `OrderedList`      | Non-blank child outputs joined with `"\n"`                    |
+| `Document`, `BlockQuote`, `ListItem`                                                                | Non-empty child outputs joined with `"\n\n"`                  |
+| `HtmlInline`, `HtmlBlock`, `ThematicBreak`                                                          | Empty string `""`                                             |
 
 ## Normalization and canonical JSON
 
@@ -124,13 +124,13 @@ Unbordered or ambiguous multiple matches fail with `ambiguous_span` unless `occu
 
 Every structural anchor resolves into the 4-state truth table below:
 
-| `file` match | `container_exact` match | `container_norm` match | `quote` match | Status | Reason | `rewrap_only` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `true` | `true` | `true` | `true` | `fresh` | `unchanged` | `false` |
-| `false` | `true` | `true` | `true` | `ambient_update` | `ambient_edit` | `false` |
-| any | `false` | `true` | `true` | `context_drift` | `rewrap_only` | `true` |
-| any | any | `false` | `true` | `context_drift` | `semantic_edit` | `false` |
-| any | any | any | `false` | `quote_drift` | `quote_changed` | `false` |
+| `file` match | `container_exact` match | `container_norm` match | `quote` match | Status           | Reason          | `rewrap_only` |
+| ------------ | ----------------------- | ---------------------- | ------------- | ---------------- | --------------- | ------------- |
+| `true`       | `true`                  | `true`                 | `true`        | `fresh`          | `unchanged`     | `false`       |
+| `false`      | `true`                  | `true`                 | `true`        | `ambient_update` | `ambient_edit`  | `false`       |
+| any          | `false`                 | `true`                 | `true`        | `context_drift`  | `rewrap_only`   | `true`        |
+| any          | any                     | `false`                | `true`        | `context_drift`  | `semantic_edit` | `false`       |
+| any          | any                     | any                    | `false`       | `quote_drift`    | `quote_changed` | `false`       |
 
 Missing files, missing/ambiguous containers, missing/ambiguous spans, border mismatches, missing sources, and invalid anchors classify as `quote_drift` with their specific `reason`.
 Whole-file anchors evaluate `container_exact` and `container_norm` as `true`.
@@ -148,7 +148,7 @@ Drift evaluation threads a pure, immutable per-run source cache (zero global mut
 `drift.check_mode` (shipped default `layered` in `resources/citena/defaults.yaml`, or `full` via `--full-audit` / `:check-mode :full`) selects between layered short-circuiting and exhaustive evaluation:
 
 - **Pre-short-circuit guards:** unanchored witnesses, snapshot-only witnesses, missing source files, invalid UTF-8 or oversized files, missing or malformed `span`/`match_mode` (including `html_element` with `raw_markdown`), malformed containers, missing `hashes`, and incomplete or mismatched container-hash pairs fail deterministically before any short-circuit is attempted (`evaluated_to: none`, `short_circuited: false`).
-- **Level 1 → Level 2 short-circuit:** under `layered`, when observed `file_sha256` equals pinned `hashes.file_sha256` and also equals `witness.snapshot_sha256` whenever `snapshot_sha256` is declared, evaluation terminates immediately as `fresh` (`reason: unchanged`, `evaluated_to: file`, `short_circuited: true`) with zero AST or DOM parsing and truthful partial `observed_hashes` (`{file_sha256}`).
+- **Level 1 → Level 2 short-circuit:** under `layered`, when observed `file_sha256` equals pinned `hashes.file_sha256` and also equals `SourceEntry.snapshot.sha256` whenever `snapshot.sha256` is declared, evaluation terminates immediately as `fresh` (`reason: unchanged`, `evaluated_to: file`, `short_circuited: true`) with zero AST or DOM parsing and truthful partial `observed_hashes` (`{file_sha256}`).
 - **Level 2 → Level 3 short-circuit:** under `layered`, when Level 1 differs and the citation declares a Level 2 boundary (`container` or `output_scope`), evaluation resolves the cached Level 2 kernel and short-circuits before Level 3 span extraction (`evaluated_to: container`, `short_circuited: true`) if and only if the Level 2 exact digest matches AND the target is closed under Level 2 exact hashing: `raw_markdown` Markdown containers (`container_exact_sha256` match, partial `observed_hashes: {file_sha256, container_exact_sha256}`), `html_element` containers (`container_exact_sha256` match over the stripped `rendered_text` kernel), or spanless `local_cli` `output_scope` projections (`quote_sha256` match).
 - **Soundness exclusions:** Level 2 never short-circuits when `container_exact_sha256` mismatches (even if `container_norm_sha256` matches, because prose rewrapping can break `raw_markdown` exact spans or mutate quote digests) and never short-circuits Markdown `match_mode: rendered_text` (because outer link-reference definitions `[ref]: url` can change rendered text inside a container without modifying raw container bytes).
 - **Exhaustive `--full-audit` (`full`) mode:** retains the parse-once source and container cache while disabling both short-circuits so every applicable Level 1, Level 2, and Level 3 digest is recomputed against the 16-row truth table, catching hand-edited or corrupted manifests.
@@ -198,11 +198,11 @@ When an anchored citation declares a hash-verified Level 2 boundary (`container`
 
 `citena.snapshot/check-snapshot`, `citena.api/check-snapshot`, and the offline read-only `citena snapshot check` subcommand compare caller-supplied candidate UTF-8 bytes for `(source_id, path)` against all matching project citations (or the source's default `container` / `output_scope` when zero citations yet reference that file) under the effective volatility policy with zero filesystem mutation and zero network I/O:
 
-| Verdict | `raw_changed` | `kernel_changed` | `should_update` | Conditions |
-| --- | --- | --- | --- | --- |
-| `identical` | `false` | `false` | `false` | Candidate `file_sha256` matches every pinned `file_sha256` and declared `witness.snapshot_sha256` (or mounted baseline `file_sha256` for a zero-citation source omitting `snapshot_sha256`) with `files_parsed == 0` |
-| `outer_churn_only` | `true` | `false` | `false` when effective `outer_churn` is `suppress` (or `--kernel-only`); `true` when any matching citation has `outer_churn: report` without `--kernel-only` | Candidate bytes differ while every anchored citation on `(source_id, path)` declares a hash-verified Level 2 boundary (`container` or spanless `output_scope`) and verifies unchanged at Level 2 (or zero-citation source's Level 2 kernel matches mounted baseline kernel) |
-| `kernel_changed` | `true` | `true` | `true` | At least one citation classifies as `context_drift` or `quote_drift`, or any anchored citation lacks a hash-verified Level 2 boundary (whole-file anchor or `output_scope` + `span` without `container`) while raw bytes differ, or an unanchored snapshot-only witness's bytes differ from `witness.snapshot_sha256`, or a zero-citation source lacks a mounted baseline kernel or Level 2 boundary while raw bytes differ (fail-safe even under `--kernel-only`) |
+| Verdict            | `raw_changed` | `kernel_changed` | `should_update`                                                                                                                                              | Conditions                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------ | ------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `identical`        | `false`       | `false`          | `false`                                                                                                                                                      | Candidate `file_sha256` matches every pinned `file_sha256` and declared `SourceEntry.snapshot.sha256` (or mounted baseline `file_sha256` for a zero-citation source omitting `snapshot.sha256`) with `files_parsed == 0`                                                                                                                                                                                                                                              |
+| `outer_churn_only` | `true`        | `false`          | `false` when effective `outer_churn` is `suppress` (or `--kernel-only`); `true` when any matching citation has `outer_churn: report` without `--kernel-only` | Candidate bytes differ while every anchored citation on `(source_id, path)` declares a hash-verified Level 2 boundary (`container` or spanless `output_scope`) and verifies unchanged at Level 2 (or zero-citation source's Level 2 kernel matches mounted baseline kernel)                                                                                                                                                                                           |
+| `kernel_changed`   | `true`        | `true`           | `true`                                                                                                                                                       | At least one citation classifies as `context_drift` or `quote_drift`, or any anchored citation lacks a hash-verified Level 2 boundary (whole-file anchor or `output_scope` + `span` without `container`) while raw bytes differ, or an unanchored snapshot-only source's bytes differ from `SourceEntry.snapshot.sha256`, or a zero-citation source lacks a mounted baseline kernel or Level 2 boundary while raw bytes differ (fail-safe even under `--kernel-only`) |
 
 Reports conform to closed `:citena/SnapshotCheckReport` (exported as `snapshot-check.schema.json` in `packages.<system>.schemas`), attach `affected_citation_ids`, per-citation drift items with `citena.privacy`-redacted unified diffs, `observed_file_sha256`, and deterministic `DriftStats`.
 Candidate loading enforces `citena.shell.sources` path and symlink containment, `limits.max_file_bytes`, and strict UTF-8 decoding.
@@ -213,13 +213,13 @@ Candidate loading enforces `citena.shell.sources` path and symlink containment, 
 Anchored citations (`git_file`, `local_file`, witnessless structural citations, or any citation declaring local `span` + `hashes`) always evaluate strictly through the 4-state hash truth table and fail as `quote_drift` with reason `missing_file` when their source document is absent.
 Unanchored non-local witnesses (`web_doc`, `local_cli`, `experiment`, `bibliographic` declaring none of `container`, `span`, or `hashes`) partition before the missing-file fallback:
 
-| Witness kind | Mounted local file | `snapshot_sha256` | Status | Reason | Default `failed` |
-| --- | --- | --- | --- | --- | --- |
-| `web_doc`, `local_cli` (or any non-local witness declaring `path` or `snapshot_sha256`) | Absent | Any | `unanchored` | `no_local_snapshot` | `false` |
-| `experiment`, `bibliographic` (no `path`) | Absent | Absent | `unanchored` | `unanchored_witness` | `false` |
-| `web_doc`, `local_cli` | Present | Present (matches raw bytes) | `fresh` | `unchanged` | `false` |
-| `web_doc`, `local_cli` | Present | Present (diverges from raw bytes) | `quote_drift` | `snapshot_mismatch` | `true` |
-| Non-local witness | Present | Absent | `unanchored` | `unanchored_witness` | `false` |
+| Witness kind                                                                                 | Mounted local file | `snapshot.sha256`                 | Status        | Reason               | Default `failed` |
+| -------------------------------------------------------------------------------------------- | ------------------ | --------------------------------- | ------------- | -------------------- | ---------------- |
+| `web_doc`, `local_cli` (or any non-local witness declaring `path` or `SourceEntry.snapshot`) | Absent             | Any                               | `unanchored`  | `no_local_snapshot`  | `false`          |
+| `experiment`, `bibliographic` (no `path`)                                                    | Absent             | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
+| `web_doc`, `local_cli`                                                                       | Present            | Present (matches raw bytes)       | `fresh`       | `unchanged`          | `false`          |
+| `web_doc`, `local_cli`                                                                       | Present            | Present (diverges from raw bytes) | `quote_drift` | `snapshot_mismatch`  | `true`           |
+| Non-local witness                                                                            | Present            | Absent                            | `unanchored`  | `unanchored_witness` | `false`          |
 
 Malformed partial anchors on non-local witnesses (declaring `container` or `span` without required `span` + `hashes`) fail deterministically as `quote_drift` with reason `invalid_anchor`.
 `unanchored` items report `failed: false` by default (including under `--strict`) and escalate to failure only when `unanchored` is explicitly listed in `drift.fail_on`.
@@ -227,12 +227,12 @@ Malformed partial anchors on non-local witnesses (declaring `container` or `span
 
 ### Offline vendored snapshots for `web_doc` and `local_cli`
 
-- `WebDocWitness` accepts optional `etag` and `last_modified` HTTP freshness metadata alongside `url`, `snapshot_sha256`, `retrieved_at`, and `archive_url`.
-- `LocalCliWitness` accepts optional `snapshot_sha256` (captured stdout digest) and `stderr_sha256` digests.
-- Vendored snapshots bind strictly through read-only `--source <id>=<dir>` mounts and relative `path` containment (rejecting `..` traversal, escaping symlinks, and files exceeding `limits.max_file_bytes` with exit code `2`) with zero network I/O and zero subprocess execution.
+- `WebDocWitness` accepts optional `etag` and `last_modified` HTTP freshness metadata alongside `url`, `retrieved_at`, and `archive_url`, while vendored snapshot bytes and digests live under `SourceEntry.snapshot`.
+- `LocalCliWitness` accepts optional `stderr_sha256` digests alongside `command`, `tool`, `version`, `observed_at`, and `exit_code`, while captured stdout snapshot digests live under `SourceEntry.snapshot`.
+- Vendored snapshots bind strictly through `citena/snapshots/` auto-mounting or read-only `--source <id>=<dir>` mounts and relative `path` containment (rejecting `..` traversal, escaping symlinks, and files exceeding `limits.max_file_bytes` with exit code `2`) with zero network I/O and zero subprocess execution.
 - Tier 1 webpage snapshots stored as clean Markdown anchor directly with standard Markdown AST containers (`heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table`) and border `span` selectors.
-- For anchored mounted snapshots (`span` + `hashes`, with optional `container`), Level 1 `file_match` requires raw snapshot bytes to match both `hashes.file_sha256` and (when declared) `witness.snapshot_sha256`; whole-snapshot churn outside an unchanged container and quote classifies as `ambient_update` (`ambient_edit`, exit `0`) unless callers opt into `drift.fail_on: [quote_drift, ambient_update]`.
-- `quote_drift` with reason `snapshot_mismatch` (exit `1`) is reserved strictly for unanchored snapshot-only witnesses (mounted `web_doc` or `local_cli` carrying `snapshot_sha256` with `container`, `span`, and `hashes` all omitted) whose raw mounted bytes diverge from `snapshot_sha256`.
+- For anchored mounted snapshots (`span` + `hashes`, with optional `container`), Level 1 `file_match` requires raw snapshot bytes to match both `hashes.file_sha256` and (when declared) `SourceEntry.snapshot.sha256`; whole-snapshot churn outside an unchanged container and quote classifies as `ambient_update` (`ambient_edit`, exit `0`) unless callers opt into `drift.fail_on: [quote_drift, ambient_update]`.
+- `quote_drift` with reason `snapshot_mismatch` (exit `1`) is reserved strictly for unanchored snapshot-only sources (mounted `web_doc` or `local_cli` carrying `SourceEntry.snapshot.sha256` with `container`, `span`, and `hashes` all omitted) whose raw mounted bytes diverge from `snapshot.sha256`.
 
 ### Local CLI output scoping selectors (`output_scope`)
 
@@ -275,17 +275,17 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 
 ### Normative HTML plain-text walker and minimal-kernel hashing
 
-| HTML node or tag group | Output rule |
-| --- | --- |
-| Transparent structural wrappers (`<div>`, `<section>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<aside>`, `<nav>`, `<figure>`, `<details>`, `<dl>`, `<body>`, `<html>`) | Flatten child blocks seamlessly; whitespace-only inter-block text nodes between block siblings are ignored |
-| Block elements (`<p>`, `<h1>`–`<h6>`, `<blockquote>`, `<pre>`, `<figcaption>`, `<dt>`, `<dd>`, `<summary>`, `<caption>`, lists, tables) | Separate non-empty blocks with `"\n\n"` |
-| Lists (`<ul>`, `<ol>`) and table rows (`<tr>` inside `<table>`, `<thead>`, `<tbody>`, `<tfoot>`) | Join non-empty `<li>` items and `<tr>` rows with `"\n"` |
-| Table cells (`<td>`, `<th>`) | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`) per cell and join cells with `" \| "` |
-| `<pre>` | Preserve internal whitespace and indentation verbatim, normalize `\r\n` and `\r` to `\n`, and trim at most one trailing `\n` |
-| Inline tags (`<span>`, `<a>`, `<strong>`, `<b>`, `<em>`, `<i>`, `<code>`, `<mark>`, `<del>`, `<ins>`, `<sub>`, `<sup>`, `<small>`, `<kbd>`, `<samp>`, `<var>`, `<abbr>`, `<cite>`, `<q>`, `<time>`, `<s>`, `<u>`, `<data>`, `<dfn>`, `<bdi>`, `<bdo>`, `<ruby>`, `<rt>`, `<rp>`, `<label>`, `<output>`) | Direct child concatenation |
-| `<br>` | Emit `"\n"` |
-| Leaf block boundaries | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`) |
-| Non-content tags (`<script>`, `<style>`, `<noscript>`, `<template>`), void/media tags (`<hr>`, `<img>`, `<svg>`, etc.), and comments | Emit empty string `""` |
+| HTML node or tag group                                                                                                                                                                                                                                                                                  | Output rule                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Transparent structural wrappers (`<div>`, `<section>`, `<article>`, `<main>`, `<header>`, `<footer>`, `<aside>`, `<nav>`, `<figure>`, `<details>`, `<dl>`, `<body>`, `<html>`)                                                                                                                          | Flatten child blocks seamlessly; whitespace-only inter-block text nodes between block siblings are ignored                   |
+| Block elements (`<p>`, `<h1>`–`<h6>`, `<blockquote>`, `<pre>`, `<figcaption>`, `<dt>`, `<dd>`, `<summary>`, `<caption>`, lists, tables)                                                                                                                                                                 | Separate non-empty blocks with `"\n\n"`                                                                                      |
+| Lists (`<ul>`, `<ol>`) and table rows (`<tr>` inside `<table>`, `<thead>`, `<tbody>`, `<tfoot>`)                                                                                                                                                                                                        | Join non-empty `<li>` items and `<tr>` rows with `"\n"`                                                                      |
+| Table cells (`<td>`, `<th>`)                                                                                                                                                                                                                                                                            | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`) per cell and join cells with `" \| "`                             |
+| `<pre>`                                                                                                                                                                                                                                                                                                 | Preserve internal whitespace and indentation verbatim, normalize `\r\n` and `\r` to `\n`, and trim at most one trailing `\n` |
+| Inline tags (`<span>`, `<a>`, `<strong>`, `<b>`, `<em>`, `<i>`, `<code>`, `<mark>`, `<del>`, `<ins>`, `<sub>`, `<sup>`, `<small>`, `<kbd>`, `<samp>`, `<var>`, `<abbr>`, `<cite>`, `<q>`, `<time>`, `<s>`, `<u>`, `<data>`, `<dfn>`, `<bdi>`, `<bdo>`, `<ruby>`, `<rt>`, `<rp>`, `<label>`, `<output>`) | Direct child concatenation                                                                                                   |
+| `<br>`                                                                                                                                                                                                                                                                                                  | Emit `"\n"`                                                                                                                  |
+| Leaf block boundaries                                                                                                                                                                                                                                                                                   | Trim leading and trailing ASCII whitespace (`[ \t\n\f\r]`)                                                                   |
+| Non-content tags (`<script>`, `<style>`, `<noscript>`, `<template>`), void/media tags (`<hr>`, `<img>`, `<svg>`, etc.), and comments                                                                                                                                                                    | Emit empty string `""`                                                                                                       |
 
 - `container_exact_sha256` hashes the UTF-8 bytes of the unnormalized stripped `rendered_text` kernel emitted by the walker (with zero canonical HTML markup serializer).
 - `container_norm_sha256` hashes `citena.hash/normalize-whitespace` (`:html_element` in prose container kinds) applied to that same stripped text kernel.
@@ -359,13 +359,15 @@ Structured path fields are replaced with `[redacted-local-file]` on `local_file`
 
 Supported subcommands:
 
-- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (emits a closed `:citena/VerifyReport` conforming to `verify-report.schema.json` with `schema_version`, `passed`, `strict`, `drift_skipped`, `exit_code`, `snake_case` `failures[]` plus qualified policy codes, `policy_findings`, `unused_witnesses`, `drift`, `synth` with `fresh`, and `ledgers` with per-entry `expired`)
+- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict | --no-strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (emits a closed `:citena/VerifyReport` conforming to `verify-report.schema.json` with `schema_version`, `passed`, `strict`, `drift_skipped`, `exit_code`, `snake_case` `failures[]` plus qualified policy codes, `policy_findings`, `unused_witnesses`, `drift`, `synth` with `fresh`, and `ledgers` with per-entry `expired`; defaults to `drift.strict: true` from `resources/citena/defaults.yaml`)
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json|yaml] [--check]`
-- `citena drift [--source ID=PATH]... [--strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]`
+- `citena drift [--source ID=PATH]... [--strict | --no-strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (defaults to `drift.strict: true` from `resources/citena/defaults.yaml`)
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json|yaml]`
 - `citena pin [--sources FILE] [--config FILE] [--file PATH | --source ID=PATH --source-id ID [--path RELPATH] | --url URL --out DIR] [--container-kind KIND | --html-selector CSS [--exclude CSS]... [--no-inherit-exclude] | --json-pointer PTR | --scope-*] [--exact TEXT | --start A --end B] [--occurrence N] [--auto-borders] [--list-containers | --preview] [--format yaml|json|human]`
 - `citena snapshot check [--project DIR] [--config FILE] [--sources FILE] [--citations FILE] [--document FILE] [--source ID=PATH]... [--allow-store-root PATH]... --source-id ID [--path RELPATH] --candidate FILE [--kernel-only] [--show-private] [--format human|json|yaml]`
 - `citena snapshot capture <url> --out DIR [--source-id ID] [--capture-cmd PROV=CMD]... [--env-allow VAR]... [--project DIR] [--config FILE] [--user-config FILE] [--show-private] [--format yaml|json|human]`
+- `citena snapshot fetch --source-id ID [--project DIR] [--config FILE] [--user-config FILE] [--capture-cmd PROV=CMD]... [--env-allow VAR]... [--show-private] [--format human|json|yaml]`
+- `citena snapshot refresh [--source-id ID] [--force] [--kernel-only] [--project DIR] [--config FILE] [--user-config FILE] [--capture-cmd PROV=CMD]... [--env-allow VAR]... [--show-private] [--format human|json|yaml]`
 - `citena route <url> [--project DIR] [--config FILE] [--user-config FILE] [--show-private] [--format human|json|yaml]`
 - `citena synth [--check | --write] [--node ID]... [--format human|json|yaml] [--cmd ARGV...]`
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json|yaml]`
@@ -373,11 +375,13 @@ Supported subcommands:
 - `citena schema export [--out DIR]`
 - `citena schema bundle --input FILE [--out FILE] [--check] [--open-allof] [--format human|json|yaml]`
 
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Fresh (including `outer_churn_suppressed`), `ambient_update`, `unanchored` (by default, even under `--strict`), unambiguous `pin` or inspection, `snapshot check` with `should_update: false`, `schema bundle --check` match, or non-strict `context_drift`, `:watch` gap, or `inconclusive` ledger row |
-| `1` | `quote_drift` (including `snapshot_mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient_update`), `snapshot check` with `should_update: true`, actionable `pin` match failures (`missing_container`, `ambiguous_container`, `missing_span`, `ambiguous_span`, `border_mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.yaml`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or `--strict`-escalated `context_drift`, `:watch` gap, or `inconclusive` ledger row |
-| `2` | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure |
+`drift.strict` defaults to `true` in `resources/citena/defaults.yaml` and is read dynamically by `citena.api`, `citena.drift`, and `citena.cli` (pass `--no-strict` or set `drift.strict: false` in `citena.yaml` to disable strict escalation).
+
+| Exit code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Fresh (including `outer_churn_suppressed`), `ambient_update`, `unanchored` (by default, even under strict mode), unambiguous `pin` or inspection, `snapshot check` with `should_update: false`, `schema bundle --check` match, or non-strict (`--no-strict` / `drift.strict: false`) `context_drift`, `:watch` gap, or `inconclusive` ledger row                                                                                                                                                                                                                                                      |
+| `1`       | `quote_drift` (including `snapshot_mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient_update`), `snapshot check` with `should_update: true`, actionable `pin` match failures (`missing_container`, `ambiguous_container`, `missing_span`, `ambiguous_span`, `border_mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.yaml`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or strict-mode (default) `context_drift`, `:watch` gap, `unused_witnesses`, or `inconclusive` ledger row |
+| `2`       | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure                                                                                                                                                                                                                                            |
 
 External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.
 
@@ -391,12 +395,12 @@ External synthesis executes strictly via `ProcessBuilder` argv vectors sourced f
 
 The immutable format-indexed registry maps container kinds to built-in backends while allowing callers to inject overrides via `:parsers` on `citena.api`:
 
-| Format | Built-in backend | Container kinds | Normalization mode |
-| --- | --- | --- | --- |
+| Format      | Built-in backend                                 | Container kinds                                                                   | Normalization mode                                              |
+| ----------- | ------------------------------------------------ | --------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `:markdown` | `citena.markdown.commonmark` (`commonmark-java`) | `heading_section`, `paragraph`, `list_item`, `blockquote`, `fenced_code`, `table` | `:prose` (prose blocks) or `:verbatim` (`fenced_code`, `table`) |
-| `:html` | `citena.html` (`org.jsoup/jsoup`) | `html_element` | `:prose` |
-| `:json` | `citena.json-parser` (RFC 6901 + RFC 8785 JCS) | `json_pointer` | `:verbatim` |
-| `:cli` | `citena.cli-scope` (`output_scope`) | `columns`, `border_section` | `:verbatim` |
+| `:html`     | `citena.html` (`org.jsoup/jsoup`)                | `html_element`                                                                    | `:prose`                                                        |
+| `:json`     | `citena.json-parser` (RFC 6901 + RFC 8785 JCS)   | `json_pointer`                                                                    | `:verbatim`                                                     |
+| `:cli`      | `citena.cli-scope` (`output_scope`)              | `columns`, `border_section`                                                       | `:verbatim`                                                     |
 
 `:citena/JsonPointerContainer` (`kind: json_pointer`, `pointer: <RFC 6901>`) projects the pointed JSON subtree to RFC 8785 JCS canonical JSON bytes for both `container_exact_sha256` and `container_norm_sha256`, unwrapping scalar strings for `match_mode: rendered_text`.
 Key reordering or whitespace changes outside the pointed JSON subtree classify as `ambient_update` (exit `0`), whereas edits inside the pointed JCS subtree classify as `context_drift` or `quote_drift`.
@@ -416,7 +420,7 @@ Cryptographic hashing (`citena.hash`) and `citena.drift/classification-table` re
   - `render_plain_text`: sends `format`, `payload_base64`, optional `selector`, and `limits` → returns `rendered_text`.
   - `shutdown`: `{"protocol_version":1,"id":N,"op":"shutdown"}` → `{"protocol_version":1,"id":N,"ok":true}` before clean worker exit.
 
-`tools/verify-pulldown-cmark-parity.rs --serve-ndjson` implements protocol v1 for `:markdown` over Rust `pulldown-cmark` and passes 100% of `spec/fixtures/markdown/` byte-for-byte against `commonmark-java`.
+`verify-pulldown-cmark-parity --serve-ndjson` (built from `tools/pulldown-cmark-parity/src/`) implements protocol v1 for `:markdown` over Rust `pulldown-cmark` and passes 100% of `spec/fixtures/markdown/` byte-for-byte against `commonmark-java`.
 
 ## Authoring frontend ingestion seam
 

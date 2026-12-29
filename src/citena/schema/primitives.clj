@@ -1,0 +1,240 @@
+(ns citena.schema.primitives
+  "Shared primitive Malli schemas, canonical enum values, regexes, and
+  parameterized configuration schema builders shared between `citena.defaults`
+  and `citena.schema.definitions`."
+  (:require
+   [clojure.string :as string]))
+
+(def rfc6901-pointer-re
+  "Regular expression matching an empty string or valid RFC 6901 JSON Pointer."
+  #"^(?:|/(?:[^~]|~[01])*)$")
+
+(def rfc6901-pointer-schema
+  "Malli regex schema enforcing an empty string or valid RFC 6901 JSON Pointer."
+  [:re {:error/message "must be an empty string or RFC 6901 JSON Pointer starting with /"}
+   rfc6901-pointer-re])
+
+(def non-empty-string
+  [:string {:min 1}])
+
+(def non-negative-int
+  [:int {:min 0}])
+
+(def positive-int
+  [:int {:min 1}])
+
+(def sha256-digest
+  [:re {:error/message "must be sha256:<64 lowercase hex chars>"}
+   #"^sha256:[0-9a-f]{64}$"])
+
+(def snapshot-path-re
+  "Regex enforcing safe relative paths inside `citena/snapshots/` (no leading slash,
+  Windows drive prefix, backslash, CR/LF, empty segments, `.`, or `..`)."
+  #"^(?![A-Za-z]:)(?:[^/\\.\r\n][^/\\\r\n]*|\.[^/\\.\r\n][^/\\\r\n]*|\.\.[^/\\\r\n]+)(?:/(?:[^/\\.\r\n][^/\\\r\n]*|\.[^/\\.\r\n][^/\\\r\n]*|\.\.[^/\\\r\n]+))*$")
+
+(def snapshot-path-schema
+  [:re {:error/message "must be a safe relative path without leading slash, drive prefix, or '..' segments"}
+   snapshot-path-re])
+
+(def git-rev
+  [:re {:error/message "must be a 7-64 char lowercase hex commit hash"}
+   #"^[0-9a-f]{7,64}$"])
+
+(def iso8601-string
+  [:re {:error/message "must be an ISO-8601 date or timestamp string"}
+   #"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$"])
+
+(def visibility-values
+  [:public :private :copyrighted])
+
+(def witness-kind-values
+  [:git_file :github_issue :github_pr :github_pr_comment
+   :ci_run :web_doc :local_file :local_cli :experiment :bibliographic])
+
+(def provider-format-values
+  [:markdown :json :html :cli])
+
+(def provider-projection-kind-values
+  [:raw :json_pointer :html_element :heading_section :output_scope])
+
+(def attestation-tier-values
+  [:ci_signed :ci_logged :local_reproducible :local_claimed])
+
+(def outer-churn-policy-values
+  [:report :suppress])
+
+(def match-mode-values
+  [:raw_markdown :rendered_text])
+
+(def check-mode-values
+  [:layered :full])
+
+(def drift-status-values
+  [:fresh :ambient_update :context_drift :quote_drift :unanchored])
+
+(def route-layer-values
+  [:shipped :user :project])
+
+(def route-scheme-values
+  [:https :http])
+
+(defn keyword-enum
+  "Builds a strict Malli `:enum` schema from keyword values."
+  [kws]
+  (into [:enum] kws))
+
+(defn string-or-keyword-enum
+  "Builds a permissive Malli `:enum` schema accepting both string and keyword
+  representations of `kws` (for un-decoded `citena.defaults` overrides)."
+  [kws]
+  (into [:enum] (concat (map name kws) kws)))
+
+(def visibility-schema
+  (keyword-enum visibility-values))
+
+(def witness-kind-enum
+  (keyword-enum witness-kind-values))
+
+(def ignore-span-schema
+  [:map {:closed true}
+   [:start non-empty-string]
+   [:end non-empty-string]
+   [:max_chars {:optional true} positive-int]])
+
+(defn build-source-profile-schema
+  "Builds the closed Malli schema for a volatility profile entry."
+  [{:keys [outer-churn ignore-span]}]
+  [:map {:closed true}
+   [:extends {:optional true} non-empty-string]
+   [:outer_churn {:optional true} outer-churn]
+   [:html_exclude {:optional true} [:vector non-empty-string]]
+   [:html_exclude_extra {:optional true} [:vector non-empty-string]]
+   [:ignore_spans {:optional true} [:vector {:min 1} ignore-span]]])
+
+(defn build-provider-projection-schema
+  "Builds the closed Malli schema for a provider projection entry, enforcing
+  `rfc6901-pointer-schema` on `:pointer` across both `citena.defaults` and
+  `citena.schema`."
+  [{:keys [kind provider-format]}]
+  [:map {:closed true}
+   [:kind kind]
+   [:pointer {:optional true} rfc6901-pointer-schema]
+   [:selector {:optional true} non-empty-string]
+   [:exclude {:optional true} [:vector non-empty-string]]
+   [:inner_format {:optional true} provider-format]])
+
+(defn build-provider-descriptor-schema
+  "Builds the closed Malli schema for a provider descriptor or override."
+  [{:keys [witness-kind provider-format projection required-base?]
+    :or {required-base? false}}]
+  [:map {:closed true}
+   (if required-base?
+     [:witness_kind witness-kind]
+     [:witness_kind {:optional true} witness-kind])
+   (if required-base?
+     [:format provider-format]
+     [:format {:optional true} provider-format])
+   [:projection {:optional true} projection]
+   [:presentation_url_template {:optional true} non-empty-string]
+   [:attestation_fields {:optional true} [:vector non-empty-string]]
+   [:description {:optional true} :string]])
+
+(defn build-route-rule-schema
+  "Builds the closed Malli schema for a route rule entry."
+  [{:keys [map-key scheme witness-kind layer]}]
+  [:map {:closed true}
+   [:schemes {:optional true} [:vector {:min 1} scheme]]
+   [:host non-empty-string]
+   [:path non-empty-string]
+   [:query {:optional true} [:map-of map-key non-empty-string]]
+   [:provider non-empty-string]
+   [:witness_kind {:optional true} witness-kind]
+   [:target {:optional true} [:map-of map-key :string]]
+   [:private {:optional true} :boolean]
+   [:layer {:optional true} layer]
+   [:description {:optional true} :string]])
+
+(defn build-policy-config-schema
+  "Builds the closed Malli schema for `:policy` configuration."
+  [{:keys [attestation-tier]}]
+  [:map {:closed true}
+   [:require_public {:optional true} :boolean]
+   [:min_attestation {:optional true} [:maybe attestation-tier]]
+   [:forbid_unused_witnesses {:optional true} :boolean]])
+
+(defn build-config-schema
+  "Builds the closed Malli schema form for `citena.yaml`
+  (`resources/citena/defaults.yaml`).
+
+  Parameterized over sub-schema forms so `citena.defaults` (which accepts both
+  string and keyword enum values with keywordized `:map-of` keys) and
+  `citena.schema` (`:citena/Config`, which uses canonical `[:ref :citena/...]`
+  definitions for Draft 2020-12 JSON Schema export) share a single source of
+  truth."
+  [{:keys [map-key match-mode check-mode drift-status profile policy-config
+           provider-override route-rule]}]
+  [:map {:closed true}
+   [:anchor {:optional true}
+    [:map {:closed true}
+     [:allow_duplicate_keys {:optional true} :boolean]
+     [:hash_algorithm {:optional true} [:= "sha256"]]
+     [:match_mode {:optional true} match-mode]
+     [:max_aliases {:optional true} non-negative-int]]]
+   [:capture {:optional true}
+    [:map {:closed true}
+     [:max_stdout_bytes {:optional true} positive-int]
+     [:timeout_seconds {:optional true} positive-int]]]
+   [:drift {:optional true}
+    [:map {:closed true}
+     [:check_mode {:optional true} check-mode]
+     [:fail_on {:optional true} [:vector drift-status]]
+     [:profiles {:optional true} [:map-of map-key profile]]
+     [:show_suppressed {:optional true} :boolean]
+     [:strict {:optional true} :boolean]
+     [:watch_gaps {:optional true} :boolean]]]
+   [:emit {:optional true}
+    [:map {:closed true}
+     [:drift_report_filename {:optional true} non-empty-string]
+     [:primary_filename {:optional true} non-empty-string]
+     [:provenance_filename {:optional true} non-empty-string]
+     [:rationale_filename {:optional true} non-empty-string]
+     [:schemas_dir {:optional true} non-empty-string]]]
+   [:limits {:optional true}
+    [:map {:closed true}
+     [:max_ast_nodes {:optional true} positive-int]
+     [:max_file_bytes {:optional true} positive-int]
+     [:max_ignore_span_chars {:optional true} positive-int]
+     [:max_recovery_candidates {:optional true} positive-int]
+     [:max_yaml_code_points {:optional true} positive-int]]]
+   [:parser_worker {:optional true}
+    [:map {:closed true}
+     [:max_frame_bytes {:optional true} positive-int]
+     [:timeout_seconds {:optional true} positive-int]]]
+   [:policy {:optional true} policy-config]
+   [:privacy {:optional true}
+    [:map {:closed true}
+     [:redacted_excerpt_placeholder {:optional true} non-empty-string]
+     [:redacted_path_placeholder {:optional true} non-empty-string]
+     [:show_private {:optional true} :boolean]]]
+   [:project {:optional true}
+    [:map {:closed true}
+     [:default_dir {:optional true} non-empty-string]
+     [:snapshots_dir {:optional true} non-empty-string]]]
+   [:providers {:optional true} [:map-of map-key provider-override]]
+   [:routes {:optional true} [:map-of map-key route-rule]]
+   [:schema {:optional true}
+    [:map {:closed true}
+     [:definitions_path {:optional true} non-empty-string]
+     [:draft {:optional true} non-empty-string]
+     [:exported_schemas {:optional true} [:vector non-empty-string]]]]
+   [:synthesis {:optional true}
+    [:map {:closed true}
+     [:lock_path {:optional true} non-empty-string]
+     [:max_stdout_bytes {:optional true} positive-int]
+     [:timeout_seconds {:optional true} positive-int]]]])
+
+(defn non-blank-key?
+  "Returns true when `k` is a non-blank string or keyword."
+  [k]
+  (or (keyword? k)
+      (and (string? k) (not (string/blank? k)))))

@@ -185,6 +185,19 @@ sources:
       repo: example/repo
       number: 42
       accessed_at: "2026-04-01T12:00:00Z"
+  src-gh-issue-comment:
+    path: snapshots/issue-42-comment-2002.json
+    snapshot:
+      sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    witness:
+      witness_id: w-gh-issue-comment
+      kind: discussion
+      provider: github_issue_comment
+      presentation_url: https://github.com/example/repo/issues/42#issuecomment-2002
+      repo: example/repo
+      number: 42
+      comment_id: 2002
+      accessed_at: "2026-04-01T12:00:00Z"
   src-mailing-list:
     path: snapshots/thread-1.json
     witness:

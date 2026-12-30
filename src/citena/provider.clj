@@ -8,10 +8,13 @@
   (:require
    [cheshire.core :as json]
    [citena.defaults :as defaults]
+   [citena.hash :as hash]
+   [citena.json-parser :as json-parser]
    [citena.parser :as parser]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.utf8 :as utf8]
+   [clojure.string :as string]
    [medley.core :as medley])
   (:import
    (java.nio.charset StandardCharsets)))
@@ -292,8 +295,140 @@
     {:text text
      :bytes (.getBytes ^String text StandardCharsets/UTF_8)}))
 
+(defn- extract-author-name
+  [comment-map]
+  (let [author (fetch-key comment-map :author)
+        user (fetch-key comment-map :user)]
+    (cond
+      (string? author) author
+      (map? author) (or (fetch-key author :username)
+                        (fetch-key author :login)
+                        (fetch-key author :name))
+      (string? user) user
+      (map? user) (or (fetch-key user :login)
+                      (fetch-key user :username)
+                      (fetch-key user :name))
+      :else nil)))
+
+(defn- normalize-thread-comment
+  [idx raw-comment]
+  (if-not (map? raw-comment)
+    (result/err :provider/invalid-thread-snapshot
+                "Thread snapshot comment must be a map"
+                [:comments idx])
+    (let [cid (or (fetch-key raw-comment :id)
+                  (fetch-key raw-comment :message_id))
+          author (extract-author-name raw-comment)
+          created-at (fetch-key raw-comment :created_at)
+          raw-body (fetch-key raw-comment :body)
+          body (if (nil? raw-body) "" raw-body)]
+      (result/ok {:id cid
+                  :author author
+                  :created_at created-at
+                  :body body}))))
+
+(defn- normalize-thread-labels
+  [raw-labels]
+  (cond
+    (nil? raw-labels) nil
+    (not (sequential? raw-labels)) raw-labels
+    :else
+    (->> raw-labels
+         (map (fn [lbl]
+                (cond
+                  (string? lbl) lbl
+                  (map? lbl) (fetch-key lbl :name)
+                  :else lbl)))
+         (filter #(and (string? %) (pos? (count %))))
+         distinct
+         sort
+         vec)))
+
+(defn normalize-thread-snapshot
+  "Purely normalizes a raw forge thread JSON payload (string, byte array, or
+  parsed map) into the canonical closed `:citena/ThreadSnapshot` envelope,
+  stripping volatile fields (`reactions`, `updated_at`, viewer-specific flags,
+  and transient API metadata) and serializing deterministically via RFC 8785
+  JCS (`citena.hash/canonical-json`).
+
+  Returns a `citena.result` holding `{:snapshot map :text jcs-str :bytes jcs-bytes}`."
+  ([raw-input]
+   (normalize-thread-snapshot raw-input {}))
+  ([raw-input opts]
+   (result/let-ok [parsed (if (map? raw-input)
+                            (result/ok raw-input)
+                            (result/bind
+                             (json-parser/decode-json-input raw-input
+                                                            (select-keys opts [:max-file-bytes]))
+                             (fn [{:keys [text]}]
+                               (json-parser/parse-json-strict text
+                                                              (select-keys opts [:max-ast-nodes])))))]
+     (if-not (map? parsed)
+       (result/err :provider/invalid-thread-snapshot
+                   "Thread snapshot payload must be a JSON object"
+                   [:thread_snapshot])
+       (let [raw-comments (fetch-key parsed :comments)]
+         (if (and (some? raw-comments) (not (sequential? raw-comments)))
+           (result/err :provider/invalid-thread-snapshot
+                       "Thread snapshot :comments must be a JSON array"
+                       [:comments])
+           (result/let-ok [comments (result/collect
+                                     (map-indexed normalize-thread-comment (or raw-comments [])))
+                           :let [state (fetch-key parsed :state)
+                                 state-reason (fetch-key parsed :state_reason)
+                                 labels (normalize-thread-labels (fetch-key parsed :labels))
+                                 draft (fetch-key parsed :draft)
+                                 merged-at (fetch-key parsed :merged_at)
+                                 raw-body (let [b (fetch-key parsed :body)]
+                                            (if (some? b) b (fetch-key parsed :description)))
+                                 body (if (nil? raw-body) "" raw-body)
+                                 candidate (medley/assoc-some
+                                            {:state state
+                                             :body body
+                                             :comments (vec comments)}
+                                            :state_reason (when (and (string? state-reason)
+                                                                     (not (string/blank? state-reason)))
+                                                            state-reason)
+                                            :labels labels
+                                            :draft (when (some? draft) draft)
+                                            :merged_at (when (and (string? merged-at)
+                                                                  (not (string/blank? merged-at)))
+                                                         merged-at))]
+                           valid (schema/validate :citena/ThreadSnapshot candidate)]
+             (let [jcs-str (hash/canonical-json valid)
+                   jcs-bytes (.getBytes ^String jcs-str StandardCharsets/UTF_8)]
+               (result/ok {:snapshot valid
+                           :text jcs-str
+                           :bytes jcs-bytes})))))))))
+
+(defn- project-json-pointer
+  [parsers provider-id proj ^bytes raw-bytes pres-url opts]
+  (let [ptr (or (:pointer proj) "")
+        selector {:kind :json_pointer :pointer ptr}]
+    (result/map-ok
+     (parser/extract-container-for parsers selector raw-bytes opts)
+     (fn [node]
+       (if (= :markdown (:inner_format proj))
+         (let [{:keys [text bytes]} (json-string->markdown-bytes (:text node))]
+           (medley/assoc-some
+            {:provider provider-id
+             :format :markdown
+             :bytes bytes
+             :text text
+             :container node
+             :projected? true}
+            :presentation_url pres-url))
+         (medley/assoc-some
+          {:provider provider-id
+           :format :json
+           :bytes (:raw-bytes node)
+           :text (:text node)
+           :container node
+           :projected? true}
+          :presentation_url pres-url))))))
+
 (defn- project-declarative
-  [provider-id descriptor ^bytes raw-bytes pres-url opts]
+  [source-entry provider-id descriptor ^bytes raw-bytes pres-url opts]
   (let [parsers (parser/resolve-parsers opts)
         proj (:projection descriptor)
         proj-kind (or (:kind proj) :raw)
@@ -312,29 +447,31 @@
           :presentation_url pres-url)))
 
       :json_pointer
-      (let [ptr (or (:pointer proj) "")
-            selector {:kind :json_pointer :pointer ptr}]
-        (result/map-ok
-         (parser/extract-container-for parsers selector raw-bytes opts)
-         (fn [node]
-           (if (= :markdown (:inner_format proj))
-             (let [{:keys [text bytes]} (json-string->markdown-bytes (:text node))]
-               (medley/assoc-some
-                {:provider provider-id
-                 :format :markdown
-                 :bytes bytes
-                 :text text
-                 :container node
-                 :projected? true}
-                :presentation_url pres-url))
+      (project-json-pointer parsers provider-id proj raw-bytes pres-url opts)
+
+      :thread_snapshot
+      (let [container-kind (get-in source-entry [:container :kind])
+            thread-json-mode? (or (= :thread-snapshot (:projection-mode opts))
+                                  (= :json_pointer container-kind)
+                                  (not= :markdown (:inner_format proj)))]
+        (if thread-json-mode?
+          (result/map-ok
+           (normalize-thread-snapshot raw-bytes opts)
+           (fn [{:keys [snapshot text bytes]}]
              (medley/assoc-some
               {:provider provider-id
                :format :json
-               :bytes (:raw-bytes node)
-               :text (:text node)
-               :container node
+               :bytes bytes
+               :text text
+               :thread_snapshot snapshot
                :projected? true}
-              :presentation_url pres-url)))))
+              :presentation_url pres-url)))
+          (project-json-pointer parsers
+                                provider-id
+                                (assoc proj :pointer (or (:pointer proj) "/body"))
+                                raw-bytes
+                                pres-url
+                                opts)))
 
       :html_element
       (let [selector (medley/assoc-some {:kind :html_element
@@ -374,7 +511,7 @@
                    [:witness])
        (result/let-ok [bs (utf8/->utf8-bytes raw-input)
                        providers (resolve-providers opts)]
-         (let [descriptor (get providers pid)
+         (let [descriptor (resolve-witness-descriptor witness providers)
                pres-url (render-presentation-url witness descriptor)
                custom-fn (lookup-custom-provider (:source-providers opts) witness)]
            (cond
@@ -387,19 +524,62 @@
                          [:source-providers pid])
 
              (some? descriptor)
-             (project-declarative pid descriptor bs pres-url opts)
+             (project-declarative source-entry pid descriptor bs pres-url opts)
 
              :else
              (result/err :provider/unknown-provider
                          (str "Unknown source provider: " pid)
                          [:witness :provider]))))))))
 
+(defn thread-snapshot-provider?
+  "Returns true when `witness` (or source entry containing `:witness`) resolves
+  to a provider descriptor whose `:projection` `:kind` is `:thread_snapshot`."
+  ([witness-or-entry]
+   (thread-snapshot-provider? witness-or-entry {}))
+  ([witness-or-entry opts]
+   (let [witness (or (:witness witness-or-entry) witness-or-entry)]
+     (when (map? witness)
+       (let [providers-res (resolve-providers opts)]
+         (when (result/ok? providers-res)
+           (let [desc (resolve-witness-descriptor witness (:value providers-res))]
+             (= :thread_snapshot (get-in desc [:projection :kind])))))))))
+
+(defn projection-mode-for-overlay
+  "Returns the effective projection mode keyword (`:thread-snapshot`,
+  `:markdown`, or `:default`) for `overlay` under `opts`."
+  [overlay opts]
+  (let [witness (:witness overlay)]
+    (if-not (map? witness)
+      :default
+      (let [providers-res (resolve-providers opts)]
+        (if-not (result/ok? providers-res)
+          :default
+          (let [desc (resolve-witness-descriptor witness (:value providers-res))
+                proj (:projection desc)
+                container-kind (get-in overlay [:container :kind])]
+            (cond
+              (= :thread_snapshot (:kind proj))
+              (if (or (= :thread-snapshot (:projection-mode opts))
+                      (= :json_pointer container-kind)
+                      (not= :markdown (:inner_format proj)))
+                :thread-snapshot
+                :markdown)
+
+              (and (= :json_pointer (:kind proj))
+                   (= :markdown (:inner_format proj)))
+              :markdown
+
+              :else :default)))))))
+
 (defn should-project-overlay?
   "Returns true when `overlay` should be projected through `citena.provider`
   prior to anchor/drift evaluation:
   - Always true when a custom `:source-providers` callback matches the witness.
+  - Always true when the witness's declarative provider uses `:thread_snapshot`
+    projection (normalizing structured thread snapshots for `:json_pointer` or
+    projecting `/body` for Markdown anchors).
   - True when the witness's declarative provider projects a JSON field into
-    `:markdown` (such as `github_issue`/`github_pr`/`github_pr_comment` `/body`)
+    `:markdown` (such as `github_issue_comment`/`github_pr_comment` `/body`)
     and the overlay does not directly target `:json_pointer`."
   [overlay opts]
   (let [witness (:witness overlay)]
@@ -407,15 +587,21 @@
       (not (map? witness)) false
       (some? (lookup-custom-provider (:source-providers opts) witness)) true
       :else
-      (let [container-kind (get-in overlay [:container :kind])
-            scope-kind (get-in overlay [:output_scope :kind])]
-        (if (or (= :json_pointer container-kind)
-                (= :json_pointer scope-kind))
-          false
-          (let [providers-res (resolve-providers opts)]
-            (if (result/ok? providers-res)
-              (let [pid (provider-id-for-witness witness)
-                    proj (get-in (:value providers-res) [pid :projection])]
-                (and (= :json_pointer (:kind proj))
-                     (= :markdown (:inner_format proj))))
-              false)))))))
+      (let [providers-res (resolve-providers opts)]
+        (if (result/ok? providers-res)
+          (let [desc (resolve-witness-descriptor witness (:value providers-res))
+                proj (:projection desc)
+                container-kind (get-in overlay [:container :kind])
+                scope-kind (get-in overlay [:output_scope :kind])]
+            (cond
+              (= :thread_snapshot (:kind proj))
+              true
+
+              (or (= :json_pointer container-kind)
+                  (= :json_pointer scope-kind))
+              false
+
+              :else
+              (and (= :json_pointer (:kind proj))
+                   (= :markdown (:inner_format proj)))))
+          false)))))

@@ -31,6 +31,7 @@ expected_schemas=(
   routes.schema.json
   snapshot-check.schema.json
   sources.schema.json
+  thread-snapshot.schema.json
   verify-report.schema.json
   watch.schema.json
 )

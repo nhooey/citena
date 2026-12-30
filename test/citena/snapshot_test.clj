@@ -1,8 +1,10 @@
 (ns citena.snapshot-test
   (:require
+   [cheshire.core :as json]
    [citena.anchor :as anchor]
    [citena.api :as api]
    [citena.hash :as hash]
+   [citena.provider :as provider]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
@@ -470,3 +472,165 @@
                        (= (:sha256 (:value r1)) (:sha256 (:value r2)))
                        (= (:text (:value r1))
                           (str (string/join "\n" (subvec (vec lines) (dec start-idx) end-idx)) "\n"))))))
+
+(deftest structured-thread-snapshot-check-and-drift-test
+  (let [base-pr {:state "open"
+                 :labels [{:name "spec"}]
+                 :draft false
+                 :updated_at "2026-04-01T12:00:00Z"
+                 :reactions {:total_count 1 :+1 1}
+                 :viewer_did_author false
+                 :body "# RFC\n\nAdopt canonical thread snapshots.\n"
+                 :comments [{:id 1001
+                             :user {:login "alice"}
+                             :created_at "2026-04-01T12:10:00Z"
+                             :updated_at "2026-04-01T12:10:00Z"
+                             :reactions {:total_count 0}
+                             :body "LGTM."}]}
+        v1-raw (json/generate-string base-pr)
+        v1-sha (hash/sha256-string v1-raw)
+        v1-norm (:value (provider/normalize-thread-snapshot v1-raw))
+        outer-churn-raw (json/generate-string
+                         (-> base-pr
+                             (assoc :updated_at "2026-04-03T09:00:00Z"
+                                    :reactions {:total_count 25 :rocket 25}
+                                    :viewer_did_author true)
+                             (assoc-in [:comments 0 :reactions] {:total_count 9})
+                             (assoc-in [:comments 0 :updated_at] "2026-04-03T09:00:00Z")))
+        closed-raw (json/generate-string
+                    (assoc base-pr :state "closed" :state_reason "completed"))
+        merged-raw (json/generate-string
+                    (assoc base-pr :state "closed" :merged_at "2026-04-02T16:00:00Z"))
+        appended-comment-raw (json/generate-string
+                              (update base-pr :comments conj
+                                      {:id 1002
+                                       :user {:login "bob"}
+                                       :created_at "2026-04-02T17:00:00Z"
+                                       :body "Follow-up caveat added."}))
+        edited-body-raw (json/generate-string
+                         (assoc base-pr :body "# RFC\n\nAdopt canonical thread snapshots v2.\n"))]
+    (testing "zero-citation check-snapshot on github_pr classifies reactions/updated_at as outer_churn_only and state/merge/comments/body as kernel_changed"
+      (let [proj {:sources {:schema_version 1
+                            :sources {"pr-99" {:path "snapshots/pr-99.json"
+                                               :snapshot {:sha256 v1-sha}
+                                               :profile "volatile-web"
+                                               :witness {:witness_id "w-pr-99"
+                                                         :kind :change_request
+                                                         :provider "github_pr"
+                                                         :repo "example/repo"
+                                                         :number 99}}}}
+                  :citations {:schema_version 1
+                              :citations []}}
+            store {"pr-99" {"snapshots/pr-99.json" v1-raw}}
+            r-same (api/check-snapshot proj v1-raw {:source-id "pr-99" :source-store store})
+            r-churn (api/check-snapshot proj outer-churn-raw {:source-id "pr-99" :source-store store})
+            r-closed (api/check-snapshot proj closed-raw {:source-id "pr-99" :source-store store})
+            r-merged (api/check-snapshot proj merged-raw {:source-id "pr-99" :source-store store})
+            r-comment (api/check-snapshot proj appended-comment-raw {:source-id "pr-99" :source-store store})
+            r-body (api/check-snapshot proj edited-body-raw {:source-id "pr-99" :source-store store})]
+        (is (= :identical (:verdict (:value r-same))))
+        (is (= :outer_churn_only (:verdict (:value r-churn))))
+        (is (true? (:raw_changed (:value r-churn))))
+        (is (false? (:kernel_changed (:value r-churn))))
+        (is (false? (:should_update (:value r-churn))))
+        (doseq [[label r] [["closed" r-closed]
+                           ["merged" r-merged]
+                           ["appended-comment" r-comment]
+                           ["edited-body" r-body]]]
+          (is (result/ok? r) label)
+          (is (= :kernel_changed (:verdict (:value r))) label)
+          (is (true? (:kernel_changed (:value r))) label)
+          (is (true? (:should_update (:value r))) label))))
+
+    (testing "cited thread snapshot preserves /body and /comments/0/body anchoring while suppressing volatile churn"
+      (let [root-cont {:kind :json_pointer :pointer ""}
+            root-span {:exact "\"state\":\"open\"" :match_mode :raw_markdown}
+            root-hashes (pin-hashes (:bytes v1-norm) root-cont root-span)
+            comment-cont {:kind :json_pointer :pointer "/comments/0/body"}
+            comment-span {:exact "LGTM." :match_mode :rendered_text}
+            comment-hashes (pin-hashes (:bytes v1-norm) comment-cont comment-span)
+            proj {:sources {:schema_version 1
+                            :sources {"pr-99" {:path "snapshots/pr-99.json"
+                                               :snapshot {:sha256 v1-sha}
+                                               :profile "volatile-web"
+                                               :witness {:witness_id "w-pr-99"
+                                                         :kind :change_request
+                                                         :provider "github_pr"
+                                                         :repo "example/repo"
+                                                         :number 99}}}}
+                  :citations {:schema_version 1
+                              :citations [{:source_id "pr-99"
+                                           :mode :cite
+                                           :container root-cont
+                                           :span root-span
+                                           :hashes root-hashes}
+                                          {:source_id "pr-99"
+                                           :mode :cite
+                                           :container comment-cont
+                                           :span comment-span
+                                           :hashes comment-hashes}]}}
+            r-churn (api/check-snapshot proj outer-churn-raw {:source-id "pr-99"})
+            r-comment (api/check-snapshot proj appended-comment-raw {:source-id "pr-99"})
+            r-merged (api/check-snapshot proj merged-raw {:source-id "pr-99"})]
+        (is (= :outer_churn_only (:verdict (:value r-churn))))
+        (is (false? (:should_update (:value r-churn))))
+        (is (= :kernel_changed (:verdict (:value r-comment))))
+        (is (= :kernel_changed (:verdict (:value r-merged))))))
+
+    (testing "declarative non-GitHub forge (GitLab) thread_snapshot provider works via YAML overrides"
+      (let [gl-providers {:gitlab_mr {:witness_kind :change_request
+                                      :format :json
+                                      :projection {:kind :thread_snapshot
+                                                   :pointer "/description"
+                                                   :inner_format :markdown}
+                                      :presentation_url_template "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+                                      :snapshot_backed true
+                                      :code_ref_target false
+                                      :conditional_http true}}
+            gl-v1 (json/generate-string
+                   {:state "opened"
+                    :labels ["backend"]
+                    :updated_at "2026-04-01T10:00:00Z"
+                    :description "GitLab MR body"
+                    :comments [{:id "note_10"
+                                :author {:username "carol"}
+                                :created_at "2026-04-01T11:00:00Z"
+                                :body "Initial review."}]})
+            gl-churn (json/generate-string
+                      {:state "opened"
+                       :labels ["backend"]
+                       :updated_at "2026-04-04T10:00:00Z"
+                       :reactions {:thumbsup 5}
+                       :description "GitLab MR body"
+                       :comments [{:id "note_10"
+                                   :author {:username "carol"}
+                                   :created_at "2026-04-01T11:00:00Z"
+                                   :body "Initial review."}]})
+            gl-merged (json/generate-string
+                       {:state "merged"
+                        :labels ["backend"]
+                        :merged_at "2026-04-04T12:00:00Z"
+                        :description "GitLab MR body"
+                        :comments [{:id "note_10"
+                                    :author {:username "carol"}
+                                    :created_at "2026-04-01T11:00:00Z"
+                                    :body "Initial review."}]})
+            proj {:sources {:schema_version 1
+                            :sources {"gl-mr" {:path "snapshots/gl-mr.json"
+                                               :snapshot {:sha256 (hash/sha256-string gl-v1)}
+                                               :profile "volatile-web"
+                                               :witness {:witness_id "w-gl-mr"
+                                                         :kind :change_request
+                                                         :provider "gitlab_mr"
+                                                         :repo "team/app"
+                                                         :number 17}}}}
+                  :citations {:schema_version 1 :citations []}}
+            store {"gl-mr" {"snapshots/gl-mr.json" gl-v1}}
+            r-churn (api/check-snapshot proj gl-churn {:source-id "gl-mr"
+                                                       :source-store store
+                                                       :providers gl-providers})
+            r-merged (api/check-snapshot proj gl-merged {:source-id "gl-mr"
+                                                         :source-store store
+                                                         :providers gl-providers})]
+        (is (= :outer_churn_only (:verdict (:value r-churn))))
+        (is (= :kernel_changed (:verdict (:value r-merged))))))))

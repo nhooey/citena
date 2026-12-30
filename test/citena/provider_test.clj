@@ -366,3 +366,89 @@
     (is (result/err? (defaults/parse-cli-store-spec "missing-equals")))
     (is (result/err? (defaults/parse-cli-store-spec "=no-ns")))
     (is (result/err? (defaults/parse-cli-store-spec "git=")))))
+
+(deftest structured-thread-snapshot-normalization-and-projection-test
+  (let [raw-gh-v1 (json/generate-string
+                   {:state "open"
+                    :state_reason nil
+                    :labels [{:name "spec"} {:name "bug"}]
+                    :draft false
+                    :merged_at nil
+                    :updated_at "2026-04-01T12:00:00Z"
+                    :reactions {:total_count 2 :+1 2}
+                    :viewer_can_update true
+                    :body "# Proposal\n\nAll snapshots strip volatile metadata.\n"
+                    :comments [{:id 1001
+                                :user {:login "alice"}
+                                :created_at "2026-04-01T12:05:00Z"
+                                :updated_at "2026-04-01T12:06:00Z"
+                                :reactions {:total_count 1}
+                                :body "First review comment."}]})
+        raw-gh-churn (json/generate-string
+                      {:state "open"
+                       :labels [{:name "bug"} {:name "spec"}]
+                       :draft false
+                       :updated_at "2026-04-05T18:30:00Z"
+                       :reactions {:total_count 99 :heart 50}
+                       :viewer_can_update false
+                       :performed_via_github_app {:id 123}
+                       :body "# Proposal\n\nAll snapshots strip volatile metadata.\n"
+                       :comments [{:id 1001
+                                   :user {:login "alice"}
+                                   :created_at "2026-04-01T12:05:00Z"
+                                   :updated_at "2026-04-05T18:30:00Z"
+                                   :reactions {:total_count 42}
+                                   :body "First review comment."}]})
+        raw-gitlab (json/generate-string
+                    {:state "opened"
+                     :labels ["enhancement"]
+                     :description "GitLab MR description."
+                     :updated_at "2026-04-02T00:00:00Z"
+                     :comments [{:id "note_5544"
+                                 :author {:username "bob"}
+                                 :created_at "2026-04-02T01:00:00Z"
+                                 :body "Looks good on GitLab."}]})]
+    (testing "normalize-thread-snapshot strips volatile reactions, updated_at, and viewer fields deterministically"
+      (let [r1 (provider/normalize-thread-snapshot raw-gh-v1)
+            r2 (provider/normalize-thread-snapshot raw-gh-churn)
+            r-gl (provider/normalize-thread-snapshot raw-gitlab)]
+        (is (result/ok? r1) (pr-str r1))
+        (is (result/ok? r2) (pr-str r2))
+        (is (= (:text (:value r1)) (:text (:value r2))))
+        (is (= {:state "open"
+                :labels ["bug" "spec"]
+                :draft false
+                :body "# Proposal\n\nAll snapshots strip volatile metadata.\n"
+                :comments [{:id 1001
+                            :author "alice"
+                            :created_at "2026-04-01T12:05:00Z"
+                            :body "First review comment."}]}
+               (:snapshot (:value r1))))
+        (is (result/ok? r-gl) (pr-str r-gl))
+        (is (= "GitLab MR description." (get-in r-gl [:value :snapshot :body])))
+        (is (= "bob" (get-in r-gl [:value :snapshot :comments 0 :author])))))
+
+    (testing "github_issue projects canonical thread JSON for :json_pointer and Markdown for /body anchors"
+      (let [issue-witness {:witness_id "w-issue"
+                           :kind :discussion
+                           :provider "github_issue"
+                           :repo "example/repo"
+                           :number 42}
+            json-entry {:witness issue-witness
+                        :container {:kind :json_pointer :pointer "/comments/0/body"}}
+            md-entry {:witness issue-witness
+                      :container {:kind :paragraph :heading_path ["Proposal"] :index 0}}
+            json-proj (provider/project-source json-entry raw-gh-v1)
+            md-proj (provider/project-source md-entry raw-gh-v1)]
+        (is (result/ok? json-proj))
+        (is (= :json (:format (:value json-proj))))
+        (let [comment-anchor (anchor/resolve-anchor (:bytes (:value json-proj))
+                                                    {:container {:kind :json_pointer :pointer "/comments/0/body"}
+                                                     :span {:exact "First review comment." :match_mode :rendered_text}})]
+          (is (result/ok? comment-anchor) (pr-str comment-anchor)))
+        (is (result/ok? md-proj))
+        (is (= :markdown (:format (:value md-proj))))
+        (let [body-anchor (anchor/resolve-anchor (:bytes (:value md-proj))
+                                                 {:container {:kind :paragraph :heading_path ["Proposal"] :index 0}
+                                                  :span {:exact "strip volatile metadata" :match_mode :raw_markdown}})]
+          (is (result/ok? body-anchor) (pr-str body-anchor)))))))

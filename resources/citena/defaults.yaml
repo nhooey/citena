@@ -60,6 +60,7 @@ schema:
     - provenance
     - routes
     - snapshot-check
+    - thread-snapshot
     - verify-report
     - watch
 stores:

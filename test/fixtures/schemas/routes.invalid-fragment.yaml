@@ -1,0 +1,9 @@
+schema_version: 1
+routes:
+  empty-fragment:
+    schemes:
+      - https
+    host: github.com
+    path: /{owner}/{repo}/issues/{number}
+    fragment: ""
+    provider: github_issue_comment

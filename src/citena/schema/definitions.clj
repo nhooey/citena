@@ -436,6 +436,23 @@
 
     :citena/ProviderFormat (prim/keyword-enum prim/provider-format-values)
 
+    :citena/ThreadComment
+    [:map {:closed true}
+     [:id [:or prim/positive-int prim/non-empty-string]]
+     [:author prim/non-empty-string]
+     [:created_at [:ref :citena/Iso8601]]
+     [:body :string]]
+
+    :citena/ThreadSnapshot
+    [:map {:closed true}
+     [:state prim/non-empty-string]
+     [:state_reason {:optional true} [:maybe prim/non-empty-string]]
+     [:labels {:optional true} [:vector prim/non-empty-string]]
+     [:draft {:optional true} :boolean]
+     [:merged_at {:optional true} [:maybe [:ref :citena/Iso8601]]]
+     [:body :string]
+     [:comments [:vector [:ref :citena/ThreadComment]]]]
+
     :citena/ProviderProjection
     (prim/build-provider-projection-schema
      {:kind (prim/keyword-enum prim/provider-projection-kind-values)
@@ -945,5 +962,6 @@
    "routes" :citena/RouteTable
    "snapshot-check" :citena/SnapshotCheckReport
    "sources" :citena/SourcesCatalog
+   "thread-snapshot" :citena/ThreadSnapshot
    "verify-report" :citena/VerifyReport
    "watch" :citena/WatchDocument})

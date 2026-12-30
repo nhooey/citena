@@ -82,7 +82,9 @@
   (let [cache-opts (:opts cache)
         project? (provider/should-project-overlay? overlay cache-opts)
         cache-key (if project?
-                    [source-id path :projected (provider/provider-id-for-witness (:witness overlay))]
+                    [source-id path :projected
+                     (provider/provider-id-for-witness (:witness overlay))
+                     (provider/projection-mode-for-overlay overlay cache-opts)]
                     [source-id path])]
     (cached-eval
      cache :sources cache-key :sources_loaded #(= :ok (:status %))

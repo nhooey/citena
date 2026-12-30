@@ -24,18 +24,18 @@ providers:
     witness_kind: discussion
     format: json
     projection:
-      kind: json_pointer
+      kind: thread_snapshot
       pointer: /body
       inner_format: markdown
     snapshot_backed: true
     code_ref_target: false
     conditional_http: true
-    description: Generic discussion thread or issue snapshot projected via /body
+    description: Generic forge-neutral discussion thread snapshot (mailing lists, Discourse, GitLab, Codeberg, Bugzilla)
   github_issue:
     witness_kind: discussion
     format: json
     projection:
-      kind: json_pointer
+      kind: thread_snapshot
       pointer: /body
       inner_format: markdown
     presentation_url_template: "https://github.com/{repo}/issues/{number}"
@@ -43,7 +43,7 @@ providers:
     snapshot_backed: true
     code_ref_target: false
     conditional_http: true
-    description: GitHub issue REST API JSON payload projected via /body
+    description: GitHub issue REST API JSON payload projected as canonical thread snapshot or /body
   github_issue_comment:
     witness_kind: discussion
     format: json
@@ -61,18 +61,18 @@ providers:
     witness_kind: change_request
     format: json
     projection:
-      kind: json_pointer
+      kind: thread_snapshot
       pointer: /body
       inner_format: markdown
     snapshot_backed: true
     code_ref_target: false
     conditional_http: true
-    description: Generic change request or merge request snapshot projected via /body
+    description: Generic forge-neutral change request or merge request thread snapshot
   github_pr:
     witness_kind: change_request
     format: json
     projection:
-      kind: json_pointer
+      kind: thread_snapshot
       pointer: /body
       inner_format: markdown
     presentation_url_template: "https://github.com/{repo}/pull/{number}"
@@ -80,7 +80,7 @@ providers:
     snapshot_backed: true
     code_ref_target: false
     conditional_http: true
-    description: GitHub pull request REST API JSON payload projected via /body
+    description: GitHub pull request REST API JSON payload projected as canonical thread snapshot or /body
   github_pr_comment:
     witness_kind: change_request
     format: json

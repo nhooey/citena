@@ -28,6 +28,8 @@ for schema_file in "${schema_files[@]}"; do
                    and has("citena.PolicyConfig")
                    and has("citena.PolicyFinding")
                    and has("citena.PolicySeverity")
+                   and has("citena.AncestryStatus")
+                   and has("citena.BareArchiveDirStore")
                    and has("citena.SnapshotCheckReport")
                    and has("citena.ThreadComment")
                    and has("citena.ThreadSnapshot")

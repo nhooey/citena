@@ -161,3 +161,55 @@
       (is (string/includes? cap-str "--- source_entry ---"))
       (is (string/includes? snap-str "snapshot check: outer_churn_only (should_update=false"))
       (is (string/includes? route-str "route: github-blob (layer=shipped)")))))
+
+(deftest snapshot-ancestry-formatting-determinism-test
+  (testing "fast_forward and non_fast_forward transitions render deterministically in JSON, YAML, and human output"
+    (doseq [status [:fast_forward :non_fast_forward]]
+      (let [check-report {:schema_version 1
+                          :source_id "git-guide"
+                          :path "docs/guide.md"
+                          :verdict :kernel_changed
+                          :raw_changed true
+                          :kernel_changed true
+                          :should_update true
+                          :outer_churn :report
+                          :kernel_only false
+                          :observed_file_sha256 "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+                          :ancestry_status status
+                          :previous_rev "0123456789abcdef"
+                          :observed_rev "fedcba9876543210"
+                          :citations_checked 1
+                          :affected_citation_ids ["cit-1"]
+                          :results [{:citation_id "cit-1" :status :quote_drift :reason :quote_changed}]}
+            refresh-report {:schema_version 1
+                            :snapshots_dir "citena/snapshots"
+                            :summary {:total 1 :written 1 :unchanged 0 :skipped 0}
+                            :results [{:source_id "git-guide"
+                                       :path "git-guide/docs/guide.md"
+                                       :verdict :kernel_changed
+                                       :action :written
+                                       :sha256 "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+                                       :ancestry_status status
+                                       :previous_rev "0123456789abcdef"
+                                       :observed_rev "fedcba9876543210"}]}
+            status-name (name status)
+            check-human (cli-fmt/human-snapshot-check check-report)
+            check-json (cli-fmt/render-formatted "json" check-report #(cli-fmt/human-snapshot-check check-report))
+            check-yaml (cli-fmt/render-formatted "yaml" check-report #(cli-fmt/human-snapshot-check check-report))
+            refresh-human (cli-fmt/human-snapshot-refresh refresh-report)
+            refresh-json (cli-fmt/render-formatted "json" refresh-report #(cli-fmt/human-snapshot-refresh refresh-report))
+            refresh-yaml (cli-fmt/render-formatted "yaml" refresh-report #(cli-fmt/human-snapshot-refresh refresh-report))]
+        (is (= check-json (cli-fmt/format-json check-report)))
+        (is (= check-yaml (cli-fmt/format-yaml check-report)))
+        (is (string/includes? check-human (str "ancestry_status: " status-name "\n")))
+        (is (string/includes? check-human "previous_rev: 0123456789abcdef\n"))
+        (is (string/includes? check-human "observed_rev: fedcba9876543210\n"))
+        (is (string/includes? check-json (str "\"ancestry_status\":\"" status-name "\"")))
+        (is (string/includes? check-json "\"observed_rev\":\"fedcba9876543210\""))
+        (is (string/includes? check-json "\"previous_rev\":\"0123456789abcdef\""))
+        (is (string/includes? check-yaml (str "ancestry_status: " status-name "\n")))
+        (is (string/includes? check-yaml "observed_rev: fedcba9876543210\n"))
+        (is (string/includes? check-yaml "previous_rev: 0123456789abcdef\n"))
+        (is (string/includes? refresh-human (str "ancestry=" status-name " rev=0123456789abcdef..fedcba9876543210")))
+        (is (string/includes? refresh-json (str "\"ancestry_status\":\"" status-name "\"")))
+        (is (string/includes? refresh-yaml (str "ancestry_status: " status-name "\n")))))))

@@ -49,6 +49,22 @@
   (prim/build-policy-config-schema
    {:attestation-tier (prim/string-or-keyword-enum prim/attestation-tier-values)}))
 
+(def ^:private structured-store-schema
+  [:and
+   (prim/build-structured-store-schema
+    {:store-kind (prim/string-or-keyword-enum prim/store-kind-values)})
+   [:fn {:error/message "Structured store entry requires at least one of path, url, or locator"}
+    (fn [m]
+      (or (contains? m :path)
+          (contains? m :url)
+          (contains? m :locator)))]])
+
+(def ^:private store-entry-schema
+  (prim/build-store-entry-schema
+   {:bare-archive-dir (prim/build-bare-archive-dir-store-schema
+                       {:bare-archive-kind (prim/string-or-keyword-enum [:bare_archive_dir])})
+    :structured-store structured-store-schema}))
+
 (def build-config-schema
   "Builds the closed Malli schema form for `citena.yaml`
   (`resources/citena/defaults.yaml`)."
@@ -65,7 +81,8 @@
      :profile profile-schema
      :policy-config policy-config-schema
      :provider-override provider-descriptor-schema
-     :route-rule route-rule-schema})))
+     :route-rule route-rule-schema
+     :store-entry store-entry-schema})))
 
 (defn- normalize-key
   [k]

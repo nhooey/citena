@@ -1,6 +1,7 @@
 (ns citena.schema-test
   (:require
    [cheshire.core :as json]
+   [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.schema :as schema]
    [citena.yaml :as yaml]
@@ -317,23 +318,33 @@
                               "citena.ReleaseRange" "citena.ObservationEntry"
                               "citena.OutputScope" "citena.ColumnsOutputScope"
                               "citena.JsonPointerContainer" "citena.BorderSectionOutputScope"
-                              "citena.AnchorHashes" "citena.ThreadComment"
-                              "citena.ThreadSnapshot" "citena.VerifyReport"]]
+                              "citena.AnchorHashes" "citena.AncestryStatus"
+                              "citena.BareArchiveDirStore" "citena.StructuredStoreEntry"
+                              "citena.ThreadComment" "citena.ThreadSnapshot"
+                              "citena.VerifyReport"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
 
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
-      (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
-                    "provenance" "routes" "snapshot-check" "sources"
-                    "thread-snapshot" "verify-report" "watch"]]
-        (let [schema-str (get exported (str base ".schema.json"))
-              valid-str (yaml-fixture->json (str base ".valid.yaml"))
-              invalid-str (yaml-fixture->json (str base ".invalid.yaml"))]
-          (is (empty? (validate-draft-2020-12 schema-str valid-str))
-              (str base ".valid.yaml should pass"))
-          (is (seq (validate-draft-2020-12 schema-str invalid-str))
-              (str base ".invalid.yaml should fail")))))
+      (let [fixtures-dir (io/file "test/fixtures/schemas")
+            all-fixture-names (sort (map #(.getName ^java.io.File %) (.listFiles fixtures-dir)))]
+        (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
+                      "provenance" "routes" "snapshot-check" "sources"
+                      "thread-snapshot" "verify-report" "watch"]]
+          (let [schema-str (get exported (str base ".schema.json"))
+                valid-str (yaml-fixture->json (str base ".valid.yaml"))
+                invalid-prefix (str base ".invalid")
+                invalid-files (filterv #(and (string/starts-with? % invalid-prefix)
+                                             (string/ends-with? % ".yaml"))
+                                       all-fixture-names)]
+            (is (empty? (validate-draft-2020-12 schema-str valid-str))
+                (str base ".valid.yaml should pass"))
+            (is (seq invalid-files)
+                (str "expected at least one invalid fixture for " base))
+            (doseq [invalid-name invalid-files]
+              (is (seq (validate-draft-2020-12 schema-str (yaml-fixture->json invalid-name)))
+                  (str invalid-name " should fail")))))))
 
     (testing "validates shipped resources/citena/defaults.yaml against config.schema.json"
       (let [defaults-raw (slurp (io/resource "citena/defaults.yaml") :encoding "UTF-8")
@@ -1053,3 +1064,55 @@
                   (vals schema/ir-node-schema-names)))
       (is (result/ok? (schema/validate :demo/DemoNode valid-section {:registry reg})))
       (is (result/err? (schema/validate :demo/DemoNode bad-extra-key {:registry reg}))))))
+
+(deftest track-ref-ancestry-and-bare-archive-store-schema-test
+  (testing "VcsFileWitness accepts optional track_ref and rejects empty or ephemeral rewrite fields"
+    (is (result/ok? (schema/validate :citena/VcsFileWitness
+                                     {:kind :vcs_file
+                                      :vcs "git"
+                                      :rev "0123456789abcdef"
+                                      :path "docs/guide.md"
+                                      :track_ref "refs/heads/main"})))
+    (is (result/ok? (schema/validate :citena/VcsFileWitness
+                                     {:kind :vcs_file
+                                      :vcs "jj"
+                                      :rev "klyqmpuxvwz"
+                                      :path "docs/notes.md"
+                                      :track_ref "main"})))
+    (is (result/err? (schema/validate :citena/VcsFileWitness
+                                      {:kind :vcs_file
+                                       :rev "0123456789abcdef"
+                                       :path "docs/guide.md"
+                                       :track_ref ""})))
+    (is (result/err? (schema/validate :citena/VcsFileWitness
+                                      {:kind :vcs_file
+                                       :rev "0123456789abcdef"
+                                       :path "docs/guide.md"
+                                       :ancestry_status :non_fast_forward}))))
+
+  (testing "AncestryStatus accepts only canonical VCS-neutral values"
+    (doseq [st [:fast_forward :non_fast_forward :unrelated :unknown]]
+      (is (result/ok? (schema/validate :citena/AncestryStatus st))))
+    (is (result/err? (schema/validate :citena/AncestryStatus :rebased))))
+
+  (testing "stores.<vcs> validates read-only bare_archive_dir roots and structured store entries"
+    (let [raw-cfg {"stores" {"git" ["https://example.org/org/repo.git"
+                                    {"kind" "bare_archive_dir"
+                                     "path" "/srv/bare-archives"
+                                     "read_only" true
+                                     "layout" "host/owner/repo.git"}
+                                    {"path" "/var/cache/mirrors/repo.git"
+                                     "writable" true}
+                                    {"kind" "swhid"
+                                     "locator" "swh:1:dir:94a9ed024d3859793618152ea559a168bbcbb5e2"}]}}
+          decoded (schema/decode :citena/Config raw-cfg)]
+      (is (result/ok? (schema/validate :citena/Config decoded)) (pr-str decoded))
+      (is (result/ok? (defaults/validate-override raw-cfg))))
+    (doseq [bad-entry [{:kind :bare_archive_dir}
+                       {:kind :bare_archive_dir :path "/srv/bare" :writable true}
+                       {:kind :bare_archive_dir :path "/srv/bare" :read_only false}
+                       {:kind :unknown_store :path "/srv/other"}
+                       {}]]
+      (let [cfg {:stores {"git" [bad-entry]}}]
+        (is (result/err? (schema/validate :citena/Config cfg)) (pr-str bad-entry))
+        (is (result/err? (defaults/validate-override cfg)) (pr-str bad-entry))))))

@@ -188,6 +188,30 @@
       (vec (concat path-errs mode-errs ex-errs)))
     []))
 
+(defn- check-store-entry
+  [path entry]
+  (if (and (map? entry)
+           (not= :bare_archive_dir (:kind entry))
+           (not= "bare_archive_dir" (:kind entry))
+           (not (contains? entry :path))
+           (not (contains? entry :url))
+           (not (contains? entry :locator)))
+    [(result/error :schema/missing-store-locator
+                   "Structured store entry requires at least one of path, url, or locator"
+                   path)]
+    []))
+
+(defn- check-stores-map
+  [stores]
+  (if (map? stores)
+    (mapcat (fn [[ns-k entries]]
+              (when (sequential? entries)
+                (mapcat (fn [[idx entry]]
+                          (check-store-entry [:stores ns-k idx] entry))
+                        (map-indexed vector entries))))
+            stores)
+    []))
+
 (defn- check-entry-invariants
   [path entry {:keys [hashes-mode check-witness-attestation? check-policy? check-snapshot?]}]
   (concat
@@ -286,6 +310,15 @@
     :citena/CitationsManifest
     (vec (check-indexed-entries [:citations] (:citations value) {:hashes-mode :overlay
                                                                  :check-policy? true}))
+
+    :citena/StructuredStoreEntry
+    (vec (check-store-entry [] value))
+
+    :citena/StoreEntry
+    (vec (check-store-entry [] value))
+
+    :citena/Config
+    (vec (check-stores-map (:stores value)))
 
     :citena/IrDocument
     (vec (concat (check-indexed-entries [:citations] (:citations value) {:check-policy? true})

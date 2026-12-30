@@ -137,7 +137,12 @@
    {"anyOf"
     [{"required" ["change_id"]}
      {"required" ["thread_uri"]}
-     {"required" ["repo" "number"]}]}})
+     {"required" ["repo" "number"]}]}
+   "citena.StructuredStoreEntry"
+   {"anyOf"
+    [{"required" ["path"]}
+     {"required" ["url"]}
+     {"required" ["locator"]}]}})
 
 (defn json-nodes
   "Returns a lazy sequence of all nested map and sequential nodes in `node`."

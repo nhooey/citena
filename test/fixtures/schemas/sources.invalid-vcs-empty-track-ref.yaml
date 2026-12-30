@@ -1,0 +1,10 @@
+schema_version: 1
+sources:
+  src-git-bad-track-ref:
+    witness:
+      witness_id: w-git-bad
+      kind: vcs_file
+      vcs: git
+      rev: 0123456789abcdef
+      path: docs/guide.md
+      track_ref: ""

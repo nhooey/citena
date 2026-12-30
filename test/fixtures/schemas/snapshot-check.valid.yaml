@@ -9,6 +9,9 @@ outer_churn: suppress
 kernel_only: false
 observed_file_sha256: sha256:1111111111111111111111111111111111111111111111111111111111111111
 baseline_file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ancestry_status: fast_forward
+previous_rev: 0123456789abcdef
+observed_rev: fedcba9876543210
 citations_checked: 1
 affected_citation_ids: []
 message: Outer bytes changed while all scoped Level 2 kernels remained identical

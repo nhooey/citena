@@ -34,6 +34,7 @@ expected_schemas=(
   thread-snapshot.schema.json
   verify-report.schema.json
   watch.schema.json
+  watch-lock.schema.json
 )
 
 for filename in "${expected_schemas[@]}"; do

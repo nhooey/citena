@@ -111,6 +111,17 @@
       (result/errors errs)
       (result/ok entries))))
 
+(defn load-watch-lock
+  "Validates `:citena/WatchLockDocument` from `:watch-lock` (or `:watch_lock`)
+  on `raw-project`."
+  [raw-project]
+  (let [raw (or (:watch-lock raw-project) (:watch_lock raw-project))]
+    (if (nil? raw)
+      (result/ok nil)
+      (let [decoded (schema/decode :citena/WatchLockDocument raw)]
+        (result/map-error-path (schema/validate :citena/WatchLockDocument decoded)
+                               [:watch_lock])))))
+
 (defn load-watch
   "Validates `:citena/WatchDocument` and its glob patterns from `:watch` on
   `raw-project`."
@@ -144,8 +155,9 @@
 
 (defn lower-project-files
   "Lowers standalone YAML 1.2 manifest files (`sources.yaml`, `citations.yaml`,
-  `watch.yaml`, `ledger.yaml`, `ledgers/*.yaml`) from an in-memory `raw-files`
-  map into canonical `citena` project inputs `{:sources :citations :ledgers :watch}`."
+  `watch.yaml`, `watch.lock.yaml`, `ledger.yaml`, `ledgers/*.yaml`) from an
+  in-memory `raw-files` map into canonical `citena` project inputs
+  `{:sources :citations :ledgers :watch :watch-lock}`."
   ([raw-files]
    (lower-project-files raw-files {}))
   ([raw-files opts]
@@ -154,8 +166,9 @@
      (let [[src-path src-raw] (find-first-file raw-files ["sources.yaml"])
            [cit-path cit-raw] (find-first-file raw-files ["citations.yaml"])
            [watch-path watch-raw] (find-first-file raw-files ["watch.yaml"])
+           [watch-lock-path watch-lock-raw] (find-first-file raw-files ["watch.lock.yaml"])
            ledger-entries (collect-ledger-files raw-files)]
-       (result/let-ok [[parsed-src parsed-cit parsed-watch parsed-ledgers]
+       (result/let-ok [[parsed-src parsed-cit parsed-watch parsed-watch-lock parsed-ledgers]
                        (result/collect
                         [(if src-path (parse-yaml-file src-path src-raw) (result/ok nil))
                          (if cit-path (parse-yaml-file cit-path cit-raw) (result/ok nil))
@@ -169,21 +182,33 @@
                                             [:watch])
                                 (result/ok v))))
                            (result/ok nil))
+                         (if watch-lock-path
+                           (result/bind
+                            (parse-yaml-file watch-lock-path watch-lock-raw)
+                            (fn [v]
+                              (if (nil? v)
+                                (result/err :schema/invalid
+                                            "watch.lock.yaml must contain a mapping with schema_version and locks"
+                                            [:watch_lock])
+                                (result/ok v))))
+                           (result/ok nil))
                          (result/collect
                           (map (fn [[lp lraw]]
                                  (parse-yaml-file lp lraw))
                                ledger-entries))])
-                       [valid-src valid-cit valid-watch valid-ledgers]
+                       [valid-src valid-cit valid-watch valid-watch-lock valid-ledgers]
                        (result/collect
                         [(load-sources (when (some? parsed-src) {:sources parsed-src}))
                          (load-citations-manifest (when (some? parsed-cit) {:citations parsed-cit}))
                          (load-watch (when (some? parsed-watch) {:watch parsed-watch}))
+                         (load-watch-lock (when (some? parsed-watch-lock) {:watch-lock parsed-watch-lock}))
                          (load-ledgers (when (seq parsed-ledgers) {:ledgers parsed-ledgers}) opts)])]
          (result/ok
           (medley/assoc-some {}
                              :sources valid-src
                              :citations valid-cit
                              :watch (when (seq valid-watch) {:schema_version 1 :watch valid-watch})
+                             :watch-lock valid-watch-lock
                              :ledgers (when (seq valid-ledgers) valid-ledgers))))))))
 
 (defrecord ManifestsFrontend [])

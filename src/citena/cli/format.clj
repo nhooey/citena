@@ -406,14 +406,20 @@
 (defn human-capture-result
   "Renders a human-readable `snapshot capture` result."
   [cap yaml-str]
-  (str "source_id: " (:source_id cap) "\n"
-       "path: " (:path cap) "\n"
-       "out_dir: " (:out_dir cap) "\n"
-       "provider: " (get-in cap [:route :provider]) "\n"
-       "presentation_url: " (get-in cap [:route :presentation_url]) "\n"
-       "snapshot_sha256: " (:snapshot_sha256 cap) "\n"
-       "--- source_entry ---\n"
-       yaml-str))
+  (if (true? (:not_modified cap))
+    (str "source_id: " (:source_id cap) "\n"
+         "status: not_modified\n"
+         "out_dir: " (:out_dir cap) "\n"
+         "provider: " (get-in cap [:route :provider]) "\n"
+         "presentation_url: " (get-in cap [:route :presentation_url]) "\n")
+    (str "source_id: " (:source_id cap) "\n"
+         "path: " (:path cap) "\n"
+         "out_dir: " (:out_dir cap) "\n"
+         "provider: " (get-in cap [:route :provider]) "\n"
+         "presentation_url: " (get-in cap [:route :presentation_url]) "\n"
+         "snapshot_sha256: " (:snapshot_sha256 cap) "\n"
+         "--- source_entry ---\n"
+         yaml-str)))
 
 (defn human-snapshot-check
   "Renders a human-readable `snapshot check` report."
@@ -453,9 +459,11 @@
   [res]
   (str "snapshot fetch: " (:source_id res)
        " (" (name (:action res)) ", mode=" (name (:mode res)) ")\n"
-       "path: " (:path res) "\n"
+       (when-let [p (:path res)]
+         (str "path: " p "\n"))
        "snapshots_dir: " (:snapshots_dir res) "\n"
-       "sha256: " (:sha256 res) "\n"
+       (when-let [sha (:sha256 res)]
+         (str "sha256: " sha "\n"))
        (when-let [prev (:previous_sha256 res)]
          (str "previous_sha256: " prev "\n"))
        (when-let [up (:upstream_sha256 res)]
@@ -464,19 +472,23 @@
 (defn human-snapshot-refresh
   "Renders a human-readable `snapshot refresh` report."
   [report]
-  (let [s (:summary report)]
+  (let [s (:summary report)
+        not-mod (:not_modified s 0)]
     (str "snapshot refresh: total=" (:total s 0)
          " written=" (:written s 0)
          " unchanged=" (:unchanged s 0)
-         " skipped=" (:skipped s 0) "\n"
+         " skipped=" (:skipped s 0)
+         (when (pos? not-mod) (str " not_modified=" not-mod))
+         "\n"
          (string/join
           ""
           (for [item (:results report)]
             (str "  - " (:source_id item)
-                 " (" (:path item) "): "
+                 (when-let [p (:path item)] (str " (" p ")"))
+                 ": "
                  (name (:verdict item))
                  " -> " (name (:action item))
-                 " [" (:sha256 item) "]"
+                 (when-let [sha (:sha256 item)] (str " [" sha "]"))
                  (when-let [up (:upstream_sha256 item)]
                    (str " upstream=" up))
                  (when-let [a (:ancestry_status item)]

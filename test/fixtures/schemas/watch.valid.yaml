@@ -8,3 +8,42 @@ watch:
       - docs/guide.md
     pinned_hashes:
       docs/guide.md: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - id: watch-repo-refs
+    kind: vcs_refs
+    source_id: src-repo
+    patterns:
+      - refs/tags/*
+      - refs/heads/main
+    pinned_refs:
+      refs/heads/main: 0123456789abcdef
+      refs/tags/v1.0.0: fedcba9876543210
+  - id: watch-issue-42
+    kind: thread
+    source_id: src-issue-42
+    path: threads/issue-42.json
+    watermark:
+      state: open
+      labels:
+        - bug
+        - triage
+      draft: false
+      merged_at: null
+      last_comment_id: 1001
+      comment_count: 2
+  - id: watch-org-repos
+    kind: json_collection
+    source_id: src-org-repos
+    path: feeds/repos.json
+    pointer: /items
+    key_field: id
+    pinned_keys:
+      - repo-alpha
+    pinned_hashes:
+      repo-alpha: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  - id: watch-custom-feed
+    kind: custom_rss_feed
+    source_id: src-rss
+    config:
+      max_items: 10
+    pinned:
+      last_guid: item-99

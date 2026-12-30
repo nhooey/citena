@@ -299,7 +299,8 @@
               "drift-report.schema.json" "ir.schema.json" "ledger.schema.json"
               "policy.schema.json" "provenance.schema.json" "routes.schema.json"
               "snapshot-check.schema.json" "sources.schema.json"
-              "thread-snapshot.schema.json" "verify-report.schema.json" "watch.schema.json"]
+              "thread-snapshot.schema.json" "verify-report.schema.json"
+              "watch-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -434,6 +435,15 @@
       (is (result/err? (schema/validate :citena/WatchDocument extra-sibling)))
       (is (result/err? (schema/validate :citena/WatchDocument misspelled)))
       (is (result/err? (schema/validate :citena/WatchDocument empty-patterns)))))
+
+  (testing "rejects duplicate watch entry ids in WatchDocument"
+    (let [dup (schema/decode :citena/WatchDocument
+                             {"schema_version" 1
+                              "watch" [{"id" "w-1" "kind" "vcs_refs" "source_id" "r1"}
+                                       {"id" "w-1" "kind" "thread" "source_id" "t1"}]})
+          res (schema/validate :citena/WatchDocument dup)]
+      (is (result/err? res))
+      (is (= :schema/duplicate-watch-id (-> res :errors first :code)))))
 
   (testing "schema/decode coerces enums, :multi dispatch, open maps, and preserves :map-of string keys"
     (let [raw-sources {"schema_version" 1

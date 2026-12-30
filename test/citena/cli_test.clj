@@ -2155,3 +2155,100 @@
           (is (= :fs/json-parse-error (-> res :errors first :code))))
         (finally
           (delete-tree! dir))))))
+
+(deftest cli-conditional-http-304-and-watch-lock-test
+  (let [proj (temp-dir "citena-cli-304-")
+        scripts (temp-dir "citena-cli-304-scripts-")
+        cache-file (str (io/file scripts "fetch-cache.yaml"))
+        req-dump (str (io/file scripts "req.json"))]
+    (try
+      (let [doc-body "# Spec\n\nStable content.\n"
+            doc-sha (hash/sha256-string doc-body)
+            sources-yaml (str "schema_version: 1\n"
+                              "sources:\n"
+                              "  web-spec:\n"
+                              "    path: web-spec/spec.md\n"
+                              "    snapshot:\n"
+                              "      path: web-spec/spec.md\n"
+                              "      sha256: " doc-sha "\n"
+                              "    witness:\n"
+                              "      witness_id: w-spec\n"
+                              "      kind: web_doc\n"
+                              "      provider: web_doc\n"
+                              "      url: https://example.org/spec.md\n")
+            mock-plugin (str (io/file scripts "cond-plugin.sh"))]
+        (write-file! proj "sources.yaml" sources-yaml)
+        (write-file! proj "citations.yaml"
+                     "schema_version: 1\ncitations:\n  - source_id: web-spec\n    mode: cite\n")
+        (write-file! proj "snapshots/web-spec/spec.md" doc-body)
+        (spit mock-plugin
+              (str "#!/usr/bin/env sh\n"
+                   "cat > " req-dump "\n"
+                   "if grep -q 'spec-v1' " req-dump "; then\n"
+                   "cat <<'JSON'\n"
+                   "{\"not_modified\":true,\"etag\":\"\\\"spec-v1\\\"\"}\n"
+                   "JSON\n"
+                   "else\n"
+                   "cat <<'JSON'\n"
+                   "{\"payload_utf8\":\"# Spec\\n\\nStable content.\\n\",\"format\":\"markdown\",\"suggested_rel_path\":\"web-spec/spec.md\",\"etag\":\"\\\"spec-v1\\\"\",\"witness\":{\"witness_id\":\"w-spec\",\"kind\":\"web_doc\",\"url\":\"https://example.org/spec.md\"}}\n"
+                   "JSON\n"
+                   "fi\n"))
+        (.setExecutable (io/file mock-plugin) true)
+
+        (testing "snapshot refresh populates fetch-cache.yaml then handles 304 not_modified with zero mutations to sources.yaml"
+          (let [r1 (cli/run-cli ["snapshot" "refresh"
+                                 "--project" proj
+                                 "--source-id" "web-spec"
+                                 "--capture-cmd" (str "web_doc=" mock-plugin)
+                                 "--fetch-cache" cache-file
+                                 "--format" "json"])
+                r2 (cli/run-cli ["snapshot" "refresh"
+                                 "--project" proj
+                                 "--source-id" "web-spec"
+                                 "--capture-cmd" (str "web_doc=" mock-plugin)
+                                 "--fetch-cache" cache-file
+                                 "--format" "json"])
+                r2-human (cli/run-cli ["snapshot" "refresh"
+                                       "--project" proj
+                                       "--source-id" "web-spec"
+                                       "--capture-cmd" (str "web_doc=" mock-plugin)
+                                       "--fetch-cache" cache-file
+                                       "--format" "human"])
+                j2 (json/parse-string (:out r2) true)
+                req2 (json/parse-string (slurp req-dump) true)]
+            (is (= 0 (:exit r1)) (:err r1))
+            (is (= 0 (:exit r2)) (:err r2))
+            (is (= 0 (:exit r2-human)) (:err r2-human))
+            (is (= "\"spec-v1\"" (:etag req2)))
+            (is (= "not_modified" (get-in j2 [:results 0 :action])))
+            (is (true? (get-in j2 [:results 0 :not_modified])))
+            (is (= 1 (get-in j2 [:summary :not_modified])))
+            (is (string/includes? (:out r2-human) "not_modified=1"))
+            ;; Committed sources.yaml is completely untouched.
+            (is (= sources-yaml (slurp (io/file proj "sources.yaml") :encoding "UTF-8")))))
+
+        (testing "CLI verify loads and merges watch.lock.yaml alongside watch.yaml offline"
+          (write-file! proj "watch.yaml"
+                       (str "schema_version: 1\n"
+                            "watch:\n"
+                            "  - id: w-spec\n"
+                            "    source_id: web-spec\n"
+                            "    patterns:\n"
+                            "      - '**/*.md'\n"))
+          (let [unpinned (cli/run-cli ["verify" "--project" proj "--graph-only" "--format" "json"])]
+            (is (= 1 (:exit unpinned)))
+            (is (= 1 (get-in (json/parse-string (:out unpinned) true) [:drift :summary :watch_gaps]))))
+          (write-file! proj "watch.lock.yaml"
+                       (str "schema_version: 1\n"
+                            "locks:\n"
+                            "  w-spec:\n"
+                            "    pinned_paths:\n"
+                            "      - spec.md\n"
+                            "    pinned_hashes:\n"
+                            "      spec.md: " doc-sha "\n"))
+          (let [pinned (cli/run-cli ["verify" "--project" proj "--graph-only" "--format" "json"])]
+            (is (= 0 (:exit pinned)) (:out pinned))
+            (is (= 0 (get-in (json/parse-string (:out pinned) true) [:drift :summary :watch_gaps]))))))
+      (finally
+        (delete-tree! proj)
+        (delete-tree! scripts)))))

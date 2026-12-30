@@ -10,7 +10,7 @@ summary:
   unanchored: 1
   failed: 3
   rejected_alerts: 0
-  watch_gaps: 1
+  watch_gaps: 4
   stale_code_refs: 1
 stats:
   sources_loaded: 4
@@ -151,3 +151,26 @@ watch_gaps:
     path: docs/new-guide.md
     pattern: docs/**/*.md
     change: added
+  - watch_id: watch-repo-refs
+    kind: vcs_refs
+    source_id: src-repo
+    ref: refs/heads/main
+    pattern: refs/heads/*
+    change: non_fast_forward
+    pinned_rev: 0123456789abcdef
+    observed_rev: fedcba9876543210
+    ancestry_status: non_fast_forward
+  - watch_id: watch-issue-42
+    kind: thread
+    source_id: src-issue-42
+    change: comments_added
+    details:
+      added_count: 2
+      observed_comment_count: 4
+  - watch_id: watch-org-repos
+    kind: json_collection
+    source_id: src-org-repos
+    pointer: /items
+    key: repo-beta
+    change: added
+    observed_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

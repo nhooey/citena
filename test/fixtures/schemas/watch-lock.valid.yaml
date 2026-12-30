@@ -1,0 +1,29 @@
+schema_version: 1
+locks:
+  src-docs:
+    pinned_paths:
+      - docs/guide.md
+    pinned_hashes:
+      docs/guide.md: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    updated_at: "2026-04-01T12:00:00Z"
+  watch-repo-refs:
+    pinned_refs:
+      refs/heads/main: 0123456789abcdef
+      refs/tags/v1.0.0: fedcba9876543210
+  watch-issue-42:
+    watermark:
+      state: open
+      labels:
+        - bug
+      draft: false
+      merged_at: null
+      last_comment_id: 1001
+      comment_count: 2
+  watch-org-repos:
+    pinned_keys:
+      - repo-alpha
+    pinned_hashes:
+      repo-alpha: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  watch-custom-feed:
+    pinned:
+      last_guid: item-99

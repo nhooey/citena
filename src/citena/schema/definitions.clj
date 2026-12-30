@@ -698,24 +698,152 @@
      [:code_ref_status {:optional true} [:ref :citena/CodeRefStatus]]
      [:redacted {:optional true} :boolean]]
 
-    :citena/WatchGap
+    :citena/CustomWatchKind
+    [:and
+     [:keyword {:json-schema/minLength 1}]
+     [:not (prim/keyword-enum prim/watch-kind-values)]]
+
+    :citena/ThreadWatermark
     [:map {:closed true}
+     [:state {:optional true} prim/non-empty-string]
+     [:labels {:optional true} [:vector prim/non-empty-string]]
+     [:draft {:optional true} :boolean]
+     [:merged_at {:optional true} [:maybe [:ref :citena/Iso8601]]]
+     [:last_comment_id {:optional true} [:maybe [:or prim/positive-int prim/non-empty-string]]]
+     [:comment_count {:optional true} prim/non-negative-int]]
+
+    :citena/FileGlobWatchGap
+    [:map {:closed true}
+     [:watch_id {:optional true} prim/non-empty-string]
+     [:kind {:optional true} [:= :file_glob]]
      [:source_id {:optional true} prim/non-empty-string]
      [:path prim/non-empty-string]
      [:pattern prim/non-empty-string]
      [:change [:enum :added :modified]]]
 
-    :citena/WatchEntry
+    :citena/VcsRefsWatchGap
     [:map {:closed true}
+     [:watch_id {:optional true} prim/non-empty-string]
+     [:kind [:= :vcs_refs]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:ref prim/non-empty-string]
+     [:pattern {:optional true} prim/non-empty-string]
+     [:change [:enum :added :deleted :fast_forward :non_fast_forward]]
+     [:pinned_rev {:optional true} [:ref :citena/VcsRev]]
+     [:observed_rev {:optional true} [:ref :citena/VcsRev]]
+     [:ancestry_status {:optional true} [:ref :citena/AncestryStatus]]]
+
+    :citena/ThreadWatchGap
+    [:map {:closed true}
+     [:watch_id {:optional true} prim/non-empty-string]
+     [:kind [:= :thread]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:change [:enum :state_changed :labels_changed :comments_added]]
+     [:details {:optional true} [:map]]]
+
+    :citena/JsonCollectionWatchGap
+    [:map {:closed true}
+     [:watch_id {:optional true} prim/non-empty-string]
+     [:kind [:= :json_collection]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:pointer prim/rfc6901-pointer-schema]
+     [:key prim/non-empty-string]
+     [:change [:enum :added :modified :removed]]
+     [:pinned_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:observed_sha256 {:optional true} [:ref :citena/Sha256]]]
+
+    :citena/CustomWatchGap
+    [:map {:closed true}
+     [:watch_id {:optional true} prim/non-empty-string]
+     [:kind [:ref :citena/CustomWatchKind]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:change [:or :keyword prim/non-empty-string]]
+     [:details {:optional true} [:map]]]
+
+    :citena/WatchGap
+    [:or
+     [:ref :citena/FileGlobWatchGap]
+     [:ref :citena/VcsRefsWatchGap]
+     [:ref :citena/ThreadWatchGap]
+     [:ref :citena/JsonCollectionWatchGap]
+     [:ref :citena/CustomWatchGap]]
+
+    :citena/FileGlobWatchEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:kind {:optional true} [:= :file_glob]]
      [:source_id {:optional true} prim/non-empty-string]
      [:patterns [:vector {:min 1} prim/non-empty-string]]
      [:pinned_paths {:optional true} [:vector prim/non-empty-string]]
      [:pinned_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]]
 
+    :citena/VcsRefsWatchEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:kind [:= :vcs_refs]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:patterns {:optional true} [:vector {:min 1} prim/non-empty-string]]
+     [:pinned_refs {:optional true} [:map-of prim/non-empty-string [:ref :citena/VcsRev]]]]
+
+    :citena/ThreadWatchEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:kind [:= :thread]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:watermark {:optional true} [:ref :citena/ThreadWatermark]]]
+
+    :citena/JsonCollectionWatchEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:kind [:= :json_collection]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:pointer {:optional true} prim/rfc6901-pointer-schema]
+     [:key_field prim/non-empty-string]
+     [:pinned_keys {:optional true} [:vector prim/non-empty-string]]
+     [:pinned_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]]
+
+    :citena/CustomWatchEntry
+    [:map {:closed true}
+     [:id {:optional true} prim/non-empty-string]
+     [:kind [:ref :citena/CustomWatchKind]]
+     [:source_id {:optional true} prim/non-empty-string]
+     [:path {:optional true} prim/non-empty-string]
+     [:config {:optional true} [:map]]
+     [:pinned {:optional true} [:map]]]
+
+    :citena/WatchEntry
+    [:or
+     [:ref :citena/FileGlobWatchEntry]
+     [:ref :citena/VcsRefsWatchEntry]
+     [:ref :citena/ThreadWatchEntry]
+     [:ref :citena/JsonCollectionWatchEntry]
+     [:ref :citena/CustomWatchEntry]]
+
     :citena/WatchDocument
     [:map {:closed true}
      [:schema_version [:= 1]]
      [:watch [:vector [:ref :citena/WatchEntry]]]]
+
+    :citena/WatchLockEntry
+    [:map {:closed true}
+     [:pinned_paths {:optional true} [:vector prim/non-empty-string]]
+     [:pinned_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
+     [:pinned_refs {:optional true} [:map-of prim/non-empty-string [:ref :citena/VcsRev]]]
+     [:watermark {:optional true} [:ref :citena/ThreadWatermark]]
+     [:pinned_keys {:optional true} [:vector prim/non-empty-string]]
+     [:pinned {:optional true} [:map]]
+     [:updated_at {:optional true} [:ref :citena/Iso8601]]]
+
+    :citena/WatchLockDocument
+    [:map {:closed true}
+     [:schema_version [:= 1]]
+     [:locks [:map-of prim/non-empty-string [:ref :citena/WatchLockEntry]]]]
 
     :citena/DriftSummary
     (conj (count-map [:total :fresh :suppressed_outer_churn :ambient_update
@@ -985,4 +1113,5 @@
    "sources" :citena/SourcesCatalog
    "thread-snapshot" :citena/ThreadSnapshot
    "verify-report" :citena/VerifyReport
-   "watch" :citena/WatchDocument})
+   "watch" :citena/WatchDocument
+   "watch-lock" :citena/WatchLockDocument})

@@ -34,9 +34,6 @@ limits:
   max_ignore_span_chars: 128
   max_recovery_candidates: 5
   max_yaml_code_points: 3145728
-parser_worker:
-  max_frame_bytes: 33554432
-  timeout_seconds: 30
 policy:
   forbid_unused_witnesses: false
   min_attestation: null
@@ -60,7 +57,6 @@ schema:
     - drift-report
     - ir
     - policy
-    - synth-lock
     - provenance
     - routes
     - snapshot-check
@@ -70,7 +66,3 @@ stores:
   git: []
   identifiers: []
   web: []
-synthesis:
-  lock_path: synth.lock.yaml
-  max_stdout_bytes: 16777216
-  timeout_seconds: 60

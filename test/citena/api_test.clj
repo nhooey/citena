@@ -7,7 +7,6 @@
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
-   [citena.synth :as synth]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]))
 
@@ -249,7 +248,7 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 14 (count (:value schemas-res))))
+        (is (= 13 (count (:value schemas-res))))
         (is (contains? (:value schemas-res) "config.schema.json"))
         (is (contains? (:value schemas-res) "defs.schema.json"))
         (is (contains? (:value schemas-res) "policy.schema.json"))
@@ -317,36 +316,6 @@
                (get-in res [:value :schema "properties" "citation" "$ref"])))
         (is (contains? (get-in res [:value :schema "$defs"]) "citena.Citation"))))))
 
-(deftest api-synth-plan-and-lock-in-memory-test
-  (let [proj {:document {:schema_version 1
-                         :id "synth-doc"
-                         :nodes [{:id "s1"
-                                  :kind :synthesize
-                                  :title "Summary"
-                                  :prompt "Summarize rule."
-                                  :model "mock-model"
-                                  :children [{:id "leaf-1"
-                                              :kind :prose
-                                              :body "Keep builds deterministic."}]}]}}
-        plan-res (api/synth-plan proj)
-        lock-res (api/synth-lock proj
-                                 {:synthesizer (fn [{:keys [node-id]}]
-                                                 (str "Synthesized " node-id "."))})]
-    (is (result/ok? plan-res))
-    (is (false? (get-in plan-res [:value :up_to_date?])))
-    (is (result/ok? lock-res))
-    (is (= ["s1"] (get-in lock-res [:value :updated_ids])))
-    (let [locked-proj (assoc proj :synth-lock (get-in lock-res [:value :lock]))
-          verify-res (api/verify locked-proj)
-          build-res (api/build locked-proj)]
-      (is (result/ok? verify-res))
-      (is (true? (get-in verify-res [:value :passed])))
-      (is (result/ok? build-res))
-      (is (string/includes? (get-in build-res [:value :files "output.md"])
-                            "Synthesized s1."))
-      (is (= (:value (synth/canonical-lock-yaml (get-in lock-res [:value :lock])))
-             (get-in lock-res [:value :lock-yaml]))))))
-
 (deftest api-review-regressions-test
   (let [shared-md "# Shared\n\nAlpha excerpt one. Beta excerpt two.\n"
         c {:kind :heading_section :heading_path ["shared"]}
@@ -384,19 +353,12 @@
         (is (string/includes? (get-in res [:value :files "output.md"])
                               "First=Alpha excerpt one; Second=Beta excerpt two."))))
 
-    (testing "containment ex-info returns citena.result error in synth-plan, synth-lock, and provenance"
+    (testing "containment ex-info returns citena.result error in provenance"
       (let [throwing-store (fn [_]
                              (throw (ex-info "Escaped root"
                                              {:citena/containment-error
                                               (result/error :sources/path-escape "Escaped root")})))
-            plan-res (api/synth-plan proj {:source-store throwing-store})
-            lock-res (api/synth-lock proj {:source-store throwing-store
-                                           :synthesizer (fn [_] "ok")})
             prov-res (api/provenance proj {:query :report :source-store throwing-store})]
-        (is (result/err? plan-res))
-        (is (= :sources/path-escape (-> plan-res :errors first :code)))
-        (is (result/err? lock-res))
-        (is (= :sources/path-escape (-> lock-res :errors first :code)))
         (is (result/err? prov-res))
         (is (= :sources/path-escape (-> prov-res :errors first :code)))))
 
@@ -459,11 +421,9 @@
                                                        :hashes sh}}}
                        :document {:schema_version 1
                                   :id "priv-doc"
-                                  :nodes [{:id "syn-priv"
-                                           :kind :synthesize
+                                  :nodes [{:id "sec-priv"
+                                           :kind :section
                                            :title (str "Summary of " secret-path)
-                                           :prompt (str "Check " secret-path)
-                                           :model "mock"
                                            :children [{:id "c-priv"
                                                        :kind :prose
                                                        :title (str "Rule from " secret-path)
@@ -480,19 +440,14 @@
             report-res (api/provenance priv-proj {:query :report})
             verify-res (api/verify priv-proj {:source-store priv-store})
             drift-res (api/drift priv-proj {:source-store drifted-store})
-            recover-res (api/recover priv-proj {:source-store drifted-store})
-            plan-res (api/synth-plan priv-proj {:source-store priv-store})
-            lock-res (api/synth-lock priv-proj {:source-store priv-store
-                                                :synthesizer (fn [_] "Clean summary.")})]
+            recover-res (api/recover priv-proj {:source-store drifted-store})]
         (doseq [[label res] [["pairs" pairs-res]
                              ["clusters" clusters-res]
                              ["blast-radius" blast-res]
                              ["report" report-res]
                              ["verify" verify-res]
                              ["drift" drift-res]
-                             ["recover" recover-res]
-                             ["synth-plan" plan-res]
-                             ["synth-lock" lock-res]]]
+                             ["recover" recover-res]]]
           (is (result/ok? res) label)
           (is (not (string/includes? (pr-str (:value res)) secret-path))
               (str "Leaked secret path in " label)))

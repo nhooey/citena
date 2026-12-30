@@ -18,13 +18,6 @@
    :rejected :rejected_ids
    :superseded :superseded_ids})
 
-(def ^:private lock-ref-specs
-  [[:node_ids :nodes]
-   [:source_ids :sources]
-   [:witness_ids :witnesses]
-   [:work_ids :works]
-   [:traces_to :all]])
-
 (defn- non-empty-string?
   [x]
   (and (string? x) (pos? (count x))))
@@ -228,19 +221,6 @@
                              :untraced (count (:untraced grouped))})
      opts)))
 
-(defn- lock-matches?
-  [lock affected-sets target-paths affected-lock-ids lock-id]
-  (or (contains? affected-lock-ids lock-id)
-      (some (fn [[field set-key]]
-              (let [vals-in-lock (get lock field)]
-                (and (sequential? vals-in-lock)
-                     (boolean (some (get affected-sets set-key) vals-in-lock)))))
-            lock-ref-specs)
-      (boolean (some #(contains? (:sources affected-sets) (:source_id %))
-                     (:citations lock)))
-      (and (seq target-paths)
-           (boolean (some target-paths (remove nil? (concat (:paths lock) (:input_paths lock))))))))
-
 (defn- redacted-path-placeholder
   [opts]
   (or (:redacted-path-placeholder opts)
@@ -264,9 +244,9 @@
 (defn blast-radius
   "Computes the reverse transitive impact from any changed upstream `target-id`
   to all affected works, sources, witnesses, composition nodes, dispositions,
-  rejected alternatives, and synthesis locks."
+  and rejected alternatives."
   [indexed-graph target-id opts]
-  (let [{:keys [works sources witnesses nodes locks]} indexed-graph
+  (let [{:keys [works sources witnesses nodes]} indexed-graph
         show-private? (true? (:show-private opts))
         has-target? (some? target-id)
         affected-works (if (and has-target? (contains? works target-id)) #{target-id} #{})
@@ -314,18 +294,6 @@
                                                (privacy/private-witness?
                                                 (get-in sources [(:source_id c) :witness])))
                                              matched-citations))))
-        source-paths (keep (fn [sid]
-                             (let [entry (get sources sid)]
-                               (or (:path entry) (get-in entry [:witness :path]))))
-                           affected-sources)
-        citation-paths (for [node (vals nodes)
-                             c (:citations node)
-                             :when (and (some? (:path c))
-                                        (or (contains? affected-sources (:source_id c))
-                                            (and has-target? (= (:path c) target-id))))]
-                         (:path c))
-        target-paths (into (if has-target? #{target-id} #{})
-                           (concat source-paths citation-paths))
         base-affected-ids (set/union affected-works affected-witnesses affected-sources)
         affected-alts (vec
                        (sort-by (juxt :node_id :index)
@@ -362,22 +330,6 @@
                              (recur (into (subvec frontier 1) (sort dependents))
                                     (into visited dependents)))
                            visited))
-        affected-lock-ids (into #{}
-                                (keep (fn [nid]
-                                        (let [node (get nodes nid)]
-                                          (or (:synth_lock_id node) (:lock_id node)))))
-                                affected-nodes)
-        affected-sets {:works affected-works
-                       :sources affected-sources
-                       :witnesses affected-witnesses
-                       :nodes affected-nodes
-                       :all (set/union base-affected-ids affected-nodes)}
-        affected-locks (into #{}
-                             (keep (fn [[lid lock]]
-                                     (when (and (map? lock)
-                                                (lock-matches? lock affected-sets target-paths affected-lock-ids lid))
-                                       lid)))
-                             locks)
         target-kind (cond
                       (and has-target? (contains? works target-id)) :work
                       (and has-target? (contains? sources target-id)) :source
@@ -399,8 +351,7 @@
       :witnesses (vec (sort affected-witnesses))
       :nodes (vec (sort affected-nodes))
       :dispositions dispositions
-      :rejected_alternatives affected-alts
-      :synthesis_locks (vec (sort affected-locks))}
+      :rejected_alternatives affected-alts}
      opts)))
 
 (defn claim-source-pairs
@@ -446,9 +397,9 @@
   "Returns a deterministic sorted vector of `{:source_id :witness_id :kind :witness}`
   entries for `sources.yaml` entries unreferenced by any node `:citations`,
   `:source_id`, `:witness_id`, `:traces_to`, `:witness_ids`,
-  `:rejected_alternatives`, observation ledgers, or synthesis locks."
+  `:rejected_alternatives`, or observation ledgers."
   [indexed-graph opts]
-  (let [{:keys [sources nodes locks ledgers]} indexed-graph
+  (let [{:keys [sources nodes ledgers]} indexed-graph
         all-ledgers (concat (when (sequential? ledgers) ledgers)
                             (when (sequential? (:ledgers opts)) (:ledgers opts)))
         referenced-sources
@@ -463,15 +414,7 @@
                       (remove nil? (:extra-source-ids opts))
                       (for [node (vals nodes)
                             t (node-trace-targets node)]
-                        t)
-                      (for [lock (vals locks)
-                            :when (map? lock)
-                            sid (concat (:source_ids lock)
-                                        (:sources lock)
-                                        (:traces_to lock)
-                                        (keep :source_id (:citations lock)))
-                            :when (some? sid)]
-                        sid)))
+                        t)))
         referenced-sources
         (into referenced-sources
               (keep (fn [sid]
@@ -492,14 +435,7 @@
                             wid (:witness_ids entry)
                             :when (some? wid)]
                         wid)
-                      (remove nil? (:extra-witness-ids opts))
-                      (for [lock (vals locks)
-                            :when (map? lock)
-                            wid (concat (:witness_ids lock)
-                                        (:witnesses lock)
-                                        (:traces_to lock))
-                            :when (some? wid)]
-                        wid)))
+                      (remove nil? (:extra-witness-ids opts))))
         unused (into []
                      (keep (fn [sid]
                              (let [entry (get sources sid)

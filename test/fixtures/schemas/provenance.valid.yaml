@@ -1,11 +1,3 @@
-synthesis:
-  - node_id: summary-1
-    status: fresh
-    input_hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    prompt_hash: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-    config_hash: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    output_hash: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-    model: example-model-1
 ledgers:
   - ledger_id: obs-1
     as_of: "2026-04-01"

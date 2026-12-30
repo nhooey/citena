@@ -163,7 +163,7 @@
         (is (result/ok? (schema/validate :citena/Citation cit)))
         (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] sample-md) {:strict? true})))))))
 
-  (testing "mode: absence with --match-mode only synthesizes whole-container exact span in requested match_mode"
+  (testing "mode: absence with --match-mode only derives whole-container exact span in requested match_mode"
     (let [res (api/pin sample-md
                        {:source_id "src-catalog"
                         :path "docs/flags.md"

@@ -27,7 +27,6 @@
    [citena.routes :as routes]
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
-   [citena.synth :as synth]
    [medley.core :as medley]))
 
 (def ^:private ir-citation-only-keys
@@ -160,7 +159,6 @@
                            :witness_ids (when (seq (:witness_ids node)) (:witness_ids node))
                            :source_id (:source_id node)
                            :witness_id (:witness_id node)
-                           :lock_id (:lock_id node)
                            :citations (when (seq cits) cits)))))
 
 (defn- manifest->graph-node
@@ -172,7 +170,7 @@
         (medley/assoc-some :verification_status (:verification_status manifest)))))
 
 (defn- build-project-graph
-  [_raw-project config sources-catalog manifest ir-doc synth-lock]
+  [_raw-project config sources-catalog manifest ir-doc]
   (let [works (or (:works sources-catalog) {})
         profiles (or (:profiles sources-catalog) {})
         base-profiles (get-in config [:drift :profiles])
@@ -186,8 +184,7 @@
         collision? (and (some? manifest-node) (contains? ir-nodes "manifest"))
         nodes (cond-> (or ir-nodes {})
                 (and (some? manifest-node) (not collision?))
-                (assoc "manifest" manifest-node))
-        locks (:entries synth-lock)]
+                (assoc "manifest" manifest-node))]
     (if collision?
       (result/err :api/manifest-id-collision
                   "Document node id \"manifest\" collides with standalone citations manifest"
@@ -199,8 +196,7 @@
                 :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                 :sources sources
                 :nodes nodes}
-         (seq (:providers config)) (assoc :providers (:providers config))
-         (seq locks) (assoc :synthesis_locks locks))))))
+         (seq (:providers config)) (assoc :providers (:providers config)))))))
 
 (defn- collect-all-citations
   [manifest ir-doc]
@@ -225,28 +221,6 @@
 (def ^:private frontend-output-keys
   [:sources :citations :ir :ledgers :watch])
 
-(defn- parse-raw-synth-lock
-  [raw-files raw-project]
-  (cond
-    (some? (:synth-lock raw-project))
-    (result/ok (:synth-lock raw-project))
-
-    (and (map? raw-files) (contains? raw-files "synth.lock.yaml"))
-    (result/bind
-     (manifests/decode-file-content (get raw-files "synth.lock.yaml") [:synth-lock])
-     (fn [text]
-       (result/bind
-        (manifests/parse-yaml-string text [:synth-lock])
-        (fn [v]
-          (if (nil? v)
-            (result/err :schema/invalid
-                        "synth.lock.yaml must contain a mapping with schema_version and entries"
-                        [:synth-lock])
-            (result/ok v))))))
-
-    :else
-    (result/ok nil)))
-
 (defn- resolve-frontend-input
   [raw-project config opts]
   (let [raw-files (or (:raw-files raw-project) (:raw-files opts))
@@ -265,13 +239,11 @@
                                           :extension-keys (:extension-keys opts)
                                           :known-refs (:known-refs opts)
                                           :ledger-detail-schemas (:ledger-detail-schemas opts)
-                                          :as-of (:as-of opts)))
-                      parsed-lock (parse-raw-synth-lock raw-files raw-project)]
+                                          :as-of (:as-of opts)))]
         (result/ok
          {:frontend-id frontend-id
-          :project (cond-> (merge (select-keys lowered frontend-output-keys)
-                                  (select-keys raw-project [:defaults]))
-                     (some? parsed-lock) (assoc :synth-lock parsed-lock))}))
+          :project (merge (select-keys lowered frontend-output-keys)
+                          (select-keys raw-project [:defaults]))}))
 
       (some? requested-fe)
       (result/map-ok
@@ -300,7 +272,6 @@
   - `:citations` — parsed standalone `citations.yaml` manifest map.
   - `:document` / `:ir` — parsed Hybrid B tree or canonical IR document map.
   - `:ledgers` — vector of parsed observation ledger maps.
-  - `:synth-lock` — parsed `synth.lock.yaml` lockfile map.
   - `:watch` — parsed `watch.yaml` document map (`{:schema_version 1 :watch [...]}`).
 
   Returns a `citena.result` envelope."
@@ -315,16 +286,15 @@
                                     #(defaults/resolve-config % (:defaults opts)))
                        (ir/validate-leaf-handlers (:leaf-handlers opts))])
                      {:keys [frontend-id project]} (resolve-frontend-input raw-project config opts)
-                     [sources-catalog manifest ir-doc ledgers synth-lock watch]
+                     [sources-catalog manifest ir-doc ledgers watch]
                      (result/collect
                       [(manifests/load-sources project)
                        (manifests/load-citations-manifest project)
                        (load-ir-document project opts)
                        (manifests/load-ledgers project opts)
-                       (manifests/load-synth-lock project)
                        (manifests/load-watch project)])
                      :let [strict? (resolve-strict? config opts)]
-                     graph-map (build-project-graph project config sources-catalog manifest ir-doc synth-lock)
+                     graph-map (build-project-graph project config sources-catalog manifest ir-doc)
                      validated-graph (graph/validate-graph
                                       graph-map
                                       (medley/assoc-some {:strict? strict?}
@@ -344,7 +314,6 @@
           :citations-manifest manifest
           :ir ir-doc
           :ledgers ledgers
-          :synth-lock synth-lock
           :watch watch
           :graph validated-graph
           :all-citations (collect-all-citations manifest ir-doc)}
@@ -388,7 +357,6 @@
                                            :citations (:citations-manifest project)
                                            :ir (:ir project)
                                            :ledgers (when (seq (:ledgers project)) (:ledgers project))
-                                           :synth-lock (:synth-lock project)
                                            :watch (when (seq (:watch project))
                                                     {:schema_version 1 :watch (:watch project)}))
                         project)
@@ -430,29 +398,15 @@
       :source-providers (:source-providers opts)
       :providers (merge (:providers config) (:providers opts))})))
 
-(def ^:private empty-synth-result
-  {:fresh true
-   :results []
-   :outputs {}
-   :summary {:total 0
-             :fresh 0
-             :stale_inputs 0
-             :stale_prompt 0
-             :stale_config 0
-             :missing_lock 0
-             :corrupt_output 0}})
-
 (defn- empty-project-context
   [proj ledger-results]
   {:tree []
    :records []
    :collapsed_ids []
    :omitted_by_renderer []
-   :synth_nodes []
    :works (:works proj)
    :sources (:sources proj)
    :witnesses (:witnesses proj)
-   :synth empty-synth-result
    :ledgers ledger-results})
 
 (defn drift
@@ -569,10 +523,10 @@
                      [:ledgers idx]))
                   (:ledgers proj)))))
 
-(defn- assemble-with-synth
-  ([proj opts require-synth?]
-   (assemble-with-synth proj opts require-synth? false))
-  ([proj opts require-synth? lenient-excerpts?]
+(defn- assemble-project
+  ([proj opts]
+   (assemble-project proj opts false))
+  ([proj opts lenient-excerpts?]
    (if (nil? (:ir proj))
      (result/err :api/missing-ir "Project has no :ir or :document to compose")
      (let [config (:config proj)
@@ -590,41 +544,25 @@
                                         :base-level (or (:base-level opts) 1)
                                         :overflow (or (:overflow opts) :clamp)
                                         :normalize-atx? (true? (:normalize-atx? opts))
-                                        :synth-outputs {}
-                                        :require-synth? false
                                         :show-private show-private
                                         :parsers parsers}]
-                       pass1 (compose/assemble (:ir proj) base-opts)
-                       synth-res (synth/verify-lock (:synth_nodes pass1)
-                                                    (:synth-lock proj)
-                                                    {:sources (:sources proj)
-                                                     :witnesses (:witnesses proj)
-                                                     :show-private show-private})
-                       ledger-results (evaluate-project-ledgers proj opts)
-                       assembled (if (and (seq (:synth_nodes pass1))
-                                          (or (seq (:outputs synth-res)) require-synth?))
-                                   (compose/assemble (:ir proj)
-                                                     (assoc base-opts
-                                                            :synth-outputs (:outputs synth-res)
-                                                            :require-synth? (boolean require-synth?)))
-                                   (result/ok pass1))]
+                       assembled (compose/assemble (:ir proj) base-opts)
+                       ledger-results (evaluate-project-ledgers proj opts)]
          (result/ok
           (assoc assembled
                  :works (:works proj)
                  :sources (:sources proj)
                  :witnesses (:witnesses proj)
-                 :synth synth-res
                  :ledgers ledger-results)))))))
 
 (defn compose
   "Deterministically composes the project's IR tree with `:leaf-handlers`,
-  `:node-classifier`, offline `synth.lock.yaml` verification, and evaluated
-  observation ledgers (zero implicit I/O)."
+  `:node-classifier`, and evaluated observation ledgers (zero implicit I/O)."
   ([project]
    (compose project {}))
   ([project opts]
    (with-project project opts
-     #(assemble-with-synth % opts (boolean (:require-synth? opts))))))
+     #(assemble-project % opts))))
 
 (defn build
   "Composes and emits the deterministic `{relative-path -> utf8-content}` map
@@ -636,9 +574,6 @@
    (with-project project opts
      (fn [proj]
        (let [show-private (resolve-show-private (:config proj) opts)
-             require-synth? (if (contains? opts :require-synth?)
-                              (boolean (:require-synth? opts))
-                              true)
              emit-opts (medley/assoc-some {:primary-output (:primary-output opts)
                                            :emit-primary? (if (contains? opts :emit-primary?)
                                                             (boolean (:emit-primary? opts))
@@ -656,7 +591,7 @@
                                           :provenance-path (:provenance-path opts))
              has-ir? (some? (:ir proj))]
          (result/let-ok [resolved-ctx (if has-ir?
-                                        (assemble-with-synth proj opts require-synth?)
+                                        (assemble-project proj opts)
                                         (result/map-ok (evaluate-project-ledgers proj opts)
                                                        #(empty-project-context proj %)))
                          files (emit/emit resolved-ctx
@@ -664,57 +599,7 @@
                                             (not has-ir?) (assoc :emit-primary? false)))]
            (result/ok {:files files
                        :context resolved-ctx
-                       :synth (:synth resolved-ctx)
                        :ledgers (:ledgers resolved-ctx)})))))))
-
-(defn- filter-synth-nodes
-  [synth-nodes node-ids]
-  (if (seq node-ids)
-    (let [wanted (set node-ids)]
-      (filterv #(contains? wanted (or (:node_id %) (:id %))) synth-nodes))
-    synth-nodes))
-
-(defn synth-plan
-  "Computes an offline synthesis plan for non-`:fresh` `synthesize` nodes with
-  `citena.privacy`-redacted diffs."
-  ([project]
-   (synth-plan project {}))
-  ([project opts]
-   (with-project project opts
-     (fn [proj]
-       (result/let-ok [resolved-ctx (assemble-with-synth proj opts false true)
-                       :let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
-                             show-private (resolve-show-private (:config proj) opts)]
-                       plan (synth/plan-synthesis nodes
-                                                  (:synth-lock proj)
-                                                  {:sources (:sources proj)
-                                                   :witnesses (:witnesses proj)
-                                                   :previous-inputs (or (:previous-inputs opts) {})
-                                                   :show-private show-private})]
-         (result/ok (scrub-for-project proj plan show-private)))))))
-
-(defn synth-lock
-  "Runs the caller-supplied `:synthesizer` adapter for non-`:fresh` (or
-  `:force? true`) `synthesize` nodes and returns the updated validated lock
-  map plus deterministic YAML 1.2 `:lock-yaml`."
-  ([project]
-   (synth-lock project {}))
-  ([project opts]
-   (with-project project opts
-     (fn [proj]
-       (result/let-ok [resolved-ctx (assemble-with-synth proj opts false)
-                       :let [nodes (filter-synth-nodes (:synth_nodes resolved-ctx) (:node-ids opts))
-                             show-private (resolve-show-private (:config proj) opts)]
-                       res (synth/run-synthesis nodes
-                                                (:synth-lock proj)
-                                                (:synthesizer opts)
-                                                {:sources (:sources proj)
-                                                 :witnesses (:witnesses proj)
-                                                 :force? (boolean (:force? opts))
-                                                 :show-private show-private})
-                       :let [scrubbed (scrub-for-project proj res show-private)]
-                       lock-yaml (synth/canonical-lock-yaml (:lock scrubbed))]
-         (result/ok (assoc scrubbed :lock-yaml lock-yaml)))))))
 
 (defn- ledger-has-failure?
   [ledger-res strict?]
@@ -728,13 +613,13 @@
 
 (defn verify
   "Runs full offline verification across the provenance graph, 4-state citation
-  drift, `:watch` gaps, `synth.lock.yaml` freshness, unused witnesses,
-  observation ledgers, and pure verification policy checks with deterministic
-  `:as-of` injection and universal `citena.privacy` redaction.
+  drift, `:watch` gaps, unused witnesses, observation ledgers, and pure
+  verification policy checks with deterministic `:as-of` injection and
+  universal `citena.privacy` redaction.
 
   Options:
   - `:strict?` — escalate `context_drift`, `:watch` gaps, `inconclusive` ledger rows, and `:warning` policy findings (including unused witnesses) to failure.
-  - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, synth, unused-witness, ledger, and policy checks active.
+  - `:skip-drift?` / `:graph-only?` — skip citation drift checks against `:source-store` while keeping schema, graph, `:watch`, unused-witness, ledger, and policy checks active.
   - `:public-only?` — enable the built-in `require_public` policy gate rejecting `local_file` and non-public (`private: true`, `copyrighted: true`, or non-`public` `:visibility`) witnesses with `:policy/non-public-witness` findings.
   - `:policy-checks` — optional sequence of pure check functions `(fn [graph drift-report ledger-report opts] -> [{:code :severity :message :path}])`."
   ([project]
@@ -760,9 +645,9 @@
                       :extra-citations (get-in proj [:ir :citations])
                       :extra-source-ids (keep :source_id flat-ir-nodes)
                       :extra-witness-ids (keep :witness_id flat-ir-nodes)})]
-         (result/let-ok [{:keys [synth ledgers]}
+         (result/let-ok [{:keys [ledgers]}
                          (if (some? (:ir proj))
-                           (assemble-with-synth proj opts false true)
+                           (assemble-project proj opts true)
                            (result/map-ok (evaluate-project-ledgers proj opts)
                                           #(empty-project-context proj %)))
                          policy-res
@@ -774,7 +659,6 @@
                            :strict? strict?
                            :show-private show-private
                            :public-only? (true? (:public-only? opts))
-                           :synth synth
                            :unused-witnesses unused
                            :extra-citations (get-in proj [:ir :citations])
                            :policy-checks (:policy-checks opts)})]
@@ -790,17 +674,15 @@
                                              (:results drift-report))
                  watch-gaps? (and strict? (pos? (get-in drift-report [:summary :watch_gaps] 0)))
                  drift-failed? (or (pos? (get-in drift-report [:summary :failed] 0)) watch-gaps?)
-                 synth-failed? (not (true? (:fresh synth)))
                  ledger-failed? (boolean (some #(ledger-has-failure? % strict?) ledgers))
                  policy-failed? (true? (:failed? policy-res))
                  failing-policy-codes (:failing_codes policy-res)
                  unused-failed? (boolean (some #{:policy/unused-witness} failing-policy-codes))
                  other-policy-codes (filterv #(not= :policy/unused-witness %) failing-policy-codes)
-                 passed? (not (or drift-failed? synth-failed? ledger-failed? policy-failed?))
+                 passed? (not (or drift-failed? ledger-failed? policy-failed?))
                  extra-failure-checks
                  [[:stale_code_ref stale-code-ref?]
                   [:watch_gaps watch-gaps?]
-                  [:stale_synth synth-failed?]
                   [:ledger_changed (boolean (some #(pos? (get-in % [:summary :changed] 0)) ledgers))]
                   [:ledger_expired (boolean (some #(pos? (get-in % [:summary :expired] 0)) ledgers))]
                   [:ledger_inconclusive (and strict? (boolean (some #(pos? (get-in % [:summary :inconclusive] 0)) ledgers)))]
@@ -818,7 +700,6 @@
                           :policy_findings (:findings policy-res)
                           :unused_witnesses unused
                           :drift drift-report
-                          :synth synth
                           :ledgers ledgers}
                  scrubbed (scrub-for-project proj
                                              (privacy/redact-provenance payload {:show-private show-private})
@@ -860,7 +741,7 @@
 
            :report
            (result/let-ok [ctx (if (some? (:ir proj))
-                                 (assemble-with-synth proj opts false)
+                                 (assemble-project proj opts)
                                  (result/map-ok (evaluate-project-ledgers proj opts)
                                                 #(empty-project-context proj %)))
                            valid-report (emit-prov/validate-report

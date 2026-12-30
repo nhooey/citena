@@ -9,9 +9,7 @@
    [citena.schema :as schema]
    [citena.shell.capture-cmd :as capture-cmd]
    [citena.shell.fs :as fs]
-   [citena.shell.parser-worker :as parser-worker]
    [citena.shell.sources :as sources]
-   [citena.shell.synth-cmd :as synth-cmd]
    [citena.yaml :as yaml]
    [clojure.java.io :as io]
    [clojure.string :as string]
@@ -118,34 +116,6 @@
       (finally
         (delete-tree! out)
         (delete-tree! outside)))))
-
-(deftest synth-cmd-argv-env-scrubbing-and-limits-test
-  (let [dir (temp-dir "citena-synth-cmd-")]
-    (try
-      (let [echo-script (write-exec-script! dir "echo-env.sh"
-                                            "#!/usr/bin/env bash\nprintf 'secret=%s|keep=%s|arg=%s' \"${SUPER_SECRET:-}\" \"${KEEP_ME:-}\" \"$1\"\n")
-            sleep-script (write-exec-script! dir "slow.sh"
-                                             "#!/usr/bin/env bash\nsleep 2\n")
-            big-script (write-exec-script! dir "big.sh"
-                                           "#!/usr/bin/env bash\nprintf '0123456789abcdef0123456789abcdef'\n")
-            runner (synth-cmd/make-runner [echo-script "hello world"]
-                                          {:env-allowlist ["PATH" "KEEP_ME"]
-                                           :env-map {"PATH" (or (System/getenv "PATH") "/usr/bin:/bin")
-                                                     "KEEP_ME" "visible"
-                                                     "SUPER_SECRET" "must-not-leak"}})
-            ok-res (runner {:node-id "n1" :inputs [] :prompt "p" :model "m" :params {}})
-            timeout-res ((synth-cmd/make-runner [sleep-script] {:timeout-ms 150})
-                         {:node-id "n1" :inputs [] :prompt "p" :model "m" :params {}})
-            cap-res ((synth-cmd/make-runner [big-script] {:max-stdout-bytes 10})
-                     {:node-id "n1" :inputs [] :prompt "p" :model "m" :params {}})]
-        (is (result/ok? ok-res))
-        (is (= "secret=|keep=visible|arg=hello world" (:value ok-res)))
-        (is (result/err? timeout-res))
-        (is (= :synth/timeout (-> timeout-res :errors first :code)))
-        (is (result/err? cap-res))
-        (is (= :synth/stdout-limit-exceeded (-> cap-res :errors first :code))))
-      (finally
-        (delete-tree! dir)))))
 
 (deftest cli-subcommands-exit-codes-and-schema-export-test
   (let [proj (temp-dir "citena-cli-proj-")
@@ -265,12 +235,7 @@
             (is (= content (slurp (io/file schemas-out filename) :encoding "UTF-8"))
                 filename))))
 
-      (testing "corrupt synth.lock.yaml exits 1 while invalid usage and schema errors exit 2"
-        (write-file! proj "synth.lock.yaml" "entries: [unclosed")
-        (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
-        (write-file! proj "synth.lock.yaml" "")
-        (is (= 1 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)]))))
-        (.delete (io/file proj "synth.lock.yaml"))
+      (testing "invalid usage and schema errors exit 2"
         (is (= 2 (:exit (cli/run-cli ["unknown-cmd"]))))
         (is (= 2 (:exit (cli/run-cli ["verify" "--bogus-flag"]))))
         (write-file! proj "ledger.yaml" "schema_version: 99\nentries: []\n")
@@ -283,37 +248,6 @@
                                      "source_id: guide"
                                      "source_id: guide\n        path: ../escape.md"))
         (is (= 2 (:exit (cli/run-cli ["verify" "--project" proj "--source" (str "guide=" srcs)])))))
-
-      (testing "synth --check and --write run external argv command without shell"
-        (let [synth-dir (temp-dir "citena-cli-synth-")
-              synth-script (write-exec-script! synth-dir "synth.sh"
-                                               "#!/usr/bin/env bash\nprintf 'Locked output from %s.' \"$1\"\n")]
-          (try
-            (write-file! synth-dir "document.yaml"
-                         (str "schema_version: 1\n"
-                              "id: sdoc\n"
-                              "nodes:\n"
-                              "  - id: syn1\n"
-                              "    kind: synthesize\n"
-                              "    title: Summary\n"
-                              "    prompt: Summarize.\n"
-                              "    model: mock\n"
-                              "    children:\n"
-                              "      - id: p1\n"
-                              "        kind: prose\n"
-                              "        body: Deterministic input.\n"))
-            (let [chk-miss (cli/run-cli ["synth" "--project" synth-dir "--check"])
-                  wr-res (cli/run-cli ["synth" "--project" synth-dir "--write"
-                                       "--cmd" synth-script "argv-marker"])
-                  chk-ok (cli/run-cli ["synth" "--project" synth-dir "--check"])]
-              (is (= 1 (:exit chk-miss)))
-              (is (= 0 (:exit wr-res)))
-              (is (= 0 (:exit chk-ok)))
-              (is (string/includes? (slurp (io/file synth-dir "synth.lock.yaml"))
-                                    "Locked output from argv-marker."))
-              (is (result/ok? (yaml/parse-string (slurp (io/file synth-dir "synth.lock.yaml"))))))
-            (finally
-              (delete-tree! synth-dir)))))
       (finally
         (delete-tree! proj)
         (delete-tree! srcs)
@@ -323,39 +257,6 @@
 (deftest cli-and-shell-security-regressions-test
   (let [dir (temp-dir "citena-sec-")]
     (try
-      (testing "large stdin to non-reading slow command times out promptly without hanging"
-        (let [sleep-script (write-exec-script! dir "ignore-stdin.sh"
-                                               "#!/usr/bin/env bash\nsleep 5\n")
-              big-prompt (apply str (repeat 200000 "x"))
-              t0 (System/nanoTime)
-              res ((synth-cmd/make-runner [sleep-script] {:timeout-ms 200})
-                   {:node-id "n1" :inputs [] :prompt big-prompt :model "m" :params {}})
-              elapsed-ms (/ (- (System/nanoTime) t0) 1000000.0)]
-          (is (result/err? res))
-          (is (= :synth/timeout (-> res :errors first :code)))
-          (is (< elapsed-ms 3000.0) (str "Timed out too slowly: " elapsed-ms " ms"))))
-
-      (testing "noisy stderr (>128 KiB) completes without pipe deadlock"
-        (let [noisy-script (write-exec-script! dir "noisy-stderr.sh"
-                                               "#!/usr/bin/env bash\nprintf '%200000s' '' >&2\nprintf 'ok'\n")
-              res ((synth-cmd/make-runner [noisy-script] {:timeout-ms 3000})
-                   {:node-id "n1" :inputs [] :prompt "p" :model "m" :params {}})]
-          (is (result/ok? res))
-          (is (= "ok" (:value res)))))
-
-      (testing "stdout cap triggers immediate kill well before timeout"
-        (let [flood-script (write-exec-script! dir "flood.sh"
-                                               "#!/usr/bin/env bash\nwhile true; do printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'; done\n")
-              t0 (System/nanoTime)
-              res ((synth-cmd/make-runner [flood-script]
-                                          {:max-stdout-bytes 64
-                                           :timeout-ms 5000})
-                   {:node-id "n1" :inputs [] :prompt "p" :model "m" :params {}})
-              elapsed-ms (/ (- (System/nanoTime) t0) 1000000.0)]
-          (is (result/err? res))
-          (is (= :synth/stdout-limit-exceeded (-> res :errors first :code)))
-          (is (< elapsed-ms 3000.0) (str "Did not kill stdout flood promptly: " elapsed-ms " ms"))))
-
       (testing "rejects bare /nix/store in --allow-store-root"
         (let [root (temp-dir "citena-bare-nix-")
               proj (temp-dir "citena-bare-nix-proj-")]
@@ -470,33 +371,6 @@
             (finally
               (delete-tree! proj)
               (delete-tree! srcs)))))
-
-      (testing "synth --write accepts --cmd=PROG form"
-        (let [synth-dir (temp-dir "citena-cli-synth-eq-")
-              synth-script (write-exec-script! synth-dir "synth-eq.sh"
-                                               "#!/usr/bin/env bash\nprintf 'Eq output %s.' \"$1\"\n")]
-          (try
-            (write-file! synth-dir "document.yaml"
-                         (str "schema_version: 1\n"
-                              "id: sdoc-eq\n"
-                              "nodes:\n"
-                              "  - id: syn1\n"
-                              "    kind: synthesize\n"
-                              "    title: Summary\n"
-                              "    prompt: Summarize.\n"
-                              "    model: mock\n"
-                              "    children:\n"
-                              "      - id: p1\n"
-                              "        kind: prose\n"
-                              "        body: Deterministic input.\n"))
-            (let [wr-res (cli/run-cli ["synth" "--project" synth-dir "--write"
-                                       (str "--cmd=" synth-script) "eq-arg"])]
-              (is (= 0 (:exit wr-res)))
-              (is (string/includes? (slurp (io/file synth-dir "synth.lock.yaml"))
-                                    "Eq output eq-arg."))
-              (is (result/ok? (yaml/parse-string (slurp (io/file synth-dir "synth.lock.yaml"))))))
-            (finally
-              (delete-tree! synth-dir)))))
       (finally
         (delete-tree! dir)))))
 
@@ -669,37 +543,6 @@
               scalar-res (cli/run-cli ["verify" "--project" proj "--watch" scalar-watch])]
           (is (= 2 (:exit scalar-res)))
           (is (string/includes? (:err scalar-res) "error [schema/invalid]"))))
-
-      (testing "synthesis.lock_path in citena.yaml is honored and containment-checked"
-        (let [synth-dir (temp-dir "citena-lock-cfg-")
-              synth-script (write-exec-script! synth-dir "synth.sh"
-                                               "#!/usr/bin/env bash\nprintf 'Custom lock %s.' \"$1\"\n")]
-          (try
-            (write-file! synth-dir "document.yaml"
-                         (str "schema_version: 1\n"
-                              "id: lock-cfg-doc\n"
-                              "nodes:\n"
-                              "  - id: syn1\n"
-                              "    kind: synthesize\n"
-                              "    title: Summary\n"
-                              "    prompt: Summarize.\n"
-                              "    model: mock\n"
-                              "    children:\n"
-                              "      - id: p1\n"
-                              "        kind: prose\n"
-                              "        body: Deterministic input.\n"))
-            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: locks/custom.lock.yaml\n")
-            (let [wr-res (cli/run-cli ["synth" "--project" synth-dir "--write" "--cmd" synth-script "ok"])
-                  chk-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
-              (is (= 0 (:exit wr-res)))
-              (is (.exists (io/file synth-dir "locks/custom.lock.yaml")))
-              (is (= 0 (:exit chk-res))))
-            (write-file! synth-dir "citena.yaml" "synthesis:\n  lock_path: ../escape.lock.yaml\n")
-            (let [esc-res (cli/run-cli ["synth" "--project" synth-dir "--check"])]
-              (is (= 2 (:exit esc-res)))
-              (is (string/includes? (:err esc-res) "error [emit/escaping-path]")))
-            (finally
-              (delete-tree! synth-dir)))))
 
       (testing "--graph-only, --public-only, and unused witnesses on offline registries"
         (let [reg-dir (temp-dir "citena-offline-reg-")]
@@ -1282,7 +1125,7 @@
             (is (= 0 (:exit res)) (:err res))
             (is (= "shell_tool stable" (get-in j [:resolved :quote])))))
 
-        (testing "mode: absence with --match-mode rendered_text only synthesizes rendered_text container span"
+        (testing "mode: absence with --match-mode rendered_text only derives rendered_text container span"
           (let [res (cli/run-cli ["pin"
                                   "--file" md-file
                                   "--source-id" "g"
@@ -2214,7 +2057,6 @@
               [["verify" ["verify" "--project" proj "--source" (str "guide=" srcs)]]
                ["drift" ["drift" "--project" proj "--source" (str "guide=" srcs)]]
                ["recover" ["recover" "--project" proj "--source" (str "guide=" srcs)]]
-               ["synth --check" ["synth" "--project" proj "--source" (str "guide=" srcs) "--check"]]
                ["pairs" ["pairs" "--project" proj "--source" (str "guide=" srcs)]]
                ["provenance report" ["provenance" "--project" proj "--query" "report"]]
                ["provenance clusters" ["provenance" "--project" proj "--query" "clusters"]]
@@ -2293,21 +2135,16 @@
         (finally
           (delete-tree! proj)))))
 
-  (testing "CLI worker and capture command specs support quoted paths with spaces and reject unclosed quotes"
-    (let [pw-ok (parser-worker/parse-cli-worker-spec
-                 "markdown=\"/opt/my tools/worker\" --flag 'arg with spaces' plain\\ arg")
-          cap-ok (capture-cmd/parse-cli-capture-cmd-spec
+  (testing "CLI capture command specs support quoted paths with spaces and reject unclosed quotes"
+    (let [cap-ok (capture-cmd/parse-cli-capture-cmd-spec
                   "web=\"/opt/my tools/fetch\" --header \"Accept: text/html\"")
-          pw-bad (parser-worker/parse-cli-worker-spec
-                  "markdown=\"/unterminated/path")]
-      (is (result/ok? pw-ok))
-      (is (= [:markdown ["/opt/my tools/worker" "--flag" "arg with spaces" "plain arg"]]
-             (:value pw-ok)))
+          cap-bad (capture-cmd/parse-cli-capture-cmd-spec
+                   "web=\"/unterminated/path")]
       (is (result/ok? cap-ok))
       (is (= ["web" ["/opt/my tools/fetch" "--header" "Accept: text/html"]]
              (:value cap-ok)))
-      (is (result/err? pw-bad))
-      (is (= :parser/invalid-command (-> pw-bad :errors first :code)))))
+      (is (result/err? cap-bad))
+      (is (= :capture/invalid-command (-> cap-bad :errors first :code)))))
 
   (testing "fs/read-json-file uses strict single-value JSON parsing"
     (let [dir (temp-dir "citena-strict-json-")]

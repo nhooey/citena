@@ -123,20 +123,6 @@
        :io-code :fs/io-error
        :io-prefix "Failed to inspect output path "}))))
 
-(defn- resolve-configured-lock-rel
-  [dir cfg-map]
-  (let [raw-lock (or (get-in cfg-map [:synthesis :lock_path])
-                     (get-in cfg-map ["synthesis" "lock_path"]))]
-    (if (and (some? raw-lock) (string? raw-lock))
-      (result/bind
-       (canonical-out-dir dir false)
-       (fn [^Path dir-real]
-         (result/map-ok
-          (validate-output-target dir-real raw-lock)
-          :rel)))
-      (result/ok (or (:lock_path (defaults/section :synthesis))
-                     "synth.lock.yaml")))))
-
 (def ^:private project-manifest-specs
   [{:opt-key :sources
     :fallbacks ["sources.yaml"]
@@ -159,10 +145,10 @@
         "document.yaml")))
 
 (defn read-project-dir
-  "Reads YAML 1.2 project manifests (plus machine-generated `synth.lock.yaml`)
-  from `project-dir` (or explicit flag overrides) into a `{:raw-files ...}`
-  project map routed through `citena.frontend` and `citena.api/load-project`."
-  [project-dir {:keys [config ledgers lock] :as opts}]
+  "Reads YAML 1.2 project manifests from `project-dir` (or explicit flag
+  overrides) into a `{:raw-files ...}` project map routed through
+  `citena.frontend` and `citena.api/load-project`."
+  [project-dir {:keys [config ledgers] :as opts}]
   (let [dir (or project-dir ".")
         config-res (if (and (some? config) (string/blank? config))
                      (result/err :fs/not-found "Configuration file path must not be blank")
@@ -180,14 +166,9 @@
                                  (result/err :defaults/invalid-override
                                              (str "Configuration file must contain a mapping: " (:path cfg))
                                              [(:path cfg)])))))))
-        lock-rel-res (if (some? lock)
-                       (result/ok nil)
-                       (result/bind parsed-cfg-res #(resolve-configured-lock-rel dir (:value %))))
         manifest-reads (mapv (fn [spec]
                                [spec (load-optional-raw (get opts (:opt-key spec)) dir (:fallbacks spec))])
                              project-manifest-specs)
-        lock-res (result/bind lock-rel-res
-                              #(load-optional-raw lock dir [(or % "synth.lock.yaml")]))
         ledger-paths (cond
                        (seq ledgers) (vec ledgers)
                        :else (let [top (when-let [p (existing-file dir ["ledger.yaml"])] [p])
@@ -200,17 +181,12 @@
                                                  (sort)))]
                                (vec (concat top nested))))
         ledgers-res (result/collect (map read-utf8-file ledger-paths))
-        phase1-results (concat [parsed-cfg-res
-                                (when (result/ok? parsed-cfg-res) lock-rel-res)
-                                (when (result/ok? lock-rel-res) lock-res)
-                                ledgers-res]
+        phase1-results (concat [parsed-cfg-res ledgers-res]
                                (map second manifest-reads))
         errs (into [] (mapcat #(when (and % (result/err? %)) (:errors %))) phase1-results)]
     (if (seq errs)
       (result/errors errs)
       (let [cfg-info (:value parsed-cfg-res)
-            lock-rel (:value lock-rel-res)
-            lck (:value lock-res)
             ledger-texts (:value ledgers-res)
             manifest-files (reduce (fn [acc [spec read-res]]
                                      (if-let [{:keys [path content]} (:value read-res)]
@@ -222,11 +198,9 @@
                                (map-indexed (fn [idx content]
                                               [(format "ledgers/%04d.yaml" idx) content]))
                                ledger-texts)
-            raw-files (cond-> (merge manifest-files ledger-files)
-                        (some? lck) (assoc "synth.lock.yaml" (:content lck)))]
+            raw-files (merge manifest-files ledger-files)]
         (result/ok
          (cond-> {:project-dir dir
-                  :lock-path (or lock (str (bfs/path dir (or lock-rel "synth.lock.yaml"))))
                   :raw-files raw-files}
            (some? cfg-info) (assoc :defaults (:value cfg-info)
                                    :config-path (:path cfg-info))))))))
@@ -313,16 +287,15 @@
    (load-project-dir nil {}))
   ([project-dir]
    (load-project-dir project-dir {}))
-  ([project-dir {:keys [base-dir default-dir config sources citations document ledgers lock watch
+  ([project-dir {:keys [base-dir default-dir config sources citations document ledgers watch
                         source allow-store-root include-inventory?]
                  :as opts}]
-   (let [has-explicit-files? (boolean (or config sources citations document (seq ledgers) lock watch))
+   (let [has-explicit-files? (boolean (or config sources citations document (seq ledgers) watch))
          file-opts {:config config
                     :sources sources
                     :citations citations
                     :document document
                     :ledgers ledgers
-                    :lock lock
                     :watch watch}
          api-opts (select-keys opts [:defaults :frontend :frontends :leaf-handlers :extension-keys
                                      :known-refs :ledger-detail-schemas :parsers :registry

@@ -65,10 +65,6 @@
    :json/ast-too-large :invalid_anchor
    :parser/unsupported-format :invalid_anchor
    :parser/invalid-parser :invalid_anchor
-   :parser/worker-timeout :invalid_anchor
-   :parser/worker-failed :invalid_anchor
-   :parser/frame-too-large :invalid_anchor
-   :parser/untrusted-command :invalid_anchor
    :scope/missing-border :missing_span
    :scope/ambiguous-border :ambiguous_span
    :scope/border-mismatch :border_mismatch

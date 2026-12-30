@@ -1,4 +1,0 @@
-kind: verify
-mode: both
-expected_exit: 0
-expected_synth_status: fresh

@@ -221,7 +221,7 @@
 
 (def ir-node-kinds
   "Ordered built-in IR node kinds."
-  [:section :prose :excerpt :observation :bibliographic :combine :synthesize])
+  [:section :prose :excerpt :observation :bibliographic :combine])
 
 (def ir-node-schema-names
   "Maps each built-in IR node kind to its canonical schema suffix."
@@ -230,11 +230,10 @@
    :excerpt "IrExcerptNode"
    :observation "IrObservationNode"
    :bibliographic "IrBibliographicNode"
-   :combine "IrCombineNode"
-   :synthesize "IrSynthesizeNode"})
+   :combine "IrCombineNode"})
 
 (defn ir-node-field-specs
-  "Returns a map `{kind [malli-map-entries...]}` for all 7 built-in IR node
+  "Returns a map `{kind [malli-map-entries...]}` for all 6 built-in IR node
   kinds, parameterizing recursive `:children` vectors by `child-node-ref`
   (default `:citena/IrNode`)."
   ([]
@@ -269,19 +268,13 @@
                 [:separator {:optional true} :string]
                 [:body {:optional true} :string]
                 slots-entry
-                children-entry]
-      :synthesize [level-entry
-                   [:prompt prim/non-empty-string]
-                   [:model prim/non-empty-string]
-                   [:params {:optional true} [:map]]
-                   [:lock_id {:optional true} prim/non-empty-string]
-                   children-entry]})))
+                children-entry]})))
 
 (defn build-ir-node-schemas
-  "Builds closed Malli schemas for all 7 built-in IR node kinds plus a
+  "Builds closed Malli schemas for all 6 built-in IR node kinds plus a
   `:multi {:dispatch :kind}` union schema under `:node-ref`.
 
-  Downstream consumers can extend citena's IR without copy-pasting the 7 core
+  Downstream consumers can extend citena's IR without copy-pasting the 6 core
   `Ir*Node` schemas by passing:
   - `:node-ref` — registry keyword for the union schema and `:children`
     recursive references (default `:citena/IrNode`).
@@ -772,29 +765,6 @@
      [:extensions {:optional true} [:map]]
      [:nodes [:vector [:ref :citena/IrNode]]]]
 
-    :citena/SynthStatus
-    [:enum :fresh :stale_inputs :stale_prompt :stale_config :missing_lock :corrupt_output]
-
-    :citena/SynthLockEntry
-    [:map {:closed true}
-     [:node_id prim/non-empty-string]
-     [:input_hash [:ref :citena/Sha256]]
-     [:prompt_hash [:ref :citena/Sha256]]
-     [:config_hash [:ref :citena/Sha256]]
-     [:output_hash [:ref :citena/Sha256]]
-     [:output :string]
-     [:model {:optional true} prim/non-empty-string]
-     [:params {:optional true} [:map]]
-     [:input_ids {:optional true} [:vector prim/non-empty-string]]
-     [:witness_ids {:optional true} [:vector prim/non-empty-string]]
-     [:source_ids {:optional true} [:vector prim/non-empty-string]]
-     [:redacted {:optional true} :boolean]]
-
-    :citena/SynthLock
-    [:map {:closed true}
-     [:schema_version [:= 1]]
-     [:entries [:map-of prim/non-empty-string [:ref :citena/SynthLockEntry]]]]
-
     :citena/ProvenanceNode
     [:map {:closed true}
      [:id prim/non-empty-string]
@@ -832,17 +802,6 @@
      [:derived [:vector prim/non-empty-string]]
      [:untraced [:vector prim/non-empty-string]]
      [:counts (count-map [:original :derived :untraced])]]
-
-    :citena/SynthProvenanceEntry
-    [:map {:closed true}
-     [:node_id prim/non-empty-string]
-     [:status [:ref :citena/SynthStatus]]
-     [:input_hash {:optional true} [:ref :citena/Sha256]]
-     [:prompt_hash {:optional true} [:ref :citena/Sha256]]
-     [:config_hash {:optional true} [:ref :citena/Sha256]]
-     [:output_hash {:optional true} [:ref :citena/Sha256]]
-     [:model {:optional true} prim/non-empty-string]
-     [:redacted {:optional true} :boolean]]
 
     :citena/LedgerSummary
     (count-map [:total :confirmed :changed :inconclusive
@@ -895,7 +854,7 @@
     :citena/VerifyFailureCode
     [:or
      [:enum :quote_drift :context_drift :ambient_update :unanchored :fresh
-      :stale_code_ref :watch_gaps :stale_synth
+      :stale_code_ref :watch_gaps
       :ledger_changed :ledger_expired :ledger_inconclusive :unused_witnesses]
      [:qualified-keyword {:json-schema/pattern "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"}]]
 
@@ -906,36 +865,6 @@
      [:kind {:optional true} prim/witness-kind-enum]
      [:witness {:optional true} [:map]]
      [:redacted {:optional true} :boolean]]
-
-    :citena/SynthStaleField
-    [:enum :input_hash :prompt_hash :config_hash :output_hash]
-
-    :citena/SynthSummary
-    (count-map [:total :fresh :stale_inputs :stale_prompt
-                :stale_config :missing_lock :corrupt_output])
-
-    :citena/SynthVerifyItem
-    [:map {:closed true}
-     [:node_id prim/non-empty-string]
-     [:status [:ref :citena/SynthStatus]]
-     [:stale_fields [:vector [:ref :citena/SynthStaleField]]]
-     [:input_hash [:ref :citena/Sha256]]
-     [:prompt_hash [:ref :citena/Sha256]]
-     [:config_hash [:ref :citena/Sha256]]
-     [:model :string]
-     [:redacted :boolean]
-     [:locked_input_hash {:optional true} [:ref :citena/Sha256]]
-     [:locked_prompt_hash {:optional true} [:ref :citena/Sha256]]
-     [:locked_config_hash {:optional true} [:ref :citena/Sha256]]
-     [:output_hash {:optional true} [:ref :citena/Sha256]]
-     [:output {:optional true} :string]]
-
-    :citena/SynthVerifyReport
-    [:map {:closed true}
-     [:fresh :boolean]
-     [:results [:vector [:ref :citena/SynthVerifyItem]]]
-     [:outputs [:map-of prim/non-empty-string :string]]
-     [:summary [:ref :citena/SynthSummary]]]
 
     :citena/LedgerHashMismatch
     [:map {:closed true}
@@ -989,7 +918,6 @@
      [:policy_findings [:vector [:ref :citena/PolicyFinding]]]
      [:unused_witnesses [:vector [:ref :citena/UnusedWitness]]]
      [:drift [:ref :citena/DriftReport]]
-     [:synth [:ref :citena/SynthVerifyReport]]
      [:ledgers [:vector [:ref :citena/LedgerReport]]]]
 
     :citena/ProvenanceReport
@@ -1001,7 +929,6 @@
      [:traces_to [:vector [:ref :citena/TraceEdge]]]
      [:author_clusters [:ref :citena/AuthorClusters]]
      [:first_party_frontier [:ref :citena/FirstPartyFrontier]]
-     [:synthesis [:vector [:ref :citena/SynthProvenanceEntry]]]
      [:ledgers [:vector [:ref :citena/LedgerProvenanceEntry]]]]}
    (build-witness-schemas {:ns "citena" :witness-ref :citena/Witness})
    (build-ir-node-schemas {:ns "citena" :node-ref :citena/IrNode})))
@@ -1018,6 +945,5 @@
    "routes" :citena/RouteTable
    "snapshot-check" :citena/SnapshotCheckReport
    "sources" :citena/SourcesCatalog
-   "synth-lock" :citena/SynthLock
    "verify-report" :citena/VerifyReport
    "watch" :citena/WatchDocument})

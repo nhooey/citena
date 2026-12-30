@@ -763,8 +763,7 @@
                             require-public? (into (public-only-findings graph))
                             (some? min-att) (into (min-attestation-findings graph min-att))
                             (seq unused) (into (unused-witness-findings unused forbid-unused?)))
-         check-opts {:synth (:synth opts)
-                     :unused-witnesses unused
+         check-opts {:unused-witnesses unused
                      :config config
                      :strict? strict?}]
      (result/let-ok [custom-findings (run-custom-policy-checks (:policy-checks opts)

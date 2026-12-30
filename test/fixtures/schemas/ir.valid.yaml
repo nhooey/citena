@@ -74,10 +74,8 @@ nodes:
               container_norm_sha256: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
               quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
       - id: summary
-        kind: synthesize
+        kind: combine
         title: Summary
-        prompt: Summarize the rules concisely.
-        model: example-model-1
         children:
           - id: quote-1
             kind: excerpt

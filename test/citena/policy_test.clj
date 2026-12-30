@@ -436,8 +436,7 @@
                          :details {:raw_path "/secret/private-notes.md"}}])
             non-strict (policy/evaluate-policies
                         base-graph {} []
-                        {:synth {:fresh true}
-                         :unused-witnesses []
+                        {:unused-witnesses []
                          :config {:policy {:require_public false}}
                          :strict? false
                          :policy-checks [check-fn]})
@@ -450,7 +449,7 @@
                         {:show-private true
                          :strict? false
                          :policy-checks [check-fn]})]
-        (is (= #{:synth :unused-witnesses :config :strict?} (set (keys @seen-opts))))
+        (is (= #{:unused-witnesses :config :strict?} (set (keys @seen-opts))))
         (is (result/ok? non-strict))
         (is (false? (:failed? (:value non-strict))))
         (is (= [:warning :info] (mapv :severity (:findings (:value non-strict)))))

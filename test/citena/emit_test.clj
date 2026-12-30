@@ -69,13 +69,6 @@
     (assoc assembled
            :works works
            :sources sources
-           :synth {:results [{:node_id "sum-1"
-                              :status :fresh
-                              :input_hash sha-a
-                              :prompt_hash sha-b
-                              :config_hash sha-a
-                              :output_hash sha-b
-                              :model "example-model-1"}]}
            :ledgers [{:ledger_id "obs-1"
                       :as_of "2026-04-01"
                       :summary {:total 1
@@ -128,7 +121,6 @@
         (is (not (string/includes? prov-str "Secret verbatim passage.")))
         (is (string/includes? prov-str "[redacted-local-file]"))
         (is (string/includes? prov-str "[redacted-excerpt]"))
-        (is (= 1 (count (:synthesis prov))))
         (is (= 1 (count (:ledgers prov))))))))
 
 (deftest primary-output-transform-and-multi-profile-projectors-test

@@ -208,7 +208,7 @@
     (is (= [{:audience :agent :text "Agent cit reason"}]
            (get-in @seen [:citations 0 :reasons])))))
 
-(deftest titled-combine-and-synthesize-increment-heading-levels-test
+(deftest titled-combine-increments-heading-levels-test
   (let [ir-doc {:schema_version 1
                 :nodes [{:id "cmb"
                          :kind :combine
@@ -219,25 +219,11 @@
                                      :title "Inner Section"
                                      :children [{:id "p-in"
                                                  :kind :prose
-                                                 :body "Details."}]}]}
-                        {:id "syn"
-                         :kind :synthesize
-                         :title "Synthesis"
-                         :prompt "Summarize."
-                         :model "example-model-1"
-                         :children [{:id "cmb-in"
-                                     :kind :combine
-                                     :title "Input Group"
-                                     :children [{:id "p-s"
-                                                 :kind :prose
-                                                 :body "Input line."}]}]}]}
-        res (compose/assemble ir-doc {:synth-outputs {"syn" "# Summary Body\n\nDone."}})]
+                                                 :body "Details."}]}]}]}
+        res (compose/assemble ir-doc)]
     (is (result/ok? res) (pr-str res))
-    (let [md (emit-md/render (:value res))
-          synth-input (get-in (:value res) [:synth_nodes 0 :inputs 0 :output])]
-      (is (string/includes? md "# Combined Rules\n\n## Subheading\n\nIntro.\n\n## Inner Section"))
-      (is (string/includes? md "# Synthesis\n\n## Summary Body\n\nDone."))
-      (is (string/starts-with? synth-input "## Input Group\n\nInput line.")))))
+    (let [md (emit-md/render (:value res))]
+      (is (string/includes? md "# Combined Rules\n\n## Subheading\n\nIntro.\n\n## Inner Section")))))
 
 (deftest absence-mode-never-transcludes-and-strips-slots-cleanly-test
   (let [cits [{:id "abs-1" :source_id "src-catalog" :mode :absence :verification_status :unsupported}

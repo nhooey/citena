@@ -1019,10 +1019,6 @@
   }, {
     "glob" : "citena/shell/sources__init.class"
   }, {
-    "glob" : "citena/shell/synth_cmd.clj"
-  }, {
-    "glob" : "citena/shell/synth_cmd__init.class"
-  }, {
     "glob" : "citena/snapshot.clj"
   }, {
     "glob" : "citena/snapshot__init.class"
@@ -1030,10 +1026,6 @@
     "glob" : "citena/source_cache.clj"
   }, {
     "glob" : "citena/source_cache__init.class"
-  }, {
-    "glob" : "citena/synth.clj"
-  }, {
-    "glob" : "citena/synth__init.class"
   }, {
     "glob" : "citena/utf8.clj"
   }, {

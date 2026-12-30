@@ -3,7 +3,7 @@
 ;; Generate `resources/META-INF/native-image/` metadata for GraalVM `native-image`
 ;; by running the compiled `citena-jvm` uberjar under the official GraalVM
 ;; tracing agent across `spec/fixtures/` plus error, `recover`, `pairs`, `drift`,
-;; `schema`, and `synth` CLI paths.
+;; and `schema` CLI paths.
 
 (require '[babashka.fs :as fs]
          '[babashka.process :as proc]
@@ -173,7 +173,6 @@
       (run! ["--help"])
       (run! ["verify" "--help"])
       (run! ["pin" "--help"])
-      (run! ["synth" "--help"])
       (run! ["unknown-subcommand"])
       (run! ["verify" "--project" (str (fs/path tmp-root "nonexistent")) "--format" "json"])
       (run! ["verify" "--project" (str (fs/path tmp-root "nonexistent")) "--format" "human"])
@@ -184,17 +183,7 @@
 
       ;; Exercise all spec/fixtures/
       (doseq [dir fixture-dirs]
-        (exercise-fixture! run! tmp-root dir))
-
-      ;; Exercise synth --check and --write paths on a scratch copy
-      (let [synth-src (fs/path "spec/fixtures/synth/02-lock-stale")
-            synth-work (fs/path tmp-root "synth-work")]
-        (fs/copy-tree synth-src synth-work)
-        (run! ["synth" "--project" (str synth-work) "--check" "--format" "json"])
-        (run! ["synth" "--project" (str synth-work) "--check" "--format" "human"])
-        (run! ["synth" "--project" (str synth-work) "--write" "--format" "json"
-               "--cmd" "printf" "{\"text\":\"synthesized\"}\n"])
-        (run! ["synth" "--project" (str synth-work) "--check" "--write"])))
+        (exercise-fixture! run! tmp-root dir)))
 
     ;; Replace resources/META-INF/native-image cleanly, filtering Clojure
     ;; `*__init` reflection entries so GraalVM 25 does not eagerly initialize

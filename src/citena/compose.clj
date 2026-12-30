@@ -279,18 +279,9 @@
       (string/blank? extra) body
       :else (str body "\n\n" extra))))
 
-(defn- collect-subtree-refs
-  [node]
-  (let [own-cits (:citations node)
-        own-sids (keep :source_id own-cits)
-        own-wids (:witness_ids node)
-        child-refs (map collect-subtree-refs (:children node))]
-    {:source_ids (vec (distinct (concat own-sids (mapcat :source_ids child-refs))))
-     :witness_ids (vec (distinct (concat own-wids (mapcat :witness_ids child-refs))))}))
-
 (defn- titled-container?
   [kind title]
-  (and (contains? #{:section :combine :synthesize} kind)
+  (and (contains? #{:section :combine} kind)
        (some? title)
        (not (string/blank? title))))
 
@@ -300,7 +291,7 @@
   Options:
   - `:body-fn` — transforms each node's `:rendered` body (default `identity`).
   - `:trim-title?` — trims heading titles before formatting ATX headings
-    (default `false`, preserving raw bytes for synthesis `input_hash` parity)."
+    (default `false`, preserving raw bytes)."
   ([assembled-node]
    (render-assembled-node assembled-node {}))
   ([assembled-node {:keys [body-fn trim-title?]
@@ -338,8 +329,8 @@
 
 (defn- assemble-node
   [node scoped-citations parent-omitted-by current-level path opts]
-  (let [{:keys [excerpts leaf-handlers ctx include-agent-reasons? synth-outputs
-                require-synth? parser overflow normalize-atx?]} opts]
+  (let [{:keys [excerpts leaf-handlers ctx include-agent-reasons?
+                parser overflow normalize-atx?]} opts]
     (result/let-ok [cls (result/map-error-path (classify-with-parent node parent-omitted-by opts) path)
                     :let [nid (:id node)
                           kind (:kind node)
@@ -368,7 +359,6 @@
       (let [child-records (into [] (mapcat :records) child-results)
             child-collapsed (into [] (mapcat :collapsed_ids) child-results)
             child-omitted-render (into [] (mapcat :omitted_by_renderer) child-results)
-            child-synth (into [] (mapcat :synth_nodes) child-results)
             visible-children (into [] (keep :visible) child-results)
             base-record (assoc cls
                                :kind kind
@@ -378,12 +368,11 @@
                                :witness_ids (:witness_ids node)
                                :citations (vec (or (:citations node) [])))
             inline-agent (:inline_agent_reasons cls)
-            outcome (fn [{:keys [visible record-extra collapsed? omitted-render? synth-meta]}]
+            outcome (fn [{:keys [visible record-extra collapsed? omitted-render?]}]
                       {:visible visible
                        :records (into [(merge base-record record-extra)] child-records)
                        :collapsed_ids (cond-> child-collapsed collapsed? (conj nid))
-                       :omitted_by_renderer (cond-> child-omitted-render omitted-render? (conj nid))
-                       :synth_nodes (cond-> child-synth (some? synth-meta) (conj synth-meta))})
+                       :omitted_by_renderer (cond-> child-omitted-render omitted-render? (conj nid))})
             visible-node (fn [base include-agent?]
                            (medley/assoc-some base
                                               :title (:title node)
@@ -458,56 +447,6 @@
                                                         (assoc :separator (or (:separator node) "\n\n")))
                                                       true)})))))
 
-              ;; Locked synthesis combine node.
-              (= kind :synthesize)
-              (let [lock-key (or (:lock_id node) nid)
-                    child-outputs (into []
-                                        (keep (fn [ch]
-                                                (let [out (render-assembled-node ch)]
-                                                  (when-not (string/blank? out)
-                                                    {:id (:id ch)
-                                                     :output out}))))
-                                        visible-children)
-                    refs (collect-subtree-refs node)
-                    synth-meta (medley/assoc-some {:node_id lock-key
-                                                   :id nid
-                                                   :prompt (:prompt node)
-                                                   :model (:model node)
-                                                   :params (or (:params node) {})
-                                                   :inputs child-outputs
-                                                   :source_ids (:source_ids refs)
-                                                   :witness_ids (:witness_ids refs)}
-                                                  :title (:title node))
-                    locked-out (or (get synth-outputs lock-key)
-                                   (get synth-outputs nid))]
-                (cond
-                  (and require-synth? (nil? locked-out))
-                  (result/err :compose/missing-synth-output
-                              (str "Missing fresh locked synthesis output for node " lock-key)
-                              path)
-
-                  (nil? locked-out)
-                  (result/ok (outcome {:visible (visible-node {:id nid
-                                                               :kind :synthesize
-                                                               :level clamped-level
-                                                               :synth_status :missing
-                                                               :rendered ""
-                                                               :children visible-children}
-                                                              false)
-                                       :synth-meta synth-meta}))
-
-                  :else
-                  (result/map-ok
-                   (rebase-to-target-level locked-out inner-level rebase-opts)
-                   (fn [rebased]
-                     (outcome {:visible (visible-node {:id nid
-                                                       :kind :synthesize
-                                                       :level clamped-level
-                                                       :synth_status :fresh
-                                                       :rendered (append-agent-reasons rebased inline-agent)}
-                                                      true)
-                               :synth-meta synth-meta})))))
-
               ;; Built-in leaf nodes: prose, excerpt, observation, bibliographic.
               :else
               (let [raw-body (case kind
@@ -533,7 +472,7 @@
 
 (defn assemble
   "Deterministically assembles a validated `citena.ir` document into a pure
-  composed document context ready for `citena.synth` and `citena.emit`.
+  composed document context ready for `citena.emit`.
 
   Options:
   - `:excerpts` — map of `{ref-id-or-source-id verbatim-string}`.
@@ -546,14 +485,12 @@
   - `:base-level` — starting heading level for top-level sections (default `1`).
   - `:overflow` — heading rebasing overflow mode `:clamp` (default) or `:error`.
   - `:normalize-atx?` — convert all Setext headings to ATX (default `false`).
-  - `:synth-outputs` — map of `{node-id-or-lock-id locked-markdown-string}`.
-  - `:require-synth?` — fail on missing synthesis outputs when true (default `false`).
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
   - `:parsers` — format-indexed `citena.parser/ContentParser` map."
   ([ir-doc]
    (assemble ir-doc {}))
   ([ir-doc {:keys [excerpts leaf-handlers extension-keys known-refs ctx include-agent-reasons? base-level
-                   overflow normalize-atx? synth-outputs require-synth? parser
+                   overflow normalize-atx? parser
                    node-classifier show-private]
             :or {excerpts {}
                  leaf-handlers {}
@@ -562,8 +499,6 @@
                  base-level 1
                  overflow :clamp
                  normalize-atx? false
-                 synth-outputs {}
-                 require-synth? false
                  show-private false
                  parser (commonmark/parser)}}]
    (result/let-ok [valid-ir (ir/validate ir-doc {:leaf-handlers leaf-handlers
@@ -577,8 +512,6 @@
                                         :include-agent-reasons? (true? include-agent-reasons?)
                                         :overflow overflow
                                         :normalize-atx? (true? normalize-atx?)
-                                        :synth-outputs synth-outputs
-                                        :require-synth? (true? require-synth?)
                                         :show-private (true? show-private)
                                         :parser parser}]
                    outcomes (result/collect
@@ -595,7 +528,6 @@
                    :records records
                    :collapsed_ids (into [] (mapcat :collapsed_ids) outcomes)
                    :omitted_by_renderer (into [] (mapcat :omitted_by_renderer) outcomes)
-                   :synth_nodes (into [] (mapcat :synth_nodes) outcomes)
                    :rationale (rationale/summarize-records records {:show-private show-private})
                    :counts (rationale/disposition-counts records)
                    :ir valid-ir})))))

@@ -6,21 +6,18 @@
 
   Exit-code contract `(outcome, --strict) -> exit-code`:
   - `0`: fresh, `ambient_update`, or non-strict (`--no-strict` / `drift.strict: false`) `context_drift` / `:watch` gap / `inconclusive` ledger row.
-  - `1`: `quote_drift`, stale/missing/corrupt `synth.lock.yaml`, broken graph/cycle, `changed` or expired observation ledger, or strict (default) `context_drift` / `:watch` gap / `inconclusive` ledger row.
+  - `1`: `quote_drift`, broken graph/cycle, `changed` or expired observation ledger, or strict (default) `context_drift` / `:watch` gap / `inconclusive` ledger row.
   - `2`: CLI usage error, YAML/JSON schema validation failure, I/O error, or path/symlink containment violation."
   (:gen-class)
   (:require
    [babashka.cli :as cli]
-   [babashka.fs :as bfs]
    [citena.api :as api]
    [citena.cli.common :as cli-common]
    [citena.cli.format :as cli-fmt]
    [citena.cli.pin :as cli-pin]
    [citena.cli.snapshot :as cli-snapshot]
-   [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
-   [citena.shell.synth-cmd :as synth-cmd]
    [clojure.java.io :as io]
    [clojure.string :as string]
    [medley.core :as medley]))
@@ -44,37 +41,13 @@
   ".")
 
 (def exit-code-for-error
-  "Maps a structured `citena.result` error map to CLI exit code `1` (graph,
-  policy gate, or corrupt `synth.lock.yaml`) or `2` (usage, schema, I/O, or
-  containment)."
+  "Maps a structured `citena.result` error map to CLI exit code `1` (graph or
+  policy gate) or `2` (usage, schema, I/O, or containment)."
   cli-common/exit-code-for-error)
 
 (def exit-code-for-errors
   "Computes the CLI exit code for a non-empty vector of structured error maps."
   cli-common/exit-code-for-errors)
-
-(defn- split-cmd-argv
-  "Splits trailing `--cmd ARGV...` or `--cmd=PROG ARGV...` out of raw CLI args
-  before `babashka.cli` option parsing so downstream flags are never swallowed
-  by `citena synth`."
-  [args]
-  (let [v (vec args)
-        idx (first (keep-indexed (fn [i a]
-                                   (when (or (= "--cmd" a)
-                                             (string/starts-with? (str a) "--cmd="))
-                                     i))
-                                 v))]
-    (if (nil? idx)
-      [v nil]
-      (let [tok (nth v idx)
-            before (subvec v 0 idx)
-            after (subvec v (inc idx))
-            trimmed-after (if (= "--" (first after))
-                            (vec (rest after))
-                            (vec after))]
-        (if (= "--cmd" tok)
-          [before trimmed-after]
-          [before (into [(subs tok (count "--cmd="))] trimmed-after)])))))
 
 (defn- handle-verify
   [opts fmt]
@@ -83,58 +56,44 @@
    (result/let-ok [{:keys [project raw-project source-store source-inventory]}
                    (cli-common/load-project-for-cli *working-dir* opts true)
                    :let [show-suppressed? (cli-common/resolve-cli-show-suppressed opts raw-project)]
-                   v (cli-common/with-cli-parsers opts (:defaults raw-project)
-                       (fn [workers]
-                         (api/verify project
-                                     (-> {:strict? (cli-common/resolve-cli-strict opts raw-project)
-                                          :skip-drift? (boolean (:graph-only opts))
-                                          :public-only? (boolean (:public-only opts))
-                                          :show-suppressed? show-suppressed?
-                                          :no-suppress? (boolean (:no-suppress opts))
-                                          :source-store source-store
-                                          :source-inventory source-inventory}
-                                         (cli-common/assoc-cli-show-private opts)
-                                         (medley/assoc-some
-                                          :parsers workers
-                                          :full-audit (when (:full-audit opts) true)
-                                          :as-of (:as-of opts)
-                                          :target-release (:target-release opts))))))]
+                   v (api/verify project
+                                 (-> {:strict? (cli-common/resolve-cli-strict opts raw-project)
+                                      :skip-drift? (boolean (:graph-only opts))
+                                      :public-only? (boolean (:public-only opts))
+                                      :show-suppressed? show-suppressed?
+                                      :no-suppress? (boolean (:no-suppress opts))
+                                      :source-store source-store
+                                      :source-inventory source-inventory}
+                                     (cli-common/assoc-cli-show-private opts)
+                                     (medley/assoc-some
+                                      :full-audit (when (:full-audit opts) true)
+                                      :as-of (:as-of opts)
+                                      :target-release (:target-release opts))))]
      (result/ok {:v v :show-suppressed? show-suppressed?}))
    (fn [{:keys [v show-suppressed?]}]
      {:exit (:exit_code v)
       :out (cli-fmt/render-formatted fmt v #(cli-fmt/human-verify v show-suppressed?))
       :err ""})))
 
-(defn- build-error-response
-  [fmt errs]
-  (if (some #(= :compose/missing-synth-output (:code %)) errs)
-    (merge {:exit cli-common/exit-check-failed} (cli-fmt/format-error-output fmt errs))
-    (cli-common/error-response fmt errs)))
-
 (defn- handle-build
   [opts fmt]
   (cli-common/result->cli-response
    fmt
-   (result/let-ok [{:keys [project raw-project source-store]}
+   (result/let-ok [{:keys [project source-store]}
                    (cli-common/load-project-for-cli *working-dir* opts false)
-                   build-val (cli-common/with-cli-parsers opts (:defaults raw-project)
-                               (fn [workers]
-                                 (api/build project
-                                            (-> {:source-store source-store
-                                                 :require-synth? true}
-                                                (cli-common/assoc-cli-show-private opts)
-                                                (medley/assoc-some
-                                                 :parsers workers
-                                                 :strict? (when (contains? opts :strict) (boolean (:strict opts)))
-                                                 :as-of (:as-of opts)
-                                                 :target-release (:target-release opts))))))]
+                   build-val (api/build project
+                                        (-> {:source-store source-store}
+                                            (cli-common/assoc-cli-show-private opts)
+                                            (medley/assoc-some
+                                             :strict? (when (contains? opts :strict) (boolean (:strict opts)))
+                                             :as-of (:as-of opts)
+                                             :target-release (:target-release opts))))]
      (result/ok (:files build-val)))
    (fn [files]
      (cli-common/check-or-write-outputs opts fmt (:out opts) files
                                         {:check-ok "build --check: OK\n"
                                          :check-fail "build --check: OUT OF DATE\n"
-                                         :write-human-fn cli-fmt/human-build-write}))
-   build-error-response))
+                                         :write-human-fn cli-fmt/human-build-write}))))
 
 (defn- handle-drift
   [opts fmt]
@@ -144,18 +103,15 @@
                    (cli-common/load-project-for-cli *working-dir* opts true)
                    :let [strict? (cli-common/resolve-cli-strict opts raw-project)
                          show-suppressed? (cli-common/resolve-cli-show-suppressed opts raw-project)]
-                   report (cli-common/with-cli-parsers opts (:defaults raw-project)
-                            (fn [workers]
-                              (api/drift project
-                                         (-> {:strict? strict?
-                                              :show-suppressed? show-suppressed?
-                                              :no-suppress? (boolean (:no-suppress opts))
-                                              :source-store source-store
-                                              :source-inventory source-inventory}
-                                             (cli-common/assoc-cli-show-private opts)
-                                             (medley/assoc-some
-                                              :parsers workers
-                                              :full-audit (when (:full-audit opts) true))))))]
+                   report (api/drift project
+                                     (-> {:strict? strict?
+                                          :show-suppressed? show-suppressed?
+                                          :no-suppress? (boolean (:no-suppress opts))
+                                          :source-store source-store
+                                          :source-inventory source-inventory}
+                                         (cli-common/assoc-cli-show-private opts)
+                                         (medley/assoc-some
+                                          :full-audit (when (:full-audit opts) true))))]
      (result/ok {:report report :show-suppressed? show-suppressed?}))
    (fn [{:keys [report show-suppressed?]}]
      (let [failed? (or (pos? (get-in report [:summary :failed] 0))
@@ -169,61 +125,15 @@
   [opts fmt]
   (cli-common/result->cli-response
    fmt
-   (result/let-ok [{:keys [project raw-project source-store]}
+   (result/let-ok [{:keys [project source-store]}
                    (cli-common/load-project-for-cli *working-dir* opts false)]
-     (cli-common/with-cli-parsers opts (:defaults raw-project)
-       (fn [workers]
-         (api/recover project
-                      (-> {:source-store source-store}
-                          (cli-common/assoc-cli-show-private opts)
-                          (medley/assoc-some :parsers workers))))))
+     (api/recover project
+                  (-> {:source-store source-store}
+                      (cli-common/assoc-cli-show-private opts))))
    (fn [v]
      {:exit cli-common/exit-ok
       :out (cli-fmt/render-formatted fmt v #(cli-fmt/human-recover v))
       :err ""})))
-
-(defn- handle-synth
-  [cmd-argv opts fmt]
-  (if (and (:check opts) (:write opts))
-    (cli-common/error-response fmt [(result/error :cli/conflicting-flags
-                                                  "Specify either --check or --write, not both")])
-    (cli-common/result->cli-response
-     fmt
-     (result/let-ok [{:keys [project raw-project source-store]}
-                     (cli-common/load-project-for-cli *working-dir* opts false)
-                     :let [common-opts (cli-common/assoc-cli-show-private {:source-store source-store
-                                                                           :node-ids (:node opts)}
-                                                                          opts)]]
-       (if (:write opts)
-         (result/let-ok [valid-argv (synth-cmd/validate-argv (or cmd-argv (synth-cmd/load-user-synth-cmd)))
-                         :let [cfg-res (defaults/resolve-config (:defaults raw-project))
-                               synth-cfg (when (result/ok? cfg-res) (:synthesis (:value cfg-res)))
-                               runner (synth-cmd/make-runner
-                                       valid-argv
-                                       (medley/assoc-some {}
-                                                          :timeout-seconds (:timeout_seconds synth-cfg)
-                                                          :max-stdout-bytes (:max_stdout_bytes synth-cfg)))]
-                         lock-val (api/synth-lock project
-                                                  (assoc common-opts
-                                                         :synthesizer runner
-                                                         :force? (boolean (:force opts))))
-                         :let [lock-p (bfs/path (:lock-path raw-project))
-                               parent-dir (or (some-> (bfs/parent lock-p) str) ".")
-                               filename (bfs/file-name lock-p)]
-                         _ (fs/write-outputs-atomically! parent-dir {filename (:lock-yaml lock-val)})]
-           (result/ok {:mode :write :val lock-val}))
-         (result/map-ok (api/synth-plan project common-opts)
-                        #(hash-map :mode :plan :val %))))
-     (fn [{:keys [mode val]}]
-       (if (= :write mode)
-         {:exit cli-common/exit-ok
-          :out (cli-fmt/render-formatted fmt
-                                         (select-keys val [:updated_ids :reused_ids :lock])
-                                         #(cli-fmt/human-synth-write val))
-          :err ""}
-         {:exit (if (:up_to_date? val) cli-common/exit-ok cli-common/exit-check-failed)
-          :out (cli-fmt/render-formatted fmt val #(cli-fmt/human-synth-plan val))
-          :err ""})))))
 
 (defn- handle-pairs
   [opts fmt]
@@ -324,10 +234,10 @@
      :epilog epilog)))
 
 (defn- command-table
-  [synth-cmd-argv]
+  []
   [(command-entry
     ["verify"]
-    "Verify graph, drift, watch gaps, synth.lock.yaml, and ledgers offline"
+    "Verify graph, drift, watch gaps, and ledgers offline"
     (merge cli-common/common-spec
            cli-common/ledger-eval-spec
            cli-common/drift-audit-spec
@@ -427,16 +337,6 @@
             :kernel-only {:coerce :boolean :desc "Gate updates strictly on Level 2/3 kernel changes"}})
     #(cli-snapshot/handle-snapshot-refresh *working-dir* %1 %2)
     :err-resp-fn cli-snapshot/snapshot-error-response)
-   (command-entry
-    ["synth"]
-    "Plan/check synthesis lock or run explicit --cmd argv synthesizer"
-    (merge cli-common/common-spec
-           {:check {:coerce :boolean :desc "Check synthesis lock freshness (default)"}
-            :write {:coerce :boolean :desc "Run external synthesizer and update synth.lock.yaml"}
-            :node {:ref "<ID>" :coerce [] :desc "Restrict synthesis to specified node IDs (repeatable)"}
-            :force {:coerce :boolean :desc "Re-run even fresh synthesis nodes"}})
-    (partial handle-synth synth-cmd-argv)
-    :epilog "Trailing options: [--cmd ARGV...] (or --cmd=PROG ARGV...)")
    (command-entry
     ["pairs"]
     "Emit claim-versus-pinned-source review pairs"
@@ -541,18 +441,13 @@
       {:exit cli-common/exit-ok
        :out (str "citena " (citena-version) "\n")
        :err ""}
-      (let [[dispatch-args synth-cmd-argv]
-            (if (= "synth" (first v-args))
-              (let [[flag-args cmd-argv] (split-cmd-argv (subvec v-args 1))]
-                [(into ["synth"] flag-args) cmd-argv])
-              [v-args nil])]
-        (cli/dispatch (command-table synth-cmd-argv)
-                      dispatch-args
-                      {:prog "citena"
-                       :restrict true
-                       :help true
-                       :help-fn render-help
-                       :error-fn handle-dispatch-error})))))
+      (cli/dispatch (command-table)
+                    v-args
+                    {:prog "citena"
+                     :restrict true
+                     :help true
+                     :help-fn render-help
+                     :error-fn handle-dispatch-error}))))
 
 (defn -main
   [& args]

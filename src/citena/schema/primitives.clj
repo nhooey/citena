@@ -218,10 +218,6 @@
      [:max_ignore_span_chars {:optional true} positive-int]
      [:max_recovery_candidates {:optional true} positive-int]
      [:max_yaml_code_points {:optional true} positive-int]]]
-   [:parser_worker {:optional true}
-    [:map {:closed true}
-     [:max_frame_bytes {:optional true} positive-int]
-     [:timeout_seconds {:optional true} positive-int]]]
    [:policy {:optional true} policy-config]
    [:privacy {:optional true}
     [:map {:closed true}
@@ -239,12 +235,7 @@
      [:definitions_path {:optional true} non-empty-string]
      [:draft {:optional true} non-empty-string]
      [:exported_schemas {:optional true} [:vector non-empty-string]]]]
-   [:stores {:optional true} [:map-of map-key [:vector store-entry]]]
-   [:synthesis {:optional true}
-    [:map {:closed true}
-     [:lock_path {:optional true} non-empty-string]
-     [:max_stdout_bytes {:optional true} positive-int]
-     [:timeout_seconds {:optional true} positive-int]]]])
+   [:stores {:optional true} [:map-of map-key [:vector store-entry]]]])
 
 (defn non-blank-key?
   "Returns true when `k` is a non-blank string or keyword."

@@ -297,7 +297,7 @@
       (is (= ["citations.schema.json" "config.schema.json" "defs.schema.json"
               "drift-report.schema.json" "ir.schema.json" "ledger.schema.json"
               "policy.schema.json" "provenance.schema.json" "routes.schema.json"
-              "snapshot-check.schema.json" "sources.schema.json" "synth-lock.schema.json"
+              "snapshot-check.schema.json" "sources.schema.json"
               "verify-report.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
@@ -324,7 +324,7 @@
 
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
       (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
-                    "provenance" "routes" "snapshot-check" "sources" "synth-lock"
+                    "provenance" "routes" "snapshot-check" "sources"
                     "verify-report" "watch"]]
         (let [schema-str (get exported (str base ".schema.json"))
               valid-str (yaml-fixture->json (str base ".valid.yaml"))

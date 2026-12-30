@@ -49,12 +49,6 @@
                                           (conj path idx)))))
           v)))
 
-(defn- extract-locks
-  [graph]
-  (if (map? (:synthesis_locks graph))
-    (:synthesis_locks graph)
-    {}))
-
 (defn normalize-source-witness
   "Returns `witness` with `:witness_id` defaulted to `source-id` when omitted."
   [source-id witness]
@@ -116,7 +110,6 @@
         sources (if (map? (:sources graph)) (:sources graph) {})
         top-witnesses (if (map? (:witnesses graph)) (:witnesses graph) {})
         nodes (if (map? (:nodes graph)) (:nodes graph) {})
-        locks (extract-locks graph)
         {:keys [witnesses errors]} (collect-witnesses sources top-witnesses)]
     {:works works
      :profiles profiles
@@ -128,7 +121,6 @@
      :witnesses witnesses
      :witness-errors errors
      :nodes nodes
-     :locks locks
      :ledgers (:ledgers graph)}))
 
 (defn- overlay-citation
@@ -269,8 +261,7 @@
   [[:works :graph/invalid-works "works must be a map"]
    [:sources :graph/invalid-sources "sources must be a map"]
    [:witnesses :graph/invalid-witnesses "witnesses must be a map"]
-   [:nodes :graph/invalid-nodes "nodes must be a map"]
-   [:synthesis_locks :graph/invalid-synthesis-locks "synthesis_locks must be a map"]])
+   [:nodes :graph/invalid-nodes "nodes must be a map"]])
 
 (defn- check-dangling-ids
   [ids known-set code msg-prefix base-path]
@@ -519,7 +510,7 @@
 
 (defn validate-graph
   "Validates a provenance graph map containing optional `:works`, `:sources`,
-  `:witnesses`, `:nodes`, and `:synthesis_locks` (or `:locks`).
+  `:witnesses`, and `:nodes`.
 
   Checks:
   - Closed Malli schemas for works, sources, witnesses, citations, and metadata.
@@ -613,8 +604,8 @@
 (defn blast-radius
   "Computes the reverse transitive impact from any changed upstream `target-id`
   (work ID, source ID, witness ID, source file path, or node ID) to all
-  affected works, sources, witnesses, composition nodes, dispositions, rejected
-  alternatives, and synthesis locks.
+  affected works, sources, witnesses, composition nodes, dispositions, and
+  rejected alternatives.
 
   Redacts private `local_file` path targets unless `:show-private true`."
   ([graph target-id]
@@ -637,8 +628,8 @@
   "Returns a deterministic sorted vector of `{:source_id :witness_id :kind :witness}`
   entries for `sources.yaml` entries unreferenced by any node `:citations`,
   `:source_id`, `:witness_id`, `:traces_to`, `:witness_ids`,
-  `:rejected_alternatives`, observation ledgers, or synthesis locks, redacted
-  through `citena.privacy/redact-provenance` unless `:show-private true`.
+  `:rejected_alternatives`, or observation ledgers, redacted through
+  `citena.privacy/redact-provenance` unless `:show-private true`.
 
   Options:
   - `:ledgers` — sequence of observation ledger maps whose `:entries` `:witness_ids` count as live references.

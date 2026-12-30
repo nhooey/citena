@@ -1,9 +1,7 @@
 (ns citena.shell.proc
-  "Shared hardened subprocess helpers for out-of-band external tools
-  (synthesizers, external parser workers, and future capture plugins):
+  "Shared hardened subprocess helpers for out-of-band capture plugins:
   strict argv validation, environment allowlist scrubbing, bounded stream
-  draining, bounded line reading, process-tree teardown, and user-owned XDG
-  configuration loading."
+  draining, process-tree teardown, and user-owned XDG configuration loading."
   (:require
    [babashka.fs :as bfs]
    [citena.result :as result]
@@ -301,41 +299,6 @@
                 (when (and (not exceeded?) on-exceed)
                   (on-exceed))
                 (recur retained true)))))))))
-
-(defn read-bounded-line
-  "Reads a single newline-delimited frame from `in` without buffering more than
-  `max-bytes` bytes in memory (never using unbounded `BufferedReader/.readLine`).
-
-  Strips a trailing `\\r` before `\\n`. Returns:
-  - `{:status :ok :bytes byte[]}` when a line (or non-empty trailing frame before EOF) is read within `max-bytes`
-  - `{:status :eof}` when EOF is reached before any bytes are read
-  - `{:status :exceeded}` immediately if the line exceeds `max-bytes`."
-  [^InputStream in max-bytes]
-  (let [out (ByteArrayOutputStream.)
-        cap (long max-bytes)]
-    (loop [count-bytes 0]
-      (let [b (.read in)]
-        (cond
-          (neg? b)
-          (if (zero? count-bytes)
-            {:status :eof}
-            {:status :ok :bytes (.toByteArray out)})
-
-          (== b 0x0A)
-          (let [bs (.toByteArray out)
-                len (alength bs)
-                trimmed (if (and (pos? len) (== (aget bs (dec len)) 0x0D))
-                          (java.util.Arrays/copyOf bs (dec len))
-                          bs)]
-            {:status :ok :bytes trimmed})
-
-          (>= count-bytes cap)
-          {:status :exceeded}
-
-          :else
-          (do
-            (.write out b)
-            (recur (inc count-bytes))))))))
 
 (defn destroy-process-tree!
   "Forcibly destroys `proc` and all of its descendant OS processes."

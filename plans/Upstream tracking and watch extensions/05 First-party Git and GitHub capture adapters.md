@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - pluggable-offline-watch-kinds-and-conditional-capture
 touches:

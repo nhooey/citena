@@ -466,6 +466,149 @@ Explicit out-of-band capture is exposed strictly via `citena snapshot capture <u
 - **Bare-archive directory stores (`stores.<vcs>`):** `stores.<vcs>` accepts string locators (URLs, paths, mirrors, Software Heritage SWHIDs), closed structured store entries (`:citena/StructuredStoreEntry`), and read-only bare-archive directory roots (`{kind: bare_archive_dir, path: <dir>, read_only?: true, layout?: <pattern>, notes?: <str>}` conforming to `:citena/BareArchiveDirStore`, matching `git-worktree-manager`'s bare-archive backup layout).
 - **Atomic containment:** `citena` validates the wire response, computes exact `snapshot_sha256`, validates `:citena/SourceEntry` against `citena.schema`, and rejects `..` path escapes or oversized payloads before atomically writing the vendored snapshot strictly inside `--out` with zero partial files on error.
 
+### First-party Git and GitHub capture adapters (`citena-capture-adapters`)
+
+`citena` ships opt-in, standalone Babashka reference capture adapters under `tools/capture/` packaged in Nix as `packages.<system>.citena-capture-adapters` (wrapping pinned `babashka`, `git`, and `gh` in their `PATH` while keeping `packages.<system>.citena-graal` completely isolated from `citena-capture-adapters`, `babashka`, `git`, and `gh`):
+
+- **`citena-capture-git`:** handles `git_file` / `vcs_file` (with `vcs: git` or default) and `vcs_refs`.
+  It resolves `<rev>` or `track_ref` across the precedence-ordered `stores.git` search path (local mirrors, local checkouts, read-only `bare_archive_dir` roots matching `<owner>/<repo>.git`, forks, witness `repo`/`remotes` hints, and remote fallbacks) via `git cat-file -e <rev>^{commit}` and `git cat-file blob <rev>:<path>`.
+  When `previous_rev` is present on refresh, it computes `ancestry_status` (`fast_forward`, `non_fast_forward`, `unrelated`, or `unknown`) via `git merge-base --is-ancestor` and privately preserves overwritten commits under `refs/archive/<source>/<timestamp>` inside any configured writable mirror store (`{kind: mirror, path: <dir>, writable: true}`) without leaking local store paths into committed witnesses.
+  For `vcs_refs`, it enumerates refs (excluding `refs/archive/*`) and emits canonical JSON `{refs, ancestry}` compatible with `citena.watch`.
+- **`citena-capture-github`:** handles `github_issue`, `github_issue_comment`, `github_pr`, `github_pr_comment`, `github_actions`, and `github_releases` via native `gh api --include`.
+  It forwards cached `etag` (`If-None-Match`) and `last_modified` (`If-Modified-Since`) validators and returns `{not_modified: true, etag?, last_modified?}` cleanly on HTTP `304 Not Modified`.
+  For `github_issue` and `github_pr`, it fetches paginated comments and normalizes the thread into the canonical closed `:citena/ThreadSnapshot` JSON envelope (stripping volatile `reactions`, `updated_at`, and viewer-specific fields).
+
+Allowlist the adapters and provision `stores.*` via user-owned `$XDG_CONFIG_HOME/citena/config.yaml` (never in project `citena.yaml`):
+
+```yaml
+capture:
+  commands:
+    git_file: [citena-capture-git]
+    vcs_file: [citena-capture-git]
+    vcs_refs: [citena-capture-git]
+    github_issue: [citena-capture-github]
+    github_issue_comment: [citena-capture-github]
+    github_pr: [citena-capture-github]
+    github_pr_comment: [citena-capture-github]
+    github_actions: [citena-capture-github]
+    github_releases: [citena-capture-github]
+  env_allowlist:
+    - GH_TOKEN
+stores:
+  git:
+    - kind: mirror
+      path: /var/mirrors/git/org-repo.git
+      writable: true
+    - kind: bare_archive_dir
+      path: /var/backups/bare-archives
+      read_only: true
+```
+
+Callers can also override adapters and stores per invocation on the CLI using `--capture-cmd <provider>=<argv>`, `--git-store <spec>`, and `--store <ns>=<spec>`:
+
+```sh
+citena snapshot refresh \
+  --capture-cmd git_file=citena-capture-git \
+  --capture-cmd github_issue=citena-capture-github \
+  --git-store /var/mirrors/git/org-repo.git \
+  --store web=https://web.archive.org/web
+```
+
+### Adding a new forge or VCS without editing `citena`
+
+Downstream repositories can integrate a new forge (such as GitLab) and a new VCS (such as Jujutsu) purely through declarative YAML configuration plus out-of-band capture adapters without modifying `citena`'s Clojure source or schemas:
+
+1. **Declare providers and routes in `citena/citena.yaml` (project layer) or `$XDG_CONFIG_HOME/citena/config.yaml` (user layer):**
+
+```yaml
+providers:
+  gitlab_mr:
+    witness_kind: change_request
+    format: json
+    projection:
+      kind: thread_snapshot
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+    fetch_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+  gitlab_mr_note:
+    witness_kind: change_request
+    format: json
+    projection:
+      kind: json_pointer
+      pointer: /body
+      inner_format: markdown
+    presentation_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}#note_{comment_id}"
+    fetch_url_template: "https://gitlab.example.org/{repo}/-/merge_requests/{number}#note_{comment_id}"
+    snapshot_backed: true
+    code_ref_target: false
+    conditional_http: true
+  jj_file:
+    witness_kind: vcs_file
+    format: markdown
+    projection:
+      kind: raw
+    snapshot_backed: true
+    code_ref_target: true
+    conditional_http: false
+
+routes:
+  gitlab-mr:
+    schemes: [https]
+    host: gitlab.example.org
+    path: /{group}/{proj}/-/merge_requests/{number}
+    provider: gitlab_mr
+    witness_kind: change_request
+    target:
+      repo: "{group}/{proj}"
+      number: "{number}"
+  gitlab-mr-note:
+    schemes: [https]
+    host: gitlab.example.org
+    path: /{group}/{proj}/-/merge_requests/{number}
+    fragment: "note_{comment_id}"
+    provider: gitlab_mr_note
+    witness_kind: change_request
+    target:
+      repo: "{group}/{proj}"
+      number: "{number}"
+      comment_id: "{comment_id}"
+  jj-blob:
+    schemes: [https]
+    host: code.example.org
+    path: /{owner}/{repo}/jj/{rev}/{*path}
+    provider: jj_file
+    witness_kind: vcs_file
+    target:
+      vcs: jj
+      repo: "https://code.example.org/{owner}/{repo}.git"
+      rev: "{rev}"
+      path: "{path}"
+```
+
+2. **Provision stores and allowlist the external capture plugins in `$XDG_CONFIG_HOME/citena/config.yaml` (or via `--store` and `--capture-cmd`):**
+
+```yaml
+capture:
+  commands:
+    gitlab_mr: [citena-capture-gitlab]
+    gitlab_mr_note: [citena-capture-gitlab]
+    jj_file: [citena-capture-jj]
+  env_allowlist:
+    - GITLAB_TOKEN
+stores:
+  jj:
+    - kind: local_checkout
+      path: /var/checkouts/jj/example-repo
+  gitlab:
+    - https://gitlab.example.org
+```
+
+3. **Capture, pin, and verify offline with zero core changes:** `citena route`, `citena snapshot capture`, `citena snapshot refresh`, `citena pin`, `citena drift`, and `citena verify` automatically route GitLab `#note_<id>` fragments, normalize GitLab MR threads via `:citena/ThreadSnapshot`, validate Jujutsu `k-z` change IDs via `:citena/VcsRev`, and cache GitLab `ETag` headers in `$XDG_CACHE_HOME/citena/fetch-cache.yaml`.
+
 ## Standard `citena/` project directory convention
 
 Repositories store human-authored Citena manifests and vendored offline snapshots under a visible `citena/` directory at the repository root (configured by `project.default_dir: citena` and `project.snapshots_dir: snapshots` in `resources/citena/defaults.yaml`):

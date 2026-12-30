@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+test -x "${captureAdapters}/bin/citena-capture-git"
+test -x "${captureAdapters}/bin/citena-capture-github"
+
+repo="${TMPDIR}/smoke.git"
+work="${TMPDIR}/work"
+git init --bare --quiet --initial-branch=main "${repo}"
+git init --quiet --initial-branch=main "${work}"
+git -C "${work}" config user.name "Citena Test"
+git -C "${work}" config user.email "citena@example.org"
+printf '# Smoke\n\nAdapter check.\n' > "${work}/README.md"
+git -C "${work}" add README.md
+git -C "${work}" commit --quiet -m "Initial commit"
+git -C "${work}" push --quiet "${repo}" main
+rev="$(git -C "${work}" rev-parse HEAD)"
+
+out_json="$("${captureAdapters}/bin/citena-capture-git" <<EOF
+{"protocol_version":1,"provider":"git_file","target":{"repo":"https://github.com/example/smoke.git","ref":"${rev}","path":"README.md"},"stores":{"git":["${repo}"]}}
+EOF
+)"
+
+printf '%s\n' "${out_json}" | jq -e --arg rev "${rev}" '
+  .format == "markdown" and
+  .witness.kind == "vcs_file" and
+  .witness.rev == $rev and
+  .witness.repo == "https://github.com/example/smoke.git" and
+  (.payload_utf8 | contains("Adapter check."))
+' >/dev/null
+
+touch "${out}"

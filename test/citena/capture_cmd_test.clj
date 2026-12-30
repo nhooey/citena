@@ -10,7 +10,9 @@
    [citena.schema :as schema]
    [citena.shell.capture-cmd :as capture-cmd]
    [citena.shell.proc :as shell-proc]
+   [citena.watch :as watch]
    [citena.yaml :as yaml]
+   [clojure.java.process :as proc]
    [clojure.string :as string]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -521,5 +523,313 @@
             (is (= :fast_forward (get-in acq [:value :ancestry_status])))
             (is (= "0123456789abcdef" (get-in acq [:value :previous_rev])))
             (is (= "fedcba9876543210" (get-in acq [:value :observed_rev]))))))
+      (finally
+        (delete-tree! tmp)))))
+
+(defn- run-git!
+  [& args]
+  (let [p (apply proc/start
+                 {:env {"GIT_CONFIG_NOSYSTEM" "1"
+                        "GIT_CONFIG_GLOBAL" "/dev/null"}}
+                 (into ["git"] args))
+        out (slurp (proc/stdout p))
+        err (slurp (proc/stderr p))
+        code @(proc/exit-ref p)]
+    (when-not (zero? code)
+      (throw (ex-info (str "git failed (" code "): " err) {:args args :out out :err err})))
+    (string/trim out)))
+
+(deftest first-party-git-capture-adapter-fallback-force-push-and-vcs-refs-test
+  (let [tmp (temp-dir "citena-git-adapter-test-")
+        primary-bare (str (bfs/path tmp "primary.git"))
+        archive-root (str (bfs/path tmp "bare-archive"))
+        archive-repo (str (bfs/path archive-root "org" "repo.git"))
+        mirror-bare (str (bfs/path tmp "writable-mirror.git"))
+        work-dir (str (bfs/path tmp "work"))
+        git-adapter (str (bfs/absolutize "tools/capture/citena-capture-git"))]
+    (try
+      (bfs/create-dirs (str (bfs/parent archive-repo)))
+      (run-git! "init" "--bare" "--quiet" "--initial-branch=main" primary-bare)
+      (run-git! "init" "--bare" "--quiet" "--initial-branch=main" archive-repo)
+      (run-git! "init" "--bare" "--quiet" "--initial-branch=main" mirror-bare)
+      (run-git! "init" "--quiet" "--initial-branch=main" work-dir)
+      (run-git! "-C" work-dir "config" "user.name" "Citena Test")
+      (run-git! "-C" work-dir "config" "user.email" "citena@example.org")
+
+      ;; Base commit c0, then c1 pushed to primary, archive-repo, and writable mirror.
+      (bfs/create-dirs (str (bfs/path work-dir "docs")))
+      (spit (str (bfs/path work-dir "docs" "guide.md")) "# Guide\n\nBase v0.\n")
+      (run-git! "-C" work-dir "add" "docs/guide.md")
+      (run-git! "-C" work-dir "commit" "--quiet" "-m" "Base v0")
+      (let [c0 (run-git! "-C" work-dir "rev-parse" "HEAD")
+            _ (spit (str (bfs/path work-dir "docs" "guide.md")) "# Guide\n\nOriginal v1.\n")
+            _ (run-git! "-C" work-dir "add" "docs/guide.md")
+            _ (run-git! "-C" work-dir "commit" "--quiet" "-m" "Original v1")
+            c1 (run-git! "-C" work-dir "rev-parse" "HEAD")]
+        (run-git! "-C" work-dir "push" "--quiet" primary-bare "main")
+        (run-git! "-C" work-dir "push" "--quiet" archive-repo "main")
+        (run-git! "-C" work-dir "push" "--quiet" mirror-bare "main")
+
+        ;; Rewrite history from c0 -> c2 and force-push to primary, then prune c1 from primary.
+        (run-git! "-C" work-dir "reset" "--hard" "--quiet" c0)
+        (spit (str (bfs/path work-dir "docs" "guide.md")) "# Guide\n\nRewritten v2 after force-push.\n")
+        (run-git! "-C" work-dir "add" "docs/guide.md")
+        (run-git! "-C" work-dir "commit" "--quiet" "-m" "Rewritten v2")
+        (let [c2 (run-git! "-C" work-dir "rev-parse" "HEAD")]
+          (run-git! "-C" work-dir "push" "--quiet" "--force" primary-bare "main")
+          (run-git! "-C" primary-bare "reflog" "expire" "--expire=now" "--all")
+          (run-git! "-C" primary-bare "gc" "--prune=now" "--quiet")
+
+          (testing "falls back to bare_archive_dir when pinned commit was deleted from primary remote"
+            (let [source-entry {:path "docs/guide.md"
+                                :witness {:witness_id "w-guide-c1"
+                                          :kind :vcs_file
+                                          :provider "git_file"
+                                          :vcs "git"
+                                          :repo "https://github.com/org/repo.git"
+                                          :rev c1
+                                          :path "docs/guide.md"}}
+                  acq (capture-cmd/acquire-source-bytes
+                       "guide-c1"
+                       source-entry
+                       {:capture-cmds {"git_file" [git-adapter]}
+                        :cli-stores {"git" [primary-bare
+                                            {:kind :bare_archive_dir
+                                             :path archive-root
+                                             :read_only true}]}
+                        :fetch-cache-path false})]
+              (is (result/ok? acq) (pr-str (:errors acq)))
+              (is (= "# Guide\n\nOriginal v1.\n"
+                     (String. ^bytes (:bytes (:value acq)) StandardCharsets/UTF_8)))
+              (is (= c1 (:observed_rev (:value acq))))))
+
+          (testing "force-push refresh reports :non_fast_forward, archives overwritten commit in writable mirror, and leaks zero local paths"
+            (let [source-entry {:path "docs/guide.md"
+                                :witness {:witness_id "w-guide-track"
+                                          :kind :vcs_file
+                                          :provider "git_file"
+                                          :vcs "git"
+                                          :repo "https://github.com/org/repo.git"
+                                          :rev c1
+                                          :track_ref "refs/heads/main"
+                                          :path "docs/guide.md"}}
+                  out-dir (str (bfs/path tmp "capture-out"))
+                  acq (capture-cmd/acquire-source-bytes
+                       "guide-track"
+                       source-entry
+                       {:capture-cmds {"git_file" [git-adapter]}
+                        :cli-stores {"git" [primary-bare
+                                            {:kind :mirror
+                                             :path mirror-bare
+                                             :writable true}
+                                            {:kind :bare_archive_dir
+                                             :path archive-root
+                                             :read_only true}]}
+                        :fetch-cache-path false})
+                  mirror-refs (run-git! "-C" mirror-bare "for-each-ref" "--format=%(refname) %(objectname)" "refs/archive/")
+                  archive-refs (run-git! "-C" archive-repo "for-each-ref" "--format=%(refname)" "refs/archive/")
+                  cap-res (capture-cmd/capture-url!
+                           (str "https://github.com/org/repo/blob/" c2 "/docs/guide.md")
+                           out-dir
+                           {:capture-cmds {"git_file" [git-adapter]}
+                            :cli-stores {"git" [primary-bare
+                                                {:kind :mirror
+                                                 :path mirror-bare
+                                                 :writable true}]}
+                            :fetch-cache-path false})]
+              (is (result/ok? acq) (pr-str (:errors acq)))
+              (is (= :non_fast_forward (get-in acq [:value :ancestry_status])))
+              (is (= c1 (get-in acq [:value :previous_rev])))
+              (is (= c2 (get-in acq [:value :observed_rev])))
+              (is (= "# Guide\n\nRewritten v2 after force-push.\n"
+                     (String. ^bytes (:bytes (:value acq)) StandardCharsets/UTF_8)))
+              ;; Writable mirror privately preserved c1 under refs/archive/guide-track/...
+              (is (string/includes? mirror-refs "refs/archive/guide-track/"))
+              (is (string/includes? mirror-refs c1))
+              ;; Read-only bare_archive_dir was never mutated.
+              (is (string/blank? archive-refs))
+              ;; Committed witness contains zero local filesystem paths.
+              (is (result/ok? cap-res) (pr-str (:errors cap-res)))
+              (let [w (get-in cap-res [:value :source_entry :witness])
+                    w-str (pr-str w)]
+                (is (= "https://github.com/org/repo.git" (:repo w)))
+                (is (not (string/includes? w-str tmp)))
+                (is (not (contains? w :ancestry_status))))))
+
+          (testing "vcs_refs snapshot capture feeds cleanly into citena.watch/detect-watch-gaps"
+            (let [refs-entry {:path "refs.json"
+                              :witness {:witness_id "w-refs"
+                                        :kind :external
+                                        :provider "vcs_refs"
+                                        :id "org/repo"
+                                        :fields {:repo "https://github.com/org/repo.git"
+                                                 :pinned_refs {"refs/heads/main" c1}}}}
+                  acq (capture-cmd/acquire-source-bytes
+                       "repo-refs"
+                       refs-entry
+                       {:capture-cmds {"vcs_refs" [git-adapter]}
+                        :cli-stores {"git" [primary-bare
+                                            {:kind :mirror
+                                             :path mirror-bare
+                                             :writable true}]}
+                        :fetch-cache-path false})]
+              (is (result/ok? acq) (pr-str (:errors acq)))
+              (let [payload-str (String. ^bytes (:bytes (:value acq)) StandardCharsets/UTF_8)
+                    gaps (watch/detect-watch-gaps
+                          [{:id "watch-main"
+                            :kind :vcs_refs
+                            :source_id "repo-refs"
+                            :patterns ["refs/heads/*"]
+                            :pinned_refs {"refs/heads/main" c1}}]
+                          {"repo-refs" {"refs.json" payload-str}}
+                          {:sources {"repo-refs" refs-entry}})]
+                (is (= 1 (count gaps)))
+                (is (= :non_fast_forward (:change (first gaps))))
+                (is (= :non_fast_forward (:ancestry_status (first gaps))))
+                (is (= c1 (:pinned_rev (first gaps))))
+                (is (= c2 (:observed_rev (first gaps)))))))))
+      (finally
+        (delete-tree! tmp)))))
+
+(deftest first-party-github-capture-adapter-mock-gh-and-304-test
+  (let [tmp (temp-dir "citena-gh-adapter-test-")
+        bin-dir (str (bfs/path tmp "bin"))
+        out-dir (str (bfs/path tmp "out"))
+        snaps-dir (str (bfs/path tmp "snaps"))
+        cache-file (str (bfs/path tmp "cache" "fetch-cache.yaml"))
+        gh-adapter (str (bfs/absolutize "tools/capture/citena-capture-github"))]
+    (try
+      (bfs/create-dirs bin-dir)
+      (write-executable!
+       bin-dir "gh"
+       (str "#!/usr/bin/env sh\n"
+            "inm=\"\"\n"
+            "endpoint=\"\"\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  case \"$1\" in\n"
+            "    -H)\n"
+            "      shift\n"
+            "      case \"$1\" in\n"
+            "        If-None-Match:*) inm=\"${1#If-None-Match: }\" ;;\n"
+            "      esac\n"
+            "      ;;\n"
+            "    api|--include)\n"
+            "      ;;\n"
+            "    *)\n"
+            "      endpoint=\"$1\"\n"
+            "      ;;\n"
+            "  esac\n"
+            "  shift\n"
+            "done\n"
+            "case \"$endpoint\" in\n"
+            "  repos/org/repo/issues/42)\n"
+            "    if [ \"$inm\" = '\"gh-etag-42\"' ]; then\n"
+            "      printf 'HTTP/2.0 304 Not Modified\\r\\nETag: \"gh-etag-42\"\\r\\n\\r\\n'\n"
+            "      exit 0\n"
+            "    fi\n"
+            "    printf 'HTTP/2.0 200 OK\\r\\nETag: \"gh-etag-42\"\\r\\nLast-Modified: Wed, 01 Apr 2026 00:00:00 GMT\\r\\n\\r\\n'\n"
+            "    cat <<'JSON'\n"
+            "{\"number\":42,\"state\":\"open\",\"state_reason\":null,\"labels\":[{\"name\":\"bug\"},{\"name\":\"p1\"}],\"body\":\"# Issue 42\\n\\nCanonical issue body.\\n\",\"updated_at\":\"2026-04-01T12:00:00Z\",\"reactions\":{\"total_count\":7,\"+1\":7},\"author_association\":\"MEMBER\"}\n"
+            "JSON\n"
+            "    ;;\n"
+            "  repos/org/repo/issues/42/comments*)\n"
+            "    printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'\n"
+            "    cat <<'JSON'\n"
+            "[{\"id\":901,\"user\":{\"login\":\"alice\"},\"created_at\":\"2026-04-01T01:00:00Z\",\"updated_at\":\"2026-04-01T02:00:00Z\",\"body\":\"First comment.\",\"reactions\":{\"total_count\":3}}]\n"
+            "JSON\n"
+            "    ;;\n"
+            "  repos/org/repo/issues/comments/901)\n"
+            "    printf 'HTTP/2.0 200 OK\\r\\nETag: \"gh-etag-c901\"\\r\\n\\r\\n'\n"
+            "    cat <<'JSON'\n"
+            "{\"id\":901,\"user\":{\"login\":\"alice\"},\"created_at\":\"2026-04-01T01:00:00Z\",\"updated_at\":\"2026-04-01T02:00:00Z\",\"body\":\"First comment.\",\"reactions\":{\"total_count\":3}}\n"
+            "JSON\n"
+            "    ;;\n"
+            "  repos/org/repo/actions/runs/77)\n"
+            "    printf 'HTTP/2.0 200 OK\\r\\nETag: \"gh-etag-run77\"\\r\\n\\r\\n'\n"
+            "    cat <<'JSON'\n"
+            "{\"id\":77,\"name\":\"CI\",\"path\":\".github/workflows/ci.yml\",\"status\":\"completed\",\"conclusion\":\"success\",\"head_sha\":\"0123456789abcdef\",\"created_at\":\"2026-04-01T00:00:00Z\",\"updated_at\":\"2026-04-01T00:05:00Z\",\"html_url\":\"https://github.com/org/repo/actions/runs/77\"}\n"
+            "JSON\n"
+            "    ;;\n"
+            "  *)\n"
+            "    printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{\"message\":\"Not Found\"}'\n"
+            "    exit 1\n"
+            "    ;;\n"
+            "esac\n"))
+      (let [test-env {"PATH" (str bin-dir ":" (System/getenv "PATH"))}]
+        (testing "normalizes issue + comments into canonical :citena/ThreadSnapshot stripping volatile reactions and updated_at"
+          (let [cap-res (capture-cmd/capture-url!
+                         "https://github.com/org/repo/issues/42"
+                         out-dir
+                         {:capture-cmds {"github_issue" [gh-adapter]}
+                          :env-map test-env
+                          :fetch-cache-path cache-file
+                          :fetched-at "2026-04-01T12:00:00Z"
+                          :source-id "gh-42"})]
+            (is (result/ok? cap-res) (pr-str (:errors cap-res)))
+            (let [payload-str (String. ^bytes (:bytes (:value cap-res)) StandardCharsets/UTF_8)
+                  parsed (json/parse-string payload-str true)
+                  decoded-snap (schema/decode :citena/ThreadSnapshot parsed)]
+              (is (result/ok? (schema/validate :citena/ThreadSnapshot decoded-snap)))
+              (is (= "open" (:state parsed)))
+              (is (= ["bug" "p1"] (:labels parsed)))
+              (is (= 1 (count (:comments parsed))))
+              (is (= "alice" (get-in parsed [:comments 0 :author])))
+              (is (not (string/includes? payload-str "reactions")))
+              (is (not (string/includes? payload-str "updated_at")))
+              (is (not (string/includes? payload-str "author_association")))
+              (is (result/ok? (schema/validate :citena/SourceEntry (:source_entry (:value cap-res))))))))
+
+        (testing "captures #issuecomment-<id> fragment cleanly via github_issue_comment"
+          (let [cap-res (capture-cmd/capture-url!
+                         "https://github.com/org/repo/issues/42#issuecomment-901"
+                         out-dir
+                         {:capture-cmds {"github_issue_comment" [gh-adapter]}
+                          :env-map test-env
+                          :fetch-cache-path cache-file
+                          :source-id "gh-42-c901"})]
+            (is (result/ok? cap-res) (pr-str (:errors cap-res)))
+            (let [payload-str (String. ^bytes (:bytes (:value cap-res)) StandardCharsets/UTF_8)
+                  parsed (json/parse-string payload-str true)
+                  w (get-in cap-res [:value :source_entry :witness])]
+              (is (= 901 (:id parsed)))
+              (is (= "First comment." (:body parsed)))
+              (is (not (contains? parsed :reactions)))
+              (is (= :discussion (:kind w)))
+              (is (= 901 (:comment_id w))))))
+
+        (testing "captures github_actions with ci_logged attestation"
+          (let [cap-res (capture-cmd/capture-url!
+                         "https://github.com/org/repo/actions/runs/77"
+                         out-dir
+                         {:capture-cmds {"github_actions" [gh-adapter]}
+                          :env-map test-env
+                          :fetch-cache-path cache-file
+                          :source-id "gh-run-77"})]
+            (is (result/ok? cap-res) (pr-str (:errors cap-res)))
+            (is (= :ci_logged (get-in cap-res [:value :source_entry :witness :attestation :tier])))))
+
+        (testing "returns not_modified=true on HTTP 304 and skips snapshot writes"
+          (let [issue-entry {:path "github/org/repo/issues/42.json"
+                             :snapshot {:path "github/org/repo/issues/42.json"
+                                        :sha256 (hash/sha256-string "existing")
+                                        :mode :verbatim}
+                             :witness {:witness_id "w-gh-42"
+                                       :kind :discussion
+                                       :provider "github_issue"
+                                       :repo "org/repo"
+                                       :number 42}}
+                res (capture-cmd/fetch-source!
+                     "gh-42"
+                     issue-entry
+                     snaps-dir
+                     {:capture-cmds {"github_issue" [gh-adapter]}
+                      :env-map test-env
+                      :fetch-cache-path cache-file
+                      :fetched-at "2026-04-01T13:00:00Z"})]
+            (is (result/ok? res) (pr-str (:errors res)))
+            (is (= :not_modified (get-in res [:value :action])))
+            (is (true? (get-in res [:value :not_modified])))
+            (is (false? (get-in res [:value :changed])))
+            (is (not (bfs/exists? snaps-dir))))))
       (finally
         (delete-tree! tmp)))))

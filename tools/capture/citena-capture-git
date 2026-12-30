@@ -1,0 +1,627 @@
+#!/usr/bin/env bb
+
+;; First-party Git capture adapter for citena.shell.capture-cmd (protocol_version 1).
+;; Handles `git_file` / `vcs_file` (with `vcs: git` or default) and `vcs_refs`.
+;; Pure core for request parsing, store precedence, ancestry mapping, and wire
+;; response assembly; thin shell for native `git` subprocess execution.
+
+(require '[babashka.fs :as fs]
+         '[babashka.process :as proc]
+         '[cheshire.core :as json]
+         '[clojure.string :as str])
+
+(import '(java.nio ByteBuffer)
+        '(java.nio.charset CodingErrorAction StandardCharsets)
+        '(java.time Instant ZoneOffset)
+        '(java.time.format DateTimeFormatter)
+        '(java.util Base64))
+
+;; --- Pure core helpers ---
+
+(defn- fail!
+  [msg]
+  (binding [*out* *err*]
+    (println msg))
+  (System/exit 1))
+
+(defn- kw->full-name
+  [k]
+  (if (keyword? k)
+    (if-let [ns-part (namespace k)]
+      (str ns-part "/" (name k))
+      (name k))
+    (str k)))
+
+(defn- sort-keys-deep
+  [x]
+  (cond
+    (map? x)
+    (into (sorted-map)
+          (map (fn [[k v]]
+                 [(kw->full-name k)
+                  (sort-keys-deep v)]))
+          x)
+
+    (vector? x) (mapv sort-keys-deep x)
+    (sequential? x) (mapv sort-keys-deep x)
+    :else x))
+
+(defn- canonical-json
+  [x]
+  (json/generate-string (sort-keys-deep x)))
+
+(defn- decode-utf8-strict
+  [^bytes bs]
+  (try
+    (let [decoder (-> StandardCharsets/UTF_8
+                      (.newDecoder)
+                      (.onMalformedInput CodingErrorAction/REPORT)
+                      (.onUnmappableCharacter CodingErrorAction/REPORT))]
+      (.toString (.decode decoder (ByteBuffer/wrap bs))))
+    (catch Exception _
+      nil)))
+
+(defn- remote-url?
+  [s]
+  (boolean
+   (and (string? s)
+        (or (str/starts-with? s "https://")
+            (str/starts-with? s "http://")
+            (str/starts-with? s "ssh://")
+            (str/starts-with? s "git://")
+            (str/starts-with? s "git@")))))
+
+(defn- swhid?
+  [s]
+  (boolean (and (string? s) (str/starts-with? s "swh:"))))
+
+(defn- strip-git-suffix
+  [s]
+  (if (and (string? s) (str/ends-with? s ".git"))
+    (subs s 0 (- (count s) 4))
+    s))
+
+(defn- parse-repo-slug
+  "Extracts `{:host :owner :repo}` from a Git URL, SCP-style remote, owner/repo
+  shorthand, or local bare repo path."
+  [repo-str]
+  (when (and (string? repo-str) (not (str/blank? repo-str)))
+    (let [trimmed (-> (str/trim repo-str)
+                      (str/replace #"/+$" "")
+                      strip-git-suffix)]
+      (cond
+        ;; https://host/owner/repo or ssh://git@host/owner/repo
+        (re-matches #"^[a-zA-Z][a-zA-Z0-9+.-]*://.+" trimmed)
+        (let [without-scheme (second (str/split trimmed #"://" 2))
+              parts (remove str/blank? (str/split without-scheme #"/"))
+              host (some-> (first parts) (str/replace #"^[^@]+@" ""))
+              rest-parts (vec (rest parts))]
+          (cond
+            (>= (count rest-parts) 2)
+            {:host host
+             :owner (str/join "/" (butlast rest-parts))
+             :repo (last rest-parts)}
+
+            (= 1 (count rest-parts))
+            {:host host :owner nil :repo (first rest-parts)}
+
+            :else nil))
+
+        ;; git@host:owner/repo
+        (re-matches #"^[^@/\s]+@[^:/\s]+:.+" trimmed)
+        (let [[user-host path-part] (str/split trimmed #":" 2)
+              host (second (str/split user-host #"@" 2))
+              parts (vec (remove str/blank? (str/split path-part #"/")))]
+          (when (seq parts)
+            {:host host
+             :owner (when (>= (count parts) 2) (str/join "/" (butlast parts)))
+             :repo (last parts)}))
+
+        ;; owner/repo or /path/to/owner/repo
+        :else
+        (let [parts (vec (remove str/blank? (str/split trimmed #"/")))]
+          (cond
+            (>= (count parts) 2)
+            {:host nil
+             :owner (nth parts (- (count parts) 2))
+             :repo (last parts)}
+
+            (= 1 (count parts))
+            {:host nil :owner nil :repo (first parts)}
+
+            :else nil))))))
+
+(defn- expand-layout
+  [layout slug]
+  (let [replacements {"{host}" (:host slug)
+                      "{owner}" (:owner slug)
+                      "{repo}" (:repo slug)}]
+    (reduce (fn [acc [placeholder val]]
+              (if (and acc (str/includes? acc placeholder))
+                (when (and (string? val) (not (str/blank? val)))
+                  (str/replace acc placeholder val))
+                acc))
+            layout
+            replacements)))
+
+(defn- expand-bare-archive-dir
+  [store slug]
+  (let [root (:path store)
+        explicit-layout (:layout store)
+        layout (or explicit-layout "{owner}/{repo}.git")
+        primary (when (and (string? root) (some? slug))
+                  (when-let [rel (expand-layout layout slug)]
+                    (str (fs/path root rel))))
+        fallback (when (and (nil? explicit-layout)
+                            (nil? primary)
+                            (string? root)
+                            (string? (:repo slug)))
+                   (str (fs/path root (str (:repo slug) ".git"))))]
+    (->> [primary fallback]
+         (remove nil?)
+         (mapv (fn [p]
+                 {:kind :bare_archive_dir
+                  :location p
+                  :local? true
+                  :writable? false})))))
+
+(defn- classify-store-entry
+  [entry slug]
+  (cond
+    (string? entry)
+    (let [s (str/trim entry)]
+      (cond
+        (str/blank? s) []
+        (swhid? s) [{:kind :swhid :location s :local? false :writable? false}]
+        (str/starts-with? s "file://") [{:kind :local :location (subs s 7) :local? true :writable? false}]
+        (remote-url? s) [{:kind :remote :location s :local? false :writable? false}]
+        :else [{:kind :local :location s :local? true :writable? false}]))
+
+    (map? entry)
+    (let [kind-str (some-> (:kind entry) name)]
+      (if (= "bare_archive_dir" kind-str)
+        (expand-bare-archive-dir entry slug)
+        (let [loc (or (:path entry) (:url entry) (:locator entry))]
+          (if (or (nil? loc) (str/blank? (str loc)))
+            []
+            (let [loc-str (str/trim (str loc))
+                  file-loc (if (str/starts-with? loc-str "file://")
+                             (subs loc-str 7)
+                             loc-str)
+                  is-swh? (or (= "swhid" kind-str) (swhid? loc-str))
+                  is-remote? (and (not is-swh?) (remote-url? loc-str))
+                  is-local? (and (not is-swh?) (not is-remote?))
+                  writable? (boolean (and is-local?
+                                          (true? (:writable entry))
+                                          (not (true? (:read_only entry)))))]
+              [{:kind (if kind-str (keyword kind-str) (if is-local? :local :remote))
+                :location (if is-local? file-loc loc-str)
+                :local? is-local?
+                :writable? writable?}])))))
+
+    :else []))
+
+(defn- collect-stores
+  [req slug]
+  (let [declared (get-in req [:stores :git])
+        hints (->> [(get-in req [:target :repo])
+                    (get-in req [:witness :repo])]
+                   (concat (get-in req [:witness :remotes])
+                           (get-in req [:witness :locators]))
+                   (remove #(or (nil? %) (and (string? %) (str/blank? %)))))
+        expanded (mapcat #(classify-store-entry % slug) (concat declared hints))]
+    (loop [remaining expanded
+           seen #{}
+           acc []]
+      (if-let [st (first remaining)]
+        (let [loc (:location st)]
+          (if (contains? seen loc)
+            (recur (rest remaining) seen acc)
+            (recur (rest remaining) (conj seen loc) (conj acc st))))
+        acc))))
+
+(defn- sanitize-ref-segment
+  [s]
+  (let [cleaned (-> (or s "")
+                    (str/replace #"[^A-Za-z0-9._-]+" "-")
+                    (str/replace #"^[-.]+|[-.]+$" ""))]
+    (if (str/blank? cleaned) "source" cleaned)))
+
+(def ^:private archive-ts-formatter
+  (.withZone (DateTimeFormatter/ofPattern "yyyyMMdd'T'HHmmss'Z'") ZoneOffset/UTC))
+
+(defn- format-archive-timestamp
+  []
+  (.format archive-ts-formatter (Instant/now)))
+
+(defn- infer-format
+  [rel-path]
+  (let [lower (str/lower-case (or rel-path ""))]
+    (cond
+      (or (str/ends-with? lower ".md") (str/ends-with? lower ".markdown")) "markdown"
+      (or (str/ends-with? lower ".html") (str/ends-with? lower ".htm")) "html"
+      (str/ends-with? lower ".json") "json"
+      :else "text")))
+
+(defn- sanitize-rel-path
+  [p]
+  (let [trimmed (str/replace (or p "") #"^/+" "")]
+    (when (and (not (str/blank? trimmed))
+               (not (some #{"." ".."} (str/split trimmed #"/"))))
+      trimmed)))
+
+(defn- hex-sha?
+  [s]
+  (boolean (and (string? s) (re-matches #"[0-9a-fA-F]{7,64}" s))))
+
+(defn- vcs-refs-mode?
+  [req]
+  (or (= "vcs_refs" (:provider req))
+      (= "vcs_refs" (get-in req [:target :kind]))
+      (= "vcs_refs" (get-in req [:witness :provider]))))
+
+;; --- Thin shell Git operations ---
+
+(defn- local-git-repo?
+  [dir]
+  (and (string? dir)
+       (fs/directory? dir)
+       (or (fs/exists? (fs/path dir "HEAD"))
+           (fs/exists? (fs/path dir ".git")))))
+
+(defn- bare-git-repo?
+  [dir]
+  (and (string? dir)
+       (fs/directory? dir)
+       (fs/exists? (fs/path dir "HEAD"))
+       (not (fs/exists? (fs/path dir ".git")))))
+
+(defn- git-cmd
+  [git-dir args]
+  (if (bare-git-repo? git-dir)
+    (into ["git" "--git-dir" git-dir] args)
+    (into ["git" "-C" git-dir] args)))
+
+(defn- git-sh
+  [git-dir & args]
+  (proc/sh (git-cmd git-dir args)))
+
+(defn- git-sh-bytes
+  [git-dir & args]
+  (apply proc/sh {:out :bytes} (git-cmd git-dir args)))
+
+(defn- git-has-commit?
+  [git-dir rev]
+  (when (and (local-git-repo? git-dir) (string? rev) (not (str/blank? rev)))
+    (zero? (:exit (git-sh git-dir "cat-file" "-e" (str rev "^{commit}"))))))
+
+(defn- git-resolve-ref-local
+  [git-dir ref-str]
+  (when (and (local-git-repo? git-dir) (string? ref-str) (not (str/blank? ref-str)))
+    (let [candidates (if (str/starts-with? ref-str "refs/")
+                       [ref-str]
+                       [ref-str
+                        (str "refs/heads/" ref-str)
+                        (str "refs/tags/" ref-str)
+                        (str "refs/remotes/origin/" ref-str)])]
+      (some (fn [cand]
+              (let [{:keys [exit out]} (git-sh git-dir "rev-parse" "--verify" (str cand "^{commit}"))]
+                (when (zero? exit)
+                  (let [sha (str/trim out)]
+                    (when (not (str/blank? sha)) sha)))))
+            candidates))))
+
+(defn- git-read-blob
+  [git-dir rev file-path]
+  (let [{:keys [exit out err]} (git-sh-bytes git-dir "cat-file" "blob" (str rev ":" file-path))]
+    (when (zero? exit)
+      out)))
+
+(defn- git-blob-sha
+  [git-dir rev file-path]
+  (let [{:keys [exit out]} (git-sh git-dir "rev-parse" "--verify" (str rev ":" file-path))]
+    (when (zero? exit)
+      (let [sha (str/trim out)]
+        (when (not (str/blank? sha)) sha)))))
+
+(defn- git-classify-ancestry-in-repo
+  [git-dir old-rev new-rev]
+  (cond
+    (= old-rev new-rev) "fast_forward"
+
+    (and (git-has-commit? git-dir old-rev)
+         (git-has-commit? git-dir new-rev))
+    (let [anc (:exit (git-sh git-dir "merge-base" "--is-ancestor" old-rev new-rev))]
+      (cond
+        (zero? anc) "fast_forward"
+        (= 1 anc) (if (zero? (:exit (git-sh git-dir "merge-base" old-rev new-rev)))
+                    "non_fast_forward"
+                    "unrelated")
+        :else "unknown"))
+
+    :else nil))
+
+(defn- fetch-commit-from-local-stores!
+  [dest-dir rev local-dirs]
+  (or (git-has-commit? dest-dir rev)
+      (boolean
+       (some (fn [src-dir]
+               (when (and (not= src-dir dest-dir) (git-has-commit? src-dir rev))
+                 (or (when (zero? (:exit (git-sh dest-dir "fetch" "--no-tags" src-dir rev)))
+                       (git-has-commit? dest-dir rev))
+                     (when (zero? (:exit (git-sh dest-dir "fetch" "--no-tags" src-dir "refs/heads/*" "refs/tags/*")))
+                       (git-has-commit? dest-dir rev)))))
+             local-dirs))))
+
+(defn- with-temp-bare-repo
+  [f]
+  (let [tmp (str (fs/create-temp-dir {:prefix "citena-git-adapter-"}))]
+    (try
+      (let [{:keys [exit err]} (proc/sh ["git" "init" "--bare" "--quiet" tmp])]
+        (when-not (zero? exit)
+          (fail! (str "Failed to initialize temporary bare Git repo: " (str/trim err))))
+        (f tmp))
+      (finally
+        (fs/delete-tree tmp)))))
+
+(defn- compute-ancestry-across-stores
+  [primary-dir writable-mirrors local-dirs old-rev new-rev]
+  (cond
+    (or (nil? old-rev) (str/blank? old-rev) (nil? new-rev) (str/blank? new-rev))
+    nil
+
+    (= old-rev new-rev)
+    "fast_forward"
+
+    :else
+    (or
+     ;; 1. Check primary resolved repo directly if it has both commits.
+     (when primary-dir
+       (git-classify-ancestry-in-repo primary-dir old-rev new-rev))
+
+     ;; 2. Check any other local store that already has both commits.
+     (some #(git-classify-ancestry-in-repo % old-rev new-rev) local-dirs)
+
+     ;; 3. If a writable mirror exists, fetch both commits into it and classify.
+     (when-let [mirror (first writable-mirrors)]
+       (when (and (fetch-commit-from-local-stores! mirror old-rev local-dirs)
+                  (fetch-commit-from-local-stores! mirror new-rev local-dirs))
+         (git-classify-ancestry-in-repo mirror old-rev new-rev)))
+
+     ;; 4. Otherwise, classify via an ephemeral bare repo if both commits exist across local stores.
+     (when (and (some #(git-has-commit? % old-rev) local-dirs)
+                (some #(git-has-commit? % new-rev) local-dirs))
+       (with-temp-bare-repo
+         (fn [tmp-repo]
+           (when (and (fetch-commit-from-local-stores! tmp-repo old-rev local-dirs)
+                      (fetch-commit-from-local-stores! tmp-repo new-rev local-dirs))
+             (git-classify-ancestry-in-repo tmp-repo old-rev new-rev)))))
+
+     "unknown")))
+
+(defn- archive-overwritten-commit!
+  "Privately retains `old-rev` under `refs/archive/<source>/<timestamp>` inside
+  every configured writable mirror store without mutating read-only stores."
+  [writable-mirrors local-dirs source-label old-rev]
+  (when (and (seq writable-mirrors) (string? old-rev) (not (str/blank? old-rev)))
+    (let [ref-name (str "refs/archive/" (sanitize-ref-segment source-label) "/" (format-archive-timestamp))]
+      (doseq [mirror writable-mirrors]
+        (when (fetch-commit-from-local-stores! mirror old-rev local-dirs)
+          (git-sh mirror "update-ref" ref-name old-rev))))))
+
+(defn- fetch-remote-to-temp!
+  [tmp-repo remote-url ref-or-rev]
+  (let [res (git-sh tmp-repo "fetch" "--no-tags" "--depth=1" remote-url ref-or-rev)]
+    (when (zero? (:exit res))
+      (let [{:keys [exit out]} (git-sh tmp-repo "rev-parse" "--verify" "FETCH_HEAD^{commit}")]
+        (when (zero? exit)
+          (str/trim out))))))
+
+(defn- resolve-target-commit
+  "Resolves `target-spec` across `stores` in precedence order.
+  Returns `{:git-dir dir :rev sha :temp-dir nil-or-dir}` or nil."
+  [stores target-spec]
+  (let [local-stores (filter :local? stores)
+        remote-stores (filter #(= :remote (:kind %)) stores)]
+    (or
+     ;; First pass: local stores in strict precedence order.
+     (some (fn [{:keys [location]}]
+             (when (local-git-repo? location)
+               (if (hex-sha? target-spec)
+                 (when (git-has-commit? location target-spec)
+                   (let [{:keys [exit out]} (git-sh location "rev-parse" "--verify" (str target-spec "^{commit}"))]
+                     (when (zero? exit)
+                       {:git-dir location :rev (str/trim out)})))
+                 (when-let [sha (git-resolve-ref-local location target-spec)]
+                   {:git-dir location :rev sha}))))
+           local-stores)
+
+     ;; Second pass: remote stores via temporary bare clone.
+     (some (fn [{:keys [location]}]
+             (let [tmp (str (fs/create-temp-dir {:prefix "citena-git-remote-"}))
+                   init-res (proc/sh ["git" "init" "--bare" "--quiet" tmp])]
+               (if-not (zero? (:exit init-res))
+                 (do (fs/delete-tree tmp) nil)
+                 (if-let [sha (fetch-remote-to-temp! tmp location target-spec)]
+                   {:git-dir tmp :rev sha :temp-dir tmp}
+                   (do (fs/delete-tree tmp) nil)))))
+           remote-stores))))
+
+;; --- Mode handlers ---
+
+(defn- handle-vcs-file
+  [req]
+  (let [witness (:witness req)
+        target (:target req)
+        params (:params req)
+        repo-hint (or (:repo target) (:repo witness))
+        slug (or (parse-repo-slug repo-hint)
+                 (when (and (:owner params) (:repo params))
+                   {:host nil :owner (:owner params) :repo (:repo params)}))
+        file-path (or (:path target) (:path witness) (:path params))
+        track-ref (or (:track_ref witness) (:track_ref target))
+        explicit-rev (or (:rev witness) (:ref target) (:ref params))
+        previous-rev (or (:previous_rev req) (:rev witness))
+        stores (collect-stores req slug)
+        local-dirs (->> stores (filter :local?) (map :location) (filter local-git-repo?) vec)
+        writable-mirrors (->> stores (filter :writable?) (map :location) (filter local-git-repo?) vec)
+        source-label (or (:source_id req)
+                         (when slug (str (when (:owner slug) (str (:owner slug) "-")) (:repo slug)))
+                         "git")]
+    (when (or (nil? file-path) (str/blank? file-path))
+      (fail! "Git capture request requires a file path (target.path or witness.path)"))
+    (when (and (nil? track-ref) (nil? explicit-rev))
+      (fail! "Git capture request requires a revision or ref (witness.rev, witness.track_ref, or target.ref)"))
+
+    (let [resolved (or (when (and (string? track-ref) (not (str/blank? track-ref)))
+                         (resolve-target-commit stores track-ref))
+                       (when (and (string? explicit-rev) (not (str/blank? explicit-rev)))
+                         (resolve-target-commit stores explicit-rev)))]
+      (when-not resolved
+        (fail! (str "Could not resolve Git revision " (pr-str (or track-ref explicit-rev))
+                    " across configured stores")))
+      (try
+        (let [{:keys [git-dir rev]} resolved
+              blob-bytes (git-read-blob git-dir rev file-path)]
+          (when-not blob-bytes
+            (fail! (str "File " (pr-str file-path) " not found at Git revision " rev)))
+          (let [blob-sha (git-blob-sha git-dir rev file-path)
+                effective-local-dirs (if (some #{git-dir} local-dirs)
+                                       local-dirs
+                                       (conj local-dirs git-dir))
+                ancestry-status (when (and (string? previous-rev) (not (str/blank? previous-rev)))
+                                  (compute-ancestry-across-stores
+                                   git-dir writable-mirrors effective-local-dirs previous-rev rev))
+                _ (when (contains? #{"non_fast_forward" "unrelated"} ancestry-status)
+                    (archive-overwritten-commit! writable-mirrors effective-local-dirs source-label previous-rev))
+                utf8-str (decode-utf8-strict blob-bytes)
+                rel-path (or (sanitize-rel-path file-path) "blob.txt")
+                clean-witness (cond-> {:kind "vcs_file"
+                                       :provider (or (:provider req) "git_file")
+                                       :vcs (or (:vcs witness) "git")
+                                       :rev rev
+                                       :path file-path}
+                                (:witness_id witness) (assoc :witness_id (:witness_id witness))
+                                (and (string? repo-hint) (not (str/blank? repo-hint))) (assoc :repo repo-hint)
+                                (seq (:remotes witness)) (assoc :remotes (vec (:remotes witness)))
+                                (string? track-ref) (assoc :track_ref track-ref)
+                                (string? blob-sha) (assoc :blob_sha blob-sha)
+                                (seq (:locators witness)) (assoc :locators (vec (:locators witness))))
+                response (cond-> {:format (infer-format file-path)
+                                  :suggested_rel_path rel-path
+                                  :witness clean-witness}
+                           (some? utf8-str) (assoc :payload_utf8 utf8-str)
+                           (nil? utf8-str) (assoc :payload_base64 (.encodeToString (Base64/getEncoder) blob-bytes))
+                           (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req))
+                           (some? ancestry-status) (assoc :ancestry_status ancestry-status
+                                                          :previous_rev previous-rev
+                                                          :observed_rev rev))]
+            (println (canonical-json response))))
+        (finally
+          (when-let [td (:temp-dir resolved)]
+            (fs/delete-tree td)))))))
+
+(defn- list-refs-local
+  [git-dir]
+  (let [{:keys [exit out]} (git-sh git-dir "for-each-ref" "--format=%(refname) %(objectname)")]
+    (when (zero? exit)
+      (into (sorted-map)
+            (keep (fn [line]
+                    (let [[ref-name sha] (str/split (str/trim line) #"\s+" 2)]
+                      (when (and (string? ref-name)
+                                 (string? sha)
+                                 (not (str/blank? ref-name))
+                                 (not (str/blank? sha))
+                                 (not (str/starts-with? ref-name "refs/archive/")))
+                        [ref-name sha]))))
+            (str/split-lines out)))))
+
+(defn- list-refs-remote
+  [remote-url]
+  (let [{:keys [exit out]} (proc/sh ["git" "ls-remote" remote-url])]
+    (when (zero? exit)
+      (into (sorted-map)
+            (keep (fn [line]
+                    (let [[sha ref-name] (str/split (str/trim line) #"\s+" 2)]
+                      (when (and (string? ref-name)
+                                 (string? sha)
+                                 (str/starts-with? ref-name "refs/")
+                                 (not (str/ends-with? ref-name "^{}"))
+                                 (not (str/starts-with? ref-name "refs/archive/")))
+                        [ref-name sha]))))
+            (str/split-lines out)))))
+
+(defn- handle-vcs-refs
+  [req]
+  (let [witness (:witness req)
+        target (:target req)
+        repo-hint (or (:repo target) (:repo witness) (get-in witness [:fields :repo]))
+        slug (parse-repo-slug repo-hint)
+        stores (collect-stores req slug)
+        local-dirs (->> stores (filter :local?) (map :location) (filter local-git-repo?) vec)
+        writable-mirrors (->> stores (filter :writable?) (map :location) (filter local-git-repo?) vec)
+        source-label (or (:source_id req)
+                         (when slug (str (when (:owner slug) (str (:owner slug) "-")) (:repo slug)))
+                         "vcs-refs")
+        refs-result (or (some (fn [d]
+                                (when-let [r (list-refs-local d)]
+                                  {:refs r :git-dir d}))
+                              local-dirs)
+                        (some (fn [{:keys [kind location]}]
+                                (when (= :remote kind)
+                                  (when-let [r (list-refs-remote location)]
+                                    {:refs r :git-dir nil})))
+                              stores))]
+    (when-not refs-result
+      (fail! "Could not enumerate Git refs from any configured store"))
+    (let [{:keys [refs git-dir]} refs-result
+          pinned-refs (or (:pinned_refs target)
+                          (get-in witness [:fields :pinned_refs])
+                          {})
+          ancestry (reduce-kv
+                    (fn [acc ref-k old-rev]
+                      (let [ref-name (kw->full-name ref-k)
+                            new-rev (get refs ref-name)]
+                        (if (and (string? old-rev) (string? new-rev) (not= old-rev new-rev))
+                          (let [status (compute-ancestry-across-stores
+                                        git-dir writable-mirrors local-dirs old-rev new-rev)]
+                            (when (contains? #{"non_fast_forward" "unrelated"} status)
+                              (archive-overwritten-commit! writable-mirrors local-dirs source-label old-rev))
+                            (assoc acc ref-name status))
+                          acc)))
+                    (sorted-map)
+                    pinned-refs)
+          payload-str (str (canonical-json {:refs refs :ancestry ancestry}) "\n")
+          rel-path (or (sanitize-rel-path (:path target)) "refs.json")
+          clean-witness (cond-> {:kind "external"
+                                 :provider "vcs_refs"
+                                 :id (or (:id witness) repo-hint source-label)
+                                 :fields (cond-> {:vcs "git"}
+                                           (and (string? repo-hint) (not (str/blank? repo-hint)))
+                                           (assoc :repo repo-hint))}
+                          (:witness_id witness) (assoc :witness_id (:witness_id witness)))
+          response (cond-> {:payload_utf8 payload-str
+                            :format "json"
+                            :suggested_rel_path rel-path
+                            :witness clean-witness}
+                     (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req)))]
+      (println (canonical-json response)))))
+
+;; --- Entrypoint ---
+
+(defn -main
+  []
+  (let [raw-stdin (slurp *in*)]
+    (when (str/blank? raw-stdin)
+      (fail! "Expected capture request JSON on stdin"))
+    (let [req (try
+                (json/parse-string raw-stdin true)
+                (catch Exception ex
+                  (fail! (str "Invalid JSON on stdin: " (.getMessage ex)))))]
+      (when (not= 1 (:protocol_version req))
+        (fail! (str "Unsupported capture protocol_version: " (pr-str (:protocol_version req)))))
+      (if (vcs-refs-mode? req)
+        (handle-vcs-refs req)
+        (handle-vcs-file req)))))
+
+(-main)

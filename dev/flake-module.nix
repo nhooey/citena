@@ -190,6 +190,14 @@
       };
 
       checks = {
+        capture-adapters = pkgs.runCommand "citena-capture-adapters-check" {
+          captureAdapters = self.packages.${system}.citena-capture-adapters;
+          nativeBuildInputs = [
+            pkgs.git
+            pkgs.jq
+          ];
+        } (builtins.readFile ../tools/check-capture-adapters);
+
         clj-kondo = pkgs.runCommand "citena-clj-kondo" {
           src = cljSrc;
           nativeBuildInputs = [ pkgs.clj-kondo ];
@@ -255,6 +263,8 @@
           nativeBuildInputs = [
             pinnedClojure
             pinnedJdk
+            pkgs.babashka
+            pkgs.git
             pulldownCmarkParity
           ];
         } (builtins.readFile ../tools/check-tests);

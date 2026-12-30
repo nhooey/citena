@@ -1,0 +1,428 @@
+#!/usr/bin/env bb
+
+;; First-party GitHub capture adapter for citena.shell.capture-cmd (protocol_version 1).
+;; Handles `github_issue`, `github_issue_comment`, `github_pr`, `github_pr_comment`,
+;; `github_actions`, and `github_releases` via native `gh api --include` with
+;; conditional HTTP (`If-None-Match` / `If-Modified-Since` -> `304 Not Modified`).
+
+(require '[babashka.process :as proc]
+         '[cheshire.core :as json]
+         '[clojure.string :as str])
+
+;; --- Pure core helpers ---
+
+(defn- fail!
+  [msg]
+  (binding [*out* *err*]
+    (println msg))
+  (System/exit 1))
+
+(defn- sort-keys-deep
+  [x]
+  (cond
+    (map? x)
+    (into (sorted-map)
+          (map (fn [[k v]]
+                 [(if (keyword? k) (name k) (str k))
+                  (sort-keys-deep v)]))
+          x)
+
+    (vector? x) (mapv sort-keys-deep x)
+    (sequential? x) (mapv sort-keys-deep x)
+    :else x))
+
+(defn- canonical-json
+  [x]
+  (json/generate-string (sort-keys-deep x)))
+
+(defn- parse-int-or-nil
+  [v]
+  (cond
+    (integer? v) v
+    (and (string? v) (re-matches #"\d+" (str/trim v))) (parse-long (str/trim v))
+    :else nil))
+
+(defn- parse-http-response
+  "Parses `gh api --include` stdout containing an HTTP status line, headers, a
+  blank separator line, and optional response body."
+  [raw-out]
+  (let [normalized (str/replace (or raw-out "") "\r\n" "\n")
+        [header-block body] (str/split normalized #"\n\n" 2)
+        lines (str/split-lines (or header-block ""))
+        status-line (first lines)
+        status-match (when status-line (re-find #"^HTTP/\S+\s+(\d{3})\b" status-line))
+        status (when status-match (parse-long (second status-match)))
+        headers (reduce (fn [acc line]
+                          (let [[k v] (str/split line #":" 2)]
+                            (if (and k v)
+                              (assoc acc (str/lower-case (str/trim k)) (str/trim v))
+                              acc)))
+                        {}
+                        (rest lines))]
+    {:status status
+     :headers headers
+     :body (or body "")}))
+
+(defn- extract-next-link
+  "Extracts the `rel=\"next\"` URL from an RFC 8288 `Link` header, or nil."
+  [link-header]
+  (when (and (string? link-header) (not (str/blank? link-header)))
+    (some (fn [part]
+            (when-let [[_ url] (re-find #"<([^>]+)>\s*;\s*rel=\"next\"" (str/trim part))]
+              url))
+          (str/split link-header #","))))
+
+(defn- normalize-author
+  [raw-item]
+  (let [user (:user raw-item)
+        author (:author raw-item)]
+    (cond
+      (string? author) author
+      (map? author) (or (:login author) (:username author) (:name author))
+      (string? user) user
+      (map? user) (or (:login user) (:username user) (:name user))
+      :else "unknown")))
+
+(defn- normalize-comment
+  [c]
+  {:id (:id c)
+   :author (normalize-author c)
+   :created_at (:created_at c)
+   :body (or (:body c) "")})
+
+(defn- normalize-labels
+  [raw-labels]
+  (when (sequential? raw-labels)
+    (->> raw-labels
+         (map (fn [lbl]
+                (cond
+                  (string? lbl) lbl
+                  (map? lbl) (:name lbl)
+                  :else nil)))
+         (filter #(and (string? %) (not (str/blank? %))))
+         distinct
+         sort
+         vec)))
+
+(defn- normalize-thread-snapshot
+  "Produces the canonical closed `:citena/ThreadSnapshot` map, stripping
+  volatile `reactions`, `updated_at`, and viewer-specific fields."
+  [issue-or-pr comments]
+  (let [labels (normalize-labels (:labels issue-or-pr))
+        state-reason (:state_reason issue-or-pr)
+        draft (:draft issue-or-pr)
+        merged-at (:merged_at issue-or-pr)]
+    (cond-> {:state (or (:state issue-or-pr) "open")
+             :body (or (:body issue-or-pr) "")
+             :comments (mapv normalize-comment comments)}
+      (and (string? state-reason) (not (str/blank? state-reason)))
+      (assoc :state_reason state-reason)
+
+      (some? labels)
+      (assoc :labels labels)
+
+      (boolean? draft)
+      (assoc :draft draft)
+
+      (and (string? merged-at) (not (str/blank? merged-at)))
+      (assoc :merged_at merged-at))))
+
+(defn- normalize-ci-run
+  [run]
+  (let [keep-keys [:id :name :workflow_id :path :event :status :conclusion
+                   :head_sha :head_branch :run_number :run_attempt
+                   :created_at :html_url]]
+    (into {}
+          (keep (fn [k]
+                  (when (some? (get run k))
+                    [k (get run k)])))
+          keep-keys)))
+
+(defn- normalize-release
+  [rel]
+  (let [keep-keys [:id :tag_name :name :draft :prerelease
+                   :created_at :published_at :body :html_url]]
+    (into {}
+          (keep (fn [k]
+                  (let [v (get rel k)]
+                    (cond
+                      (= k :body) [k (or v "")]
+                      (some? v) [k v]
+                      :else nil))))
+          keep-keys)))
+
+(defn- sanitize-path-segment
+  [s]
+  (let [cleaned (-> (or s "")
+                    (str/replace #"[^A-Za-z0-9._-]+" "-")
+                    (str/replace #"^[-.]+|[-.]+$" ""))]
+    (if (str/blank? cleaned) "item" cleaned)))
+
+(defn- resolve-repo
+  [req]
+  (let [target (:target req)
+        params (:params req)
+        witness (:witness req)
+        raw-repo (or (:repo target)
+                     (:repo witness)
+                     (get-in witness [:fields :repo])
+                     (when (and (:owner params) (:repo params))
+                       (str (:owner params) "/" (:repo params))))]
+    (when (and (string? raw-repo) (not (str/blank? raw-repo)))
+      (let [cleaned (-> (str/trim raw-repo)
+                        (str/replace #"^https?://github\.com/" "")
+                        (str/replace #"\.git$" "")
+                        (str/replace #"^/+|/+$" ""))]
+        (when (re-matches #"[^/\s]+/[^/\s]+" cleaned)
+          cleaned)))))
+
+(defn- not-modified-response
+  [req resp-headers]
+  (let [etag (or (get resp-headers "etag") (:etag req))
+        last-mod (or (get resp-headers "last-modified") (:last_modified req))]
+    (cond-> {:not_modified true}
+      (and (string? etag) (not (str/blank? etag))) (assoc :etag etag)
+      (and (string? last-mod) (not (str/blank? last-mod))) (assoc :last_modified last-mod))))
+
+(defn- attach-http-validators
+  [resp resp-headers]
+  (let [etag (get resp-headers "etag")
+        last-mod (get resp-headers "last-modified")]
+    (cond-> resp
+      (and (string? etag) (not (str/blank? etag))) (assoc :etag etag)
+      (and (string? last-mod) (not (str/blank? last-mod))) (assoc :last_modified last-mod))))
+
+;; --- Thin shell `gh api` operations ---
+
+(defn- gh-api-request
+  [endpoint {:keys [etag last-modified]}]
+  (let [argv (cond-> ["gh" "api" "--include"]
+               (and (string? etag) (not (str/blank? etag)))
+               (into ["-H" (str "If-None-Match: " etag)])
+
+               (and (string? last-modified) (not (str/blank? last-modified)))
+               (into ["-H" (str "If-Modified-Since: " last-modified)])
+
+               true
+               (conj endpoint))
+        {:keys [exit out err]} (proc/sh argv)
+        parsed (parse-http-response out)
+        status (:status parsed)]
+    (cond
+      (= 304 status)
+      {:not-modified? true :headers (:headers parsed)}
+
+      (and (zero? exit) (some? status) (<= 200 status 299))
+      (let [body-json (try
+                        (json/parse-string (:body parsed) true)
+                        (catch Exception ex
+                          (fail! (str "Invalid JSON returned by gh api for " endpoint ": " (.getMessage ex)))))]
+        {:not-modified? false
+         :status status
+         :headers (:headers parsed)
+         :data body-json})
+
+      :else
+      (fail! (str "gh api failed for " endpoint
+                  " (exit " exit (when status (str ", HTTP " status)) "): "
+                  (str/trim (if (str/blank? err) (:body parsed) err)))))))
+
+(defn- gh-api-fetch-paginated
+  [initial-endpoint]
+  (loop [endpoint initial-endpoint
+         page 0
+         acc []]
+    (if (or (nil? endpoint) (>= page 100))
+      acc
+      (let [{:keys [data headers]} (gh-api-request endpoint {})
+            items (if (sequential? data) (vec data) [])
+            next-url (extract-next-link (get headers "link"))]
+        (recur next-url (inc page) (into acc items))))))
+
+;; --- Provider handlers ---
+
+(defn- handle-thread
+  [req pr?]
+  (let [repo (resolve-repo req)
+        num (parse-int-or-nil (or (get-in req [:target :number])
+                                  (get-in req [:params :number])
+                                  (get-in req [:witness :number])))
+        _ (when-not repo (fail! "GitHub capture requires repo in owner/repo form"))
+        _ (when-not num (fail! "GitHub thread capture requires a numeric issue/PR number"))
+        endpoint (str "repos/" repo (if pr? "/pulls/" "/issues/") num)
+        res (gh-api-request endpoint {:etag (:etag req) :last-modified (:last_modified req)})]
+    (if (:not-modified? res)
+      (println (canonical-json (not-modified-response req (:headers res))))
+      (let [item (:data res)
+            comments (gh-api-fetch-paginated (str "repos/" repo "/issues/" num "/comments?per_page=100"))
+            snapshot (normalize-thread-snapshot item comments)
+            payload (str (canonical-json snapshot) "\n")
+            [owner repo-name] (str/split repo #"/" 2)
+            rel-path (str "github/" (sanitize-path-segment owner) "/"
+                          (sanitize-path-segment repo-name) "/"
+                          (if pr? "pulls" "issues") "/" num ".json")
+            head-sha (get-in item [:head :sha])
+            base-sha (get-in item [:base :sha])
+            witness (cond-> {:kind (if pr? "change_request" "discussion")
+                             :provider (if pr? "github_pr" "github_issue")
+                             :repo repo
+                             :number num}
+                      (get-in req [:witness :witness_id]) (assoc :witness_id (get-in req [:witness :witness_id]))
+                      (and pr? (string? head-sha) (not (str/blank? head-sha))) (assoc :head_rev head-sha)
+                      (and pr? (string? base-sha) (not (str/blank? base-sha))) (assoc :base_rev base-sha))
+            resp (cond-> {:payload_utf8 payload
+                          :format "json"
+                          :suggested_rel_path rel-path
+                          :witness witness}
+                   (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req)))]
+        (println (canonical-json (attach-http-validators resp (:headers res))))))))
+
+(defn- handle-comment
+  [req pr?]
+  (let [repo (resolve-repo req)
+        num (parse-int-or-nil (or (get-in req [:target :number])
+                                  (get-in req [:params :number])
+                                  (get-in req [:witness :number])))
+        raw-cid (or (get-in req [:target :comment_id])
+                    (get-in req [:params :comment_id])
+                    (get-in req [:witness :comment_id]))
+        cid (or (parse-int-or-nil raw-cid) raw-cid)
+        _ (when-not repo (fail! "GitHub comment capture requires repo in owner/repo form"))
+        _ (when-not cid (fail! "GitHub comment capture requires comment_id"))
+        endpoint (str "repos/" repo "/issues/comments/" cid)
+        res (gh-api-request endpoint {:etag (:etag req) :last-modified (:last_modified req)})]
+    (if (:not-modified? res)
+      (println (canonical-json (not-modified-response req (:headers res))))
+      (let [norm (normalize-comment (:data res))
+            payload (str (canonical-json norm) "\n")
+            [owner repo-name] (str/split repo #"/" 2)
+            rel-path (str "github/" (sanitize-path-segment owner) "/"
+                          (sanitize-path-segment repo-name) "/comments/"
+                          (sanitize-path-segment (str cid)) ".json")
+            witness (cond-> {:kind (if pr? "change_request" "discussion")
+                             :provider (if pr? "github_pr_comment" "github_issue_comment")
+                             :repo repo
+                             :comment_id cid}
+                      (get-in req [:witness :witness_id]) (assoc :witness_id (get-in req [:witness :witness_id]))
+                      (some? num) (assoc :number num))
+            resp (cond-> {:payload_utf8 payload
+                          :format "json"
+                          :suggested_rel_path rel-path
+                          :witness witness}
+                   (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req)))]
+        (println (canonical-json (attach-http-validators resp (:headers res))))))))
+
+(defn- handle-actions
+  [req]
+  (let [repo (resolve-repo req)
+        raw-run-id (or (get-in req [:target :run_id])
+                       (get-in req [:params :run_id])
+                       (get-in req [:witness :run_id]))
+        run-id (or (parse-int-or-nil raw-run-id) raw-run-id)
+        _ (when-not repo (fail! "GitHub Actions capture requires repo in owner/repo form"))
+        _ (when-not run-id (fail! "GitHub Actions capture requires run_id"))
+        endpoint (str "repos/" repo "/actions/runs/" run-id)
+        res (gh-api-request endpoint {:etag (:etag req) :last-modified (:last_modified req)})]
+    (if (:not-modified? res)
+      (println (canonical-json (not-modified-response req (:headers res))))
+      (let [run (:data res)
+            norm (normalize-ci-run run)
+            payload (str (canonical-json norm) "\n")
+            [owner repo-name] (str/split repo #"/" 2)
+            rel-path (str "github/" (sanitize-path-segment owner) "/"
+                          (sanitize-path-segment repo-name) "/actions/runs/"
+                          (sanitize-path-segment (str run-id)) ".json")
+            workflow (or (:path run) (:name run))
+            commit (:head_sha run)
+            run-url (or (:html_url run) (:presentation_url req))
+            witness (cond-> {:kind "ci_run"
+                             :provider "github_actions"
+                             :repo repo
+                             :run_id run-id}
+                      (get-in req [:witness :witness_id]) (assoc :witness_id (get-in req [:witness :witness_id]))
+                      (string? workflow) (assoc :workflow workflow)
+                      (string? commit) (assoc :commit commit))
+            attestation (cond-> {:tier "ci_logged"}
+                          (string? run-url) (assoc :run_url run-url)
+                          (string? workflow) (assoc :workflow workflow)
+                          (string? commit) (assoc :commit commit))
+            resp (cond-> {:payload_utf8 payload
+                          :format "json"
+                          :suggested_rel_path rel-path
+                          :witness witness
+                          :attestation attestation}
+                   (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req)))]
+        (println (canonical-json (attach-http-validators resp (:headers res))))))))
+
+(defn- handle-releases
+  [req]
+  (let [repo (resolve-repo req)
+        tag (or (get-in req [:target :tag])
+                (get-in req [:params :tag])
+                (get-in req [:witness :fields :tag]))
+        _ (when-not repo (fail! "GitHub Releases capture requires repo in owner/repo form"))
+        endpoint (if (and (string? tag) (not (str/blank? tag)))
+                   (str "repos/" repo "/releases/tags/" tag)
+                   (str "repos/" repo "/releases?per_page=100"))
+        res (gh-api-request endpoint {:etag (:etag req) :last-modified (:last_modified req)})]
+    (if (:not-modified? res)
+      (println (canonical-json (not-modified-response req (:headers res))))
+      (let [[owner repo-name] (str/split repo #"/" 2)
+            payload-data (if (and (string? tag) (not (str/blank? tag)))
+                           (normalize-release (:data res))
+                           (let [first-page (if (sequential? (:data res)) (vec (:data res)) [])
+                                 next-url (extract-next-link (get (:headers res) "link"))
+                                 all-rels (if next-url
+                                            (into first-page (gh-api-fetch-paginated next-url))
+                                            first-page)]
+                             {:releases (mapv normalize-release all-rels)}))
+            payload (str (canonical-json payload-data) "\n")
+            rel-path (if (and (string? tag) (not (str/blank? tag)))
+                       (str "github/" (sanitize-path-segment owner) "/"
+                            (sanitize-path-segment repo-name) "/releases/"
+                            (sanitize-path-segment tag) ".json")
+                       (str "github/" (sanitize-path-segment owner) "/"
+                            (sanitize-path-segment repo-name) "/releases.json"))
+            witness (cond-> {:kind "external"
+                             :provider "github_releases"
+                             :id (if (and (string? tag) (not (str/blank? tag)))
+                                   (str repo "@" tag)
+                                   repo)
+                             :fields (cond-> {:repo repo}
+                                       (and (string? tag) (not (str/blank? tag))) (assoc :tag tag))}
+                      (get-in req [:witness :witness_id]) (assoc :witness_id (get-in req [:witness :witness_id])))
+            resp (cond-> {:payload_utf8 payload
+                          :format "json"
+                          :suggested_rel_path rel-path
+                          :witness witness}
+                   (string? (:presentation_url req)) (assoc :presentation_url (:presentation_url req)))]
+        (println (canonical-json (attach-http-validators resp (:headers res))))))))
+
+;; --- Entrypoint ---
+
+(def ^:private provider-dispatch
+  {"github_issue" #(handle-thread % false)
+   "github_issue_comment" #(handle-comment % false)
+   "github_pr" #(handle-thread % true)
+   "github_pr_comment" #(handle-comment % true)
+   "github_actions" handle-actions
+   "github_releases" handle-releases})
+
+(defn -main
+  []
+  (let [raw-stdin (slurp *in*)]
+    (when (str/blank? raw-stdin)
+      (fail! "Expected capture request JSON on stdin"))
+    (let [req (try
+                (json/parse-string raw-stdin true)
+                (catch Exception ex
+                  (fail! (str "Invalid JSON on stdin: " (.getMessage ex)))))]
+      (when (not= 1 (:protocol_version req))
+        (fail! (str "Unsupported capture protocol_version: " (pr-str (:protocol_version req)))))
+      (let [provider (:provider req)
+            handler (get provider-dispatch provider)]
+        (if handler
+          (handler req)
+          (fail! (str "Unsupported GitHub capture provider: " (pr-str provider))))))))
+
+(-main)

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p "${out}/bin" "${out}/libexec/citena-capture"
+
+install -m 0755 "${src}/citena-capture-git" "${out}/libexec/citena-capture/citena-capture-git"
+install -m 0755 "${src}/citena-capture-github" "${out}/libexec/citena-capture/citena-capture-github"
+
+makeWrapper "${babashka}/bin/bb" "${out}/bin/citena-capture-git" \
+  --add-flags "${out}/libexec/citena-capture/citena-capture-git" \
+  --prefix PATH : "${git}/bin"
+
+makeWrapper "${babashka}/bin/bb" "${out}/bin/citena-capture-github" \
+  --add-flags "${out}/libexec/citena-capture/citena-capture-github" \
+  --prefix PATH : "${gh}/bin"

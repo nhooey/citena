@@ -153,11 +153,25 @@
             ];
           };
 
+          captureAdaptersSrc = lib.fileset.toSource {
+            root = ./tools/capture;
+            fileset = ./tools/capture;
+          };
+
+          citena-capture-adapters = pkgs.runCommand "citena-capture-adapters-${citenaVersion}" {
+            src = captureAdaptersSrc;
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            babashka = pkgs.babashka;
+            git = pkgs.git;
+            gh = pkgs.gh;
+          } (builtins.readFile ./tools/build-capture-adapters);
+
           defaultCitena = if supportsGraal then citena-graal else citena-leyden;
         in
         {
           packages = {
             inherit
+              citena-capture-adapters
               citena-custom-jdk
               citena-jvm
               citena-jvm-tiered1

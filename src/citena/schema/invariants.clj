@@ -248,6 +248,22 @@
                        (check-ir-nodes-invariants (:children node) (conj n-path :children)))))))
         (map-indexed vector nodes)))
 
+(defn- check-watch-document
+  [doc]
+  (let [entries (if (sequential? (:watch doc)) (:watch doc) [])]
+    (first
+     (reduce
+      (fn [[errs seen] [idx entry]]
+        (let [wid (:id entry)]
+          (if (and (string? wid) (contains? seen wid))
+            [(conj errs (result/error :schema/duplicate-watch-id
+                                      (str "Duplicate watch entry id: " wid)
+                                      [:watch idx :id]))
+             seen]
+            [errs (cond-> seen (string? wid) (conj wid))])))
+      [[] #{}]
+      (map-indexed vector entries)))))
+
 (defn invariant-errors
   "Returns a vector of structured `citena.result` error maps for any
   cross-field invariant violations on `value` under `schema-key`."
@@ -319,6 +335,9 @@
 
     :citena/Config
     (vec (check-stores-map (:stores value)))
+
+    :citena/WatchDocument
+    (check-watch-document value)
 
     :citena/IrDocument
     (vec (concat (check-indexed-entries [:citations] (:citations value) {:check-policy? true})

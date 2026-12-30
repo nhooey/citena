@@ -75,6 +75,9 @@
 (def ancestry-status-values
   [:fast_forward :non_fast_forward :unrelated :unknown])
 
+(def watch-kind-values
+  [:file_glob :vcs_refs :thread :json_collection])
+
 (def store-kind-values
   [:mirror :local_checkout :fork :remote :swhid :archive])
 

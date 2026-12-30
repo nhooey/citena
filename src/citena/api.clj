@@ -27,6 +27,7 @@
    [citena.routes :as routes]
    [citena.schema :as schema]
    [citena.snapshot :as snapshot]
+   [citena.watch :as watch]
    [medley.core :as medley]))
 
 (def ^:private ir-citation-only-keys
@@ -219,7 +220,7 @@
     (vec (concat from-manifest from-ir))))
 
 (def ^:private frontend-output-keys
-  [:sources :citations :ir :ledgers :watch])
+  [:sources :citations :ir :ledgers :watch :watch-lock])
 
 (defn- resolve-frontend-input
   [raw-project config opts]
@@ -286,14 +287,16 @@
                                     #(defaults/resolve-config % (:defaults opts)))
                        (ir/validate-leaf-handlers (:leaf-handlers opts))])
                      {:keys [frontend-id project]} (resolve-frontend-input raw-project config opts)
-                     [sources-catalog manifest ir-doc ledgers watch]
+                     [sources-catalog manifest ir-doc ledgers watch-entries watch-lock]
                      (result/collect
                       [(manifests/load-sources project)
                        (manifests/load-citations-manifest project)
                        (load-ir-document project opts)
                        (manifests/load-ledgers project opts)
-                       (manifests/load-watch project)])
-                     :let [strict? (resolve-strict? config opts)]
+                       (manifests/load-watch project)
+                       (manifests/load-watch-lock project)])
+                     :let [strict? (resolve-strict? config opts)
+                           watch (watch/merge-watch-lock watch-entries watch-lock)]
                      graph-map (build-project-graph project config sources-catalog manifest ir-doc)
                      validated-graph (graph/validate-graph
                                       graph-map
@@ -317,6 +320,7 @@
           :watch watch
           :graph validated-graph
           :all-citations (collect-all-citations manifest ir-doc)}
+         :watch-lock watch-lock
          :frontend-id frontend-id))))))
 
 (defn- scrub-for-project
@@ -358,7 +362,8 @@
                                            :ir (:ir project)
                                            :ledgers (when (seq (:ledgers project)) (:ledgers project))
                                            :watch (when (seq (:watch project))
-                                                    {:schema_version 1 :watch (:watch project)}))
+                                                    {:schema_version 1 :watch (:watch project)})
+                                           :watch-lock (:watch-lock project))
                         project)
                       project)
                     opts))))
@@ -386,6 +391,9 @@
                       source-store
                       (adapt-source-store (:source-store opts)))
       :watch (or (:watch opts) (:watch proj))
+      :watch-lock (:watch-lock opts)
+      :watch-evaluators (:watch-evaluators opts)
+      :watch-observations (:watch-observations opts)
       :source-inventory (if (false? watch-gaps?) {} (adapt-source-inventory opts))
       :strict? (if (some? strict?) strict? (resolve-strict? config opts))
       :fail-on fail-on

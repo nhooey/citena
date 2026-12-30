@@ -46,12 +46,13 @@
   (m/schema
    [:and
     [:map {:closed true}
+     [:not_modified {:optional true} :boolean]
      [:payload_utf8 {:optional true} :string]
      [:payload_base64 {:optional true} :string]
-     [:format [:enum "markdown" "html" "json" "cli" "text"
-               :markdown :html :json :cli :text]]
-     [:suggested_rel_path [:string {:min 1}]]
-     [:witness [:map]]
+     [:format {:optional true} [:enum "markdown" "html" "json" "cli" "text"
+                                :markdown :html :json :cli :text]]
+     [:suggested_rel_path {:optional true} [:string {:min 1}]]
+     [:witness {:optional true} [:map]]
      [:attestation {:optional true} [:map]]
      [:presentation_url {:optional true} [:string {:min 1}]]
      [:etag {:optional true} [:string {:min 1}]]
@@ -59,10 +60,16 @@
      [:ancestry_status {:optional true} (prim/string-or-keyword-enum prim/ancestry-status-values)]
      [:previous_rev {:optional true} prim/vcs-rev]
      [:observed_rev {:optional true} prim/vcs-rev]]
-    [:fn {:error/message "response must contain exactly one of payload_utf8 or payload_base64"}
+    [:fn {:error/message "response must either have not_modified=true (without payload) or contain format, suggested_rel_path, witness, and exactly one of payload_utf8 or payload_base64"}
      (fn [m]
-       (not= (contains? m :payload_utf8)
-             (contains? m :payload_base64)))]]))
+       (if (true? (:not_modified m))
+         (and (not (contains? m :payload_utf8))
+              (not (contains? m :payload_base64)))
+         (and (contains? m :format)
+              (contains? m :suggested_rel_path)
+              (contains? m :witness)
+              (not= (contains? m :payload_utf8)
+                    (contains? m :payload_base64)))))]]))
 
 (defn validate-argv
   "Validates that `argv` is a non-empty vector of strings without NUL bytes."
@@ -306,25 +313,41 @@
       :project-stores (or (:project-stores opts) (:stores cfg))
       :witness witness})))
 
+(defn- resolve-fetch-cache-path
+  [opts]
+  (let [cache-opt (:fetch-cache-path opts)]
+    (when-not (false? cache-opt)
+      (if (string? cache-opt)
+        cache-opt
+        (shell-proc/user-cache-path)))))
+
+(defn- read-cached-validators
+  [cache-key witness providers-map opts]
+  (when (and (some? cache-key)
+             (not (string/blank? (str cache-key)))
+             (provider/conditional-http? witness providers-map))
+    (when-let [cache-path (resolve-fetch-cache-path opts)]
+      (let [res (shell-proc/read-fetch-cache cache-path)]
+        (when (result/ok? res)
+          (let [entry (get-in res [:value :entries (str cache-key)])]
+            (medley/assoc-some {}
+                               :etag (:etag entry)
+                               :last_modified (:last_modified entry))))))))
+
 (defn- maybe-record-fetch-cache!
   [cache-key wire witness providers-map opts]
   (let [etag (:etag wire)
-        last-mod (:last_modified wire)
-        cache-opt (:fetch-cache-path opts)]
-    (when (and (not (false? cache-opt))
-               (or (some? etag) (some? last-mod))
+        last-mod (:last_modified wire)]
+    (when (and (or (some? etag) (some? last-mod))
                (provider/conditional-http? witness providers-map))
-      (let [cache-path (if (string? cache-opt)
-                         cache-opt
-                         (shell-proc/user-cache-path))]
-        (when cache-path
-          (shell-proc/update-fetch-cache-entry!
-           cache-path
-           cache-key
-           (medley/assoc-some {}
-                              :etag etag
-                              :last_modified last-mod
-                              :fetched_at (:fetched-at opts))))))))
+      (when-let [cache-path (resolve-fetch-cache-path opts)]
+        (shell-proc/update-fetch-cache-entry!
+         cache-path
+         cache-key
+         (medley/assoc-some {}
+                            :etag etag
+                            :last_modified last-mod
+                            :fetched_at (:fetched-at opts)))))))
 
 (defn- build-and-validate-source-entry
   [wire matched norm-rel snapshot-sha256 providers-map]
@@ -392,14 +415,24 @@
                                                       :user-providers (:user-providers opts)
                                                       :project-providers (:providers cfg)))
                     {:keys [argv env-allowlist]} (resolve-capture-command (:provider matched) opts)
-                    :let [effective-stores (resolve-effective-stores cfg nil opts)
-                          request-payload (cond-> {:protocol_version protocol-version
-                                                   :provider (:provider matched)
-                                                   :route_id (:route_id matched)
-                                                   :url url
-                                                   :presentation_url (:presentation_url matched)
-                                                   :params (:params matched)
-                                                   :target (:target matched)}
+                    :let [route-witness (medley/assoc-some {:provider (:provider matched)}
+                                                           :kind (:witness_kind matched))
+                          effective-stores (resolve-effective-stores cfg route-witness opts)
+                          cached-validators (read-cached-validators
+                                             (or url (:source-id opts))
+                                             route-witness
+                                             providers-map
+                                             opts)
+                          request-payload (cond-> (medley/assoc-some
+                                                   {:protocol_version protocol-version
+                                                    :provider (:provider matched)
+                                                    :route_id (:route_id matched)
+                                                    :url url
+                                                    :presentation_url (:presentation_url matched)
+                                                    :params (:params matched)
+                                                    :target (:target matched)}
+                                                   :etag (:etag cached-validators)
+                                                   :last_modified (:last_modified cached-validators))
                                             (seq effective-stores) (assoc :stores effective-stores))
                           cap-cfg (:capture cfg)
                           max-file-bytes (or (:max-file-bytes opts)
@@ -414,25 +447,36 @@
                                                                   (:timeout_seconds cap-cfg))
                                              :timeout-ms (:timeout-ms opts)
                                              :max-stdout-bytes (or (:max-stdout-bytes opts)
-                                                                   (:max_stdout_bytes cap-cfg))))
-                    payload-bytes (decode-payload-bytes wire max-file-bytes)
-                    norm-rel (emit/normalize-relative-path (:suggested_rel_path wire))
-                    :let [snapshot-sha256 (hash/sha256-bytes payload-bytes)]
-                    source-entry (build-and-validate-source-entry
-                                  wire matched norm-rel snapshot-sha256 providers-map)
-                    write-res (fs/write-bytes-atomically! out-dir {norm-rel payload-bytes})]
-      (let [display-route (routes/redact-route-match matched (select-keys opts [:show-private]))
-            sid (or (when-not (string/blank? (:source-id opts)) (:source-id opts))
-                    (default-source-id matched norm-rel))]
-        (maybe-record-fetch-cache! (or url sid) wire (:witness source-entry) providers-map opts)
-        (result/ok {:source_id sid
-                    :path norm-rel
-                    :out_dir (:out-dir write-res)
-                    :format (keyword (:format wire))
-                    :snapshot_sha256 snapshot-sha256
-                    :route display-route
-                    :source_entry source-entry
-                    :bytes payload-bytes})))))
+                                                                   (:max_stdout_bytes cap-cfg))))]
+      (if (true? (:not_modified wire))
+        (let [display-route (routes/redact-route-match matched (select-keys opts [:show-private]))
+              sid (or (when-not (string/blank? (:source-id opts)) (:source-id opts))
+                      (default-source-id matched "not-modified"))]
+          (maybe-record-fetch-cache! (or url sid) wire route-witness providers-map opts)
+          (result/ok (medley/assoc-some {:source_id sid
+                                         :not_modified true
+                                         :out_dir out-dir
+                                         :route display-route}
+                                        :etag (:etag wire)
+                                        :last_modified (:last_modified wire))))
+        (result/let-ok [payload-bytes (decode-payload-bytes wire max-file-bytes)
+                        norm-rel (emit/normalize-relative-path (:suggested_rel_path wire))
+                        :let [snapshot-sha256 (hash/sha256-bytes payload-bytes)]
+                        source-entry (build-and-validate-source-entry
+                                      wire matched norm-rel snapshot-sha256 providers-map)
+                        write-res (fs/write-bytes-atomically! out-dir {norm-rel payload-bytes})]
+          (let [display-route (routes/redact-route-match matched (select-keys opts [:show-private]))
+                sid (or (when-not (string/blank? (:source-id opts)) (:source-id opts))
+                        (default-source-id matched norm-rel))]
+            (maybe-record-fetch-cache! (or url sid) wire (:witness source-entry) providers-map opts)
+            (result/ok {:source_id sid
+                        :path norm-rel
+                        :out_dir (:out-dir write-res)
+                        :format (keyword (:format wire))
+                        :snapshot_sha256 snapshot-sha256
+                        :route display-route
+                        :source_entry source-entry
+                        :bytes payload-bytes})))))))
 
 (defn- resolve-source-target-rel
   [source-id source-entry wire]
@@ -465,7 +509,13 @@
                   :let [witness (:witness source-entry)
                         descriptor (provider/resolve-witness-descriptor witness providers-map)
                         url (provider/render-fetch-url witness descriptor)
-                        effective-stores (resolve-effective-stores cfg witness opts)]
+                        effective-stores (resolve-effective-stores cfg witness opts)
+                        cached-validators (read-cached-validators
+                                           (or url source-id)
+                                           witness
+                                           providers-map
+                                           opts)
+                        witness-previous-rev (or (:rev witness) (:head_rev witness))]
                   {:keys [provider-id request-payload]}
                   (if (some? url)
                     (result/let-ok [route-table (routes/resolve-route-table
@@ -477,14 +527,18 @@
                                     matched (routes/match-url route-table url {:show-private true})]
                       (let [eff-provider (or (:provider witness) (:provider matched))]
                         (result/ok {:provider-id eff-provider
-                                    :request-payload (cond-> {:protocol_version protocol-version
-                                                              :provider eff-provider
-                                                              :route_id (:route_id matched)
-                                                              :source_id source-id
-                                                              :url url
-                                                              :presentation_url (:presentation_url matched)
-                                                              :params (:params matched)
-                                                              :target (:target matched)}
+                                    :request-payload (cond-> (medley/assoc-some
+                                                              {:protocol_version protocol-version
+                                                               :provider eff-provider
+                                                               :route_id (:route_id matched)
+                                                               :source_id source-id
+                                                               :url url
+                                                               :presentation_url (:presentation_url matched)
+                                                               :params (:params matched)
+                                                               :target (:target matched)}
+                                                              :etag (:etag cached-validators)
+                                                              :last_modified (:last_modified cached-validators)
+                                                              :previous_rev witness-previous-rev)
                                                        (seq effective-stores) (assoc :stores effective-stores))})))
                     (let [eff-provider (provider/provider-id-for-witness witness)]
                       (if (string/blank? eff-provider)
@@ -492,10 +546,14 @@
                                     (str "Cannot determine capture provider for source " source-id)
                                     [:witness :provider])
                         (result/ok {:provider-id eff-provider
-                                    :request-payload (cond-> {:protocol_version protocol-version
-                                                              :provider eff-provider
-                                                              :source_id source-id
-                                                              :witness witness}
+                                    :request-payload (cond-> (medley/assoc-some
+                                                              {:protocol_version protocol-version
+                                                               :provider eff-provider
+                                                               :source_id source-id
+                                                               :witness witness}
+                                                              :etag (:etag cached-validators)
+                                                              :last_modified (:last_modified cached-validators)
+                                                              :previous_rev witness-previous-rev)
                                                        (seq effective-stores) (assoc :stores effective-stores))}))))
                   {:keys [argv env-allowlist]} (resolve-capture-command provider-id opts)
                   :let [cap-cfg (:capture cfg)
@@ -513,53 +571,79 @@
                                                                 (:timeout_seconds cap-cfg))
                                            :timeout-ms (:timeout-ms opts)
                                            :max-stdout-bytes (or (:max-stdout-bytes opts)
-                                                                 (:max_stdout_bytes cap-cfg))))
-                  upstream-bytes (decode-payload-bytes wire max-file-bytes)
-                  snap-rel (resolve-source-target-rel source-id source-entry wire)
-                  extracted (snapshot/extract-excerpt
-                             upstream-bytes
-                             (or (:snapshot source-entry) {:mode :verbatim})
-                             (medley/assoc-some {:max-file-bytes max-file-bytes
-                                                 :max-ast-nodes max-ast-nodes}
-                                                :parsers (:parsers opts)))]
-    (maybe-record-fetch-cache! (or url source-id) wire witness providers-map opts)
-    (let [ancestry-status (some-> (:ancestry_status wire) keyword)
-          observed-rev (:observed_rev wire)
-          previous-rev (or (:previous_rev wire)
-                           (when (or (some? observed-rev) (some? ancestry-status))
-                             (:rev witness)))]
-      (result/ok (medley/assoc-some
-                  {:source_id source-id
-                   :provider provider-id
-                   :path snap-rel
-                   :mode (:mode extracted)
-                   :sha256 (:sha256 extracted)
-                   :upstream_sha256 (:upstream_sha256 extracted)
-                   :bytes (:bytes extracted)
-                   :upstream_bytes upstream-bytes
-                   :previous_sha256 (get-in source-entry [:snapshot :sha256])
-                   :format (keyword (:format wire))}
-                  :ancestry_status ancestry-status
-                  :previous_rev previous-rev
-                  :observed_rev observed-rev)))))
+                                                                 (:max_stdout_bytes cap-cfg))))]
+    (if (true? (:not_modified wire))
+      (do
+        (maybe-record-fetch-cache! (or url source-id) wire witness providers-map opts)
+        (result/ok (medley/assoc-some
+                    {:source_id source-id
+                     :provider provider-id
+                     :not_modified true
+                     :mode (or (get-in source-entry [:snapshot :mode]) :verbatim)}
+                    :path (or (get-in source-entry [:snapshot :path])
+                              (:path source-entry)
+                              (:path witness))
+                    :sha256 (get-in source-entry [:snapshot :sha256])
+                    :previous_sha256 (get-in source-entry [:snapshot :sha256])
+                    :upstream_sha256 (get-in source-entry [:snapshot :upstream_sha256]))))
+      (result/let-ok [upstream-bytes (decode-payload-bytes wire max-file-bytes)
+                      snap-rel (resolve-source-target-rel source-id source-entry wire)
+                      extracted (snapshot/extract-excerpt
+                                 upstream-bytes
+                                 (or (:snapshot source-entry) {:mode :verbatim})
+                                 (medley/assoc-some {:max-file-bytes max-file-bytes
+                                                     :max-ast-nodes max-ast-nodes}
+                                                    :parsers (:parsers opts)))]
+        (maybe-record-fetch-cache! (or url source-id) wire witness providers-map opts)
+        (let [ancestry-status (some-> (:ancestry_status wire) keyword)
+              observed-rev (:observed_rev wire)
+              previous-rev (or (:previous_rev wire)
+                               (when (or (some? observed-rev) (some? ancestry-status))
+                                 witness-previous-rev))]
+          (result/ok (medley/assoc-some
+                      {:source_id source-id
+                       :provider provider-id
+                       :path snap-rel
+                       :mode (:mode extracted)
+                       :sha256 (:sha256 extracted)
+                       :upstream_sha256 (:upstream_sha256 extracted)
+                       :bytes (:bytes extracted)
+                       :upstream_bytes upstream-bytes
+                       :previous_sha256 (get-in source-entry [:snapshot :sha256])
+                       :format (keyword (:format wire))}
+                      :ancestry_status ancestry-status
+                      :previous_rev previous-rev
+                      :observed_rev observed-rev)))))))
 
 (defn fetch-source!
   "Acquires a remote artifact for declared `source-id` via an allowlisted
   capture plugin, applies any declared `snapshot.excerpt` spec, and writes the
   resulting bytes atomically into `snapshots-root-dir`."
   [source-id source-entry snapshots-root-dir opts]
-  (result/let-ok [acq (acquire-source-bytes source-id source-entry opts)
-                  write-res (fs/write-bytes-atomically! snapshots-root-dir {(:path acq) (:bytes acq)})]
-    (let [action (if (seq (:written write-res)) :written :unchanged)]
+  (result/let-ok [acq (acquire-source-bytes source-id source-entry opts)]
+    (if (true? (:not_modified acq))
       (result/ok (medley/assoc-some
                   {:source_id source-id
                    :provider (:provider acq)
-                   :path (:path acq)
-                   :snapshots_dir (:out-dir write-res)
+                   :snapshots_dir snapshots-root-dir
                    :mode (:mode acq)
-                   :action action
-                   :sha256 (:sha256 acq)
-                   :changed (not= (:sha256 acq) (:previous_sha256 acq))}
-                  :previous_sha256 (:previous_sha256 acq)
-                  :upstream_sha256 (when (= :excerpt (:mode acq))
-                                     (:upstream_sha256 acq)))))))
+                   :action :not_modified
+                   :not_modified true
+                   :changed false}
+                  :path (:path acq)
+                  :sha256 (:sha256 acq)
+                  :previous_sha256 (:previous_sha256 acq)))
+      (result/let-ok [write-res (fs/write-bytes-atomically! snapshots-root-dir {(:path acq) (:bytes acq)})]
+        (let [action (if (seq (:written write-res)) :written :unchanged)]
+          (result/ok (medley/assoc-some
+                      {:source_id source-id
+                       :provider (:provider acq)
+                       :path (:path acq)
+                       :snapshots_dir (:out-dir write-res)
+                       :mode (:mode acq)
+                       :action action
+                       :sha256 (:sha256 acq)
+                       :changed (not= (:sha256 acq) (:previous_sha256 acq))}
+                      :previous_sha256 (:previous_sha256 acq)
+                      :upstream_sha256 (when (= :excerpt (:mode acq))
+                                         (:upstream_sha256 acq)))))))))

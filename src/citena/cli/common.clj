@@ -134,6 +134,7 @@
 (def capture-plugin-spec
   {:capture-cmd {:ref "<PROV=CMD>" :coerce [:string] :desc "Allowlisted out-of-band capture plugin command (repeatable)"}
    :env-allow {:ref "<VAR>" :coerce [:string] :desc "Additional allowlisted env/secret variable name (repeatable)"}
+   :fetch-cache {:ref "<file>" :coerce :string :desc "Override fetch-cache.yaml path (default $XDG_CACHE_HOME/citena/fetch-cache.yaml)"}
    :store {:ref "<NS=SPEC>" :coerce [:string] :desc "Prepend store/locator spec for namespace (repeatable)"}
    :git-store {:ref "<SPEC>" :coerce [:string] :desc "Shorthand for --store git=<SPEC> (repeatable)"}})
 
@@ -164,7 +165,8 @@
 (def common-spec
   (merge project-base-spec
          {:ledger {:ref "<file>" :coerce [] :desc "Observation ledger path (repeatable)"}
-          :watch {:ref "<file>" :desc "Override watch.yaml path"}}))
+          :watch {:ref "<file>" :desc "Override watch.yaml path"}
+          :watch-lock {:ref "<file>" :desc "Override watch.lock.yaml path"}}))
 
 (def ledger-eval-spec
   {:as-of {:ref "<ISO>" :desc "Deterministic ISO-8601 instant for ledger expiration checks"}
@@ -238,6 +240,7 @@
                        :document (:document opts)
                        :ledgers (:ledger opts)
                        :watch (:watch opts)
+                       :watch-lock (:watch-lock opts)
                        :source (:source opts)
                        :allow-store-root (:allow-store-root opts)
                        :include-inventory? (boolean need-inventory?)}

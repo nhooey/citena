@@ -1,5 +1,5 @@
 ---
-state: approved
+state: implemented
 needs:
   - fragment-routing-and-structured-thread-snapshots
   - mutable-ref-cursors-and-rewrite-provenance

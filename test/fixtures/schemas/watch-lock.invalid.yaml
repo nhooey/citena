@@ -1,0 +1,5 @@
+schema_version: 1
+locks:
+  watch-repo-refs:
+    unknown_field: true
+extra_sibling: true

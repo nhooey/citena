@@ -839,10 +839,13 @@
   (watch/validate-glob-pattern pattern))
 
 (defn detect-watch-gaps
-  "Compares upstream file inventories against declared `:watch` rules to surface
-  untriaged `:added` and `:modified` files not yet pinned."
-  [watch-entries inventories]
-  (watch/detect-watch-gaps watch-entries inventories))
+  "Compares upstream inventories and structured snapshots against declared
+  `:watch` rules across built-in watch kinds (`file_glob`, `vcs_refs`, `thread`,
+  `json_collection`) and caller-registered `:watch-evaluators`."
+  ([watch-entries inventories]
+   (watch/detect-watch-gaps watch-entries inventories))
+  ([watch-entries inventories opts]
+   (watch/detect-watch-gaps watch-entries inventories opts)))
 
 (defn- build-summary
   [items watch-gaps]
@@ -882,7 +885,13 @@
                  citations)
          watch-gaps (if (:watch-gaps? resolved-opts)
                       (watch/detect-watch-gaps (or (:watch opts) [])
-                                               (or (:source-inventory opts) {}))
+                                               (or (:source-inventory opts) {})
+                                               (medley/assoc-some
+                                                {:source-store source-store
+                                                 :sources sources-map}
+                                                :watch-evaluators (:watch-evaluators opts)
+                                                :watch-observations (:watch-observations opts)
+                                                :watch-lock (:watch-lock opts)))
                       [])]
      {:schema_version 1
       :strict (:strict? resolved-opts)

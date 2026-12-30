@@ -419,3 +419,107 @@
                 (is (zero? @cache-reads)))))))
       (finally
         (delete-tree! tmp)))))
+
+(deftest conditional-http-etag-forwarding-previous-rev-and-not-modified-test
+  (let [tmp (temp-dir "citena-cond-http-")
+        req-dump (str (bfs/path tmp "req.json"))
+        cache-file (str (bfs/path tmp "cache" "fetch-cache.yaml"))
+        out-dir (str (bfs/path tmp "snaps"))]
+    (try
+      (let [stub-cond (write-executable!
+                       tmp "stub-cond.sh"
+                       (str "#!/usr/bin/env sh\n"
+                            "cat > " req-dump "\n"
+                            "if grep -q 'etag-v1' " req-dump "; then\n"
+                            "cat <<'JSON'\n"
+                            "{\"not_modified\":true,\"etag\":\"\\\"etag-v1\\\"\"}\n"
+                            "JSON\n"
+                            "else\n"
+                            "cat <<'JSON'\n"
+                            "{\"payload_utf8\":\"# Doc\\n\\nBody v1.\\n\",\"format\":\"markdown\",\"suggested_rel_path\":\"web/doc.md\",\"etag\":\"\\\"etag-v1\\\"\",\"last_modified\":\"Wed, 01 Apr 2026 00:00:00 GMT\",\"witness\":{\"witness_id\":\"w-doc\",\"kind\":\"web_doc\",\"url\":\"https://example.org/doc\"}}\n"
+                            "JSON\n"
+                            "fi\n"))
+            stub-git-rev (write-executable!
+                          tmp "stub-git-rev.sh"
+                          (str "#!/usr/bin/env sh\n"
+                               "cat > " req-dump "\n"
+                               "cat <<'JSON'\n"
+                               "{\"payload_utf8\":\"hello\\n\",\"format\":\"markdown\",\"suggested_rel_path\":\"repo/README.md\",\"ancestry_status\":\"fast_forward\",\"observed_rev\":\"fedcba9876543210\",\"witness\":{\"witness_id\":\"w-git\",\"kind\":\"vcs_file\",\"repo\":\"https://github.com/org/repo.git\",\"rev\":\"fedcba9876543210\",\"path\":\"README.md\"}}\n"
+                               "JSON\n"))
+            web-entry {:path "web/doc.md"
+                       :snapshot {:path "web/doc.md"
+                                  :sha256 (hash/sha256-string "# Doc\n\nBody v1.\n")
+                                  :mode :verbatim}
+                       :witness {:witness_id "w-doc"
+                                 :kind :web_doc
+                                 :provider "web_doc"
+                                 :url "https://example.org/doc"}}
+            git-entry {:path "repo/README.md"
+                       :witness {:witness_id "w-git"
+                                 :kind :vcs_file
+                                 :provider "git_file"
+                                 :repo "https://github.com/org/repo.git"
+                                 :rev "0123456789abcdef"
+                                 :path "README.md"}}]
+
+        (testing "first acquire populates fetch-cache.yaml; second forwards etag/last_modified and handles not_modified=true without writing"
+          (let [first-res (capture-cmd/fetch-source!
+                           "doc-1"
+                           web-entry
+                           out-dir
+                           {:capture-cmds {"web_doc" [stub-cond]}
+                            :fetch-cache-path cache-file
+                            :fetched-at "2026-04-01T00:00:00Z"})
+                first-req (json/parse-string (slurp req-dump) true)]
+            (is (result/ok? first-res) (pr-str (:errors first-res)))
+            (is (= :written (get-in first-res [:value :action])))
+            (is (nil? (:etag first-req)))
+            (is (bfs/exists? (str (bfs/path out-dir "web/doc.md")))))
+
+          (let [second-res (capture-cmd/fetch-source!
+                            "doc-1"
+                            web-entry
+                            out-dir
+                            {:capture-cmds {"web_doc" [stub-cond]}
+                             :fetch-cache-path cache-file
+                             :fetched-at "2026-04-01T01:00:00Z"})
+                second-req (json/parse-string (slurp req-dump) true)
+                cache-after (shell-proc/read-fetch-cache cache-file)]
+            (is (result/ok? second-res) (pr-str (:errors second-res)))
+            (is (= "\"etag-v1\"" (:etag second-req)))
+            (is (= "Wed, 01 Apr 2026 00:00:00 GMT" (:last_modified second-req)))
+            (is (= :not_modified (get-in second-res [:value :action])))
+            (is (true? (get-in second-res [:value :not_modified])))
+            (is (false? (get-in second-res [:value :changed])))
+            (is (= "2026-04-01T01:00:00Z"
+                   (get-in cache-after [:value :entries "https://example.org/doc" :fetched_at])))))
+
+        (testing "capture-url! forwards cached etag and returns not_modified=true without creating files"
+          (let [empty-out (str (bfs/path tmp "not-mod-out"))
+                res (capture-cmd/capture-url!
+                     "https://example.org/doc"
+                     empty-out
+                     {:capture-cmds {"web_doc" [stub-cond]}
+                      :fetch-cache-path cache-file
+                      :source-id "doc-1"})]
+            (is (result/ok? res) (pr-str (:errors res)))
+            (is (true? (get-in res [:value :not_modified])))
+            (is (not (bfs/exists? empty-out)))))
+
+        (testing "acquire-source-bytes forwards previous_rev and layered stores for vcs_file witnesses"
+          (let [acq (capture-cmd/acquire-source-bytes
+                     "git-readme"
+                     git-entry
+                     {:capture-cmds {"git_file" [stub-git-rev]}
+                      :cli-stores {"git" ["/var/mirrors/git"]}
+                      :fetch-cache-path cache-file})
+                req (json/parse-string (slurp req-dump) true)]
+            (is (result/ok? acq) (pr-str (:errors acq)))
+            (is (= "0123456789abcdef" (:previous_rev req)))
+            (is (= ["/var/mirrors/git" "https://github.com/org/repo.git"]
+                   (get-in req [:stores :git])))
+            (is (= :fast_forward (get-in acq [:value :ancestry_status])))
+            (is (= "0123456789abcdef" (get-in acq [:value :previous_rev])))
+            (is (= "fedcba9876543210" (get-in acq [:value :observed_rev]))))))
+      (finally
+        (delete-tree! tmp)))))

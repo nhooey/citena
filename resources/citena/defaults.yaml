@@ -63,6 +63,7 @@ schema:
     - thread-snapshot
     - verify-report
     - watch
+    - watch-lock
 stores:
   git: []
   identifiers: []

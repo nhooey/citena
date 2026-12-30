@@ -135,7 +135,10 @@
     :raw-rel nil}
    {:opt-key :watch
     :fallbacks ["watch.yaml"]
-    :raw-rel "watch.yaml"}])
+    :raw-rel "watch.yaml"}
+   {:opt-key :watch-lock
+    :fallbacks ["watch.lock.yaml"]
+    :raw-rel "watch.lock.yaml"}])
 
 (defn- manifest-raw-rel
   [{:keys [raw-rel]} chosen-path]
@@ -287,16 +290,17 @@
    (load-project-dir nil {}))
   ([project-dir]
    (load-project-dir project-dir {}))
-  ([project-dir {:keys [base-dir default-dir config sources citations document ledgers watch
+  ([project-dir {:keys [base-dir default-dir config sources citations document ledgers watch watch-lock
                         source allow-store-root include-inventory?]
                  :as opts}]
-   (let [has-explicit-files? (boolean (or config sources citations document (seq ledgers) watch))
+   (let [has-explicit-files? (boolean (or config sources citations document (seq ledgers) watch watch-lock))
          file-opts {:config config
                     :sources sources
                     :citations citations
                     :document document
                     :ledgers ledgers
-                    :watch watch}
+                    :watch watch
+                    :watch-lock watch-lock}
          api-opts (select-keys opts [:defaults :frontend :frontends :leaf-handlers :extension-keys
                                      :known-refs :ledger-detail-schemas :parsers :registry
                                      :strict? :as-of])]

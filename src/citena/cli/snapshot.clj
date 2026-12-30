@@ -43,6 +43,7 @@
                             :user-providers user-providers
                             :user-stores user-stores
                             :cli-stores (when (seq cli-stores) cli-stores)
+                            :fetch-cache-path (:fetch-cache opts)
                             :user-config-path user-config-path))))))
 
 (defn handle-snapshot-capture
@@ -51,8 +52,16 @@
    fmt
    (result/let-ok [cap (run-capture-for-cli working-dir opts)]
      (let [public-cap (dissoc cap :bytes)]
-       (if (= "json" fmt)
+       (cond
+         (= "json" fmt)
          (result/ok (cli-fmt/format-json public-cap))
+
+         (true? (:not_modified public-cap))
+         (if (= "human" fmt)
+           (result/ok (cli-fmt/human-capture-result public-cap nil))
+           (yaml/emit-string public-cap))
+
+         :else
          (result/map-ok (yaml/emit-string (:source_entry public-cap))
                         #(if (= "human" fmt) (cli-fmt/human-capture-result public-cap %) %)))))
    (fn [out-str]
@@ -125,6 +134,7 @@
                          :user-providers user-providers
                          :user-stores user-stores
                          :cli-stores (when (seq cli-stores) cli-stores)
+                         :fetch-cache-path (:fetch-cache opts)
                          :user-config-path user-config-path)))
    (fn [res]
      {:exit cli-common/exit-ok
@@ -166,6 +176,7 @@
                                        :user-providers user-providers
                                        :user-stores user-stores
                                        :cli-stores (when (seq cli-stores) cli-stores)
+                                       :fetch-cache-path (:fetch-cache opts)
                                        :user-config-path user-config-path)
            force? (boolean (:force opts))
            kernel-only? (boolean (:kernel-only opts))]
@@ -173,49 +184,66 @@
         (result/collect
          (map (fn [sid]
                 (let [entry (get sources-map sid)]
-                  (result/let-ok [acq (capture-cmd/acquire-source-bytes sid entry cap-opts)
-                                  chk (api/check-snapshot
-                                       project
-                                       (:upstream_bytes acq)
-                                       (-> {:source-id sid
-                                            :kernel-only? kernel-only?
-                                            :source-store source-store}
-                                           (cli-common/assoc-cli-show-private opts)
-                                           (medley/assoc-some :ancestry-status (:ancestry_status acq)
-                                                              :previous-rev (:previous_rev acq)
-                                                              :observed-rev (:observed_rev acq))))
-                                  :let [verdict (:verdict chk)
-                                        should-write? (or force? (= :kernel_changed verdict))]
-                                  action (if should-write?
-                                           (result/map-ok
-                                            (fs/write-bytes-atomically! snaps-root {(:path acq) (:bytes acq)})
-                                            #(if (seq (:written %)) :written :unchanged))
-                                           (result/ok :skipped))]
-                    (result/ok (medley/assoc-some
-                                {:source_id sid
-                                 :provider (:provider acq)
-                                 :path (:path acq)
-                                 :mode (:mode acq)
-                                 :verdict verdict
-                                 :should_update (:should_update chk)
-                                 :action action
-                                 :sha256 (:sha256 acq)
-                                 :changed (not= (:sha256 acq) (:previous_sha256 acq))}
-                                :previous_sha256 (:previous_sha256 acq)
-                                :upstream_sha256 (when (= :excerpt (:mode acq))
-                                                   (:upstream_sha256 acq))
-                                :ancestry_status (:ancestry_status chk)
-                                :previous_rev (:previous_rev chk)
-                                :observed_rev (:observed_rev chk))))))
+                  (result/let-ok [acq (capture-cmd/acquire-source-bytes sid entry cap-opts)]
+                    (if (true? (:not_modified acq))
+                      (result/ok (medley/assoc-some
+                                  {:source_id sid
+                                   :provider (:provider acq)
+                                   :mode (:mode acq)
+                                   :verdict :identical
+                                   :should_update false
+                                   :action :not_modified
+                                   :not_modified true
+                                   :changed false}
+                                  :path (:path acq)
+                                  :sha256 (:sha256 acq)
+                                  :previous_sha256 (:previous_sha256 acq)
+                                  :upstream_sha256 (when (= :excerpt (:mode acq))
+                                                     (:upstream_sha256 acq))))
+                      (result/let-ok [chk (api/check-snapshot
+                                           project
+                                           (:upstream_bytes acq)
+                                           (-> {:source-id sid
+                                                :kernel-only? kernel-only?
+                                                :source-store source-store}
+                                               (cli-common/assoc-cli-show-private opts)
+                                               (medley/assoc-some :ancestry-status (:ancestry_status acq)
+                                                                  :previous-rev (:previous_rev acq)
+                                                                  :observed-rev (:observed_rev acq))))
+                                      :let [verdict (:verdict chk)
+                                            should-write? (or force? (= :kernel_changed verdict))]
+                                      action (if should-write?
+                                               (result/map-ok
+                                                (fs/write-bytes-atomically! snaps-root {(:path acq) (:bytes acq)})
+                                                #(if (seq (:written %)) :written :unchanged))
+                                               (result/ok :skipped))]
+                        (result/ok (medley/assoc-some
+                                    {:source_id sid
+                                     :provider (:provider acq)
+                                     :path (:path acq)
+                                     :mode (:mode acq)
+                                     :verdict verdict
+                                     :should_update (:should_update chk)
+                                     :action action
+                                     :sha256 (:sha256 acq)
+                                     :changed (not= (:sha256 acq) (:previous_sha256 acq))}
+                                    :previous_sha256 (:previous_sha256 acq)
+                                    :upstream_sha256 (when (= :excerpt (:mode acq))
+                                                       (:upstream_sha256 acq))
+                                    :ancestry_status (:ancestry_status chk)
+                                    :previous_rev (:previous_rev chk)
+                                    :observed_rev (:observed_rev chk))))))))
               target-ids))
         (fn [items]
-          (let [counts (frequencies (map :action items))]
+          (let [counts (frequencies (map :action items))
+                not-mod (get counts :not_modified 0)]
             {:schema_version 1
              :snapshots_dir snaps-root
-             :summary {:total (count items)
-                       :written (get counts :written 0)
-                       :unchanged (get counts :unchanged 0)
-                       :skipped (get counts :skipped 0)}
+             :summary (cond-> {:total (count items)
+                               :written (get counts :written 0)
+                               :unchanged (get counts :unchanged 0)
+                               :skipped (get counts :skipped 0)}
+                        (pos? not-mod) (assoc :not_modified not-mod))
              :results (vec items)})))))
    (fn [report]
      {:exit cli-common/exit-ok

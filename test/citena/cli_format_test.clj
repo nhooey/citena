@@ -43,14 +43,13 @@
       (is (string/includes? (:err human-out) "occurrence 1 [0..3]:"))
       (is (string/includes? (:err human-out) "occurrence 2 [bytes 10..13]: \"foo\"")))))
 
-(deftest human-verify-drift-recover-and-synth-test
+(deftest human-verify-drift-and-recover-test
   (testing "human-verify renders skipped drift, warnings, policy findings, and failures"
     (let [rendered (cli-fmt/human-verify
                     {:passed false
                      :strict true
                      :drift_skipped true
                      :drift {:summary {:watch_gaps 2}}
-                     :synth {:summary {:total 1 :fresh 1}}
                      :ledgers [{:id "l1"}]
                      :unused_witnesses [{:source_id "old-src"}]
                      :policy_findings [{:severity :error
@@ -81,18 +80,12 @@
       (is (string/includes? hidden "s2 (c2): quote_drift [quote_mismatch] [REJECTED-ALERT]"))
       (is (string/includes? shown "s1 (c1): ambient_update [outer_churn_suppressed]"))))
 
-  (testing "human-recover, human-synth-plan, human-synth-write, and human-build-write"
+  (testing "human-recover and human-build-write"
     (is (= "recover: no drifted citations requiring recovery\n"
            (cli-fmt/human-recover {:proposals []})))
     (is (string/includes?
          (cli-fmt/human-recover {:proposals [{:source_id "s1" :citation_id "c1" :candidates [1 2]}]})
          "s1 (c1): 2 candidate(s)"))
-    (is (= "synth: up to date\n" (cli-fmt/human-synth-plan {:up_to_date? true})))
-    (is (string/includes?
-         (cli-fmt/human-synth-plan {:up_to_date? false :items [{:node_id "n1" :status :stale}]})
-         "n1: stale"))
-    (is (= "synth: updated 2, reused 1\n"
-           (cli-fmt/human-synth-write {:updated_ids ["a" "b"] :reused_ids ["c"]})))
     (is (= "build: wrote 1, unchanged 2 under /tmp/out\n"
            (cli-fmt/human-build-write {:written ["a"] :unchanged ["b" "c"] :out "/tmp/out"})))))
 

@@ -1,6 +1,6 @@
 # citena
 
-Skill-agnostic Clojure core library and CLI for nested-envelope citation anchoring, 4-state drift detection, ancestry graphs, and hybrid-determinism document composition.
+Skill-agnostic Clojure core library and CLI for nested-envelope citation anchoring, 4-state drift detection, epistemic provenance graphs, and deterministic document composition.
 Ships as a native GraalVM CLI (`packages.<system>.default` → `citena-graal` with `citena-leyden` fallback) behind language-agnostic YAML 1.2 manifests, offline Draft 2020-12 JSON Schemas, `clj-kondo.exports`, and live conformance fixtures (`spec/fixtures/`).
 Plans live in `plans/`.
 
@@ -20,7 +20,7 @@ Plans live in `plans/`.
 - `deps.edn` and `deps-lock.json`: Clojure dependencies and `clj-nix` Maven lockfile (documents `:git/url` + `:git/sha` and `:local/root` downstream consumption).
 - `resources/citena/defaults.yaml`: complete shipped defaults (`drift.strict: true`) loaded via `citena.yaml` and merged recursively (maps merge, vectors replace whole).
 - `resources/clj-kondo.exports/io.github.nhooey/citena/`: exported `clj-kondo` hook configuration for `citena.result/let-ok`.
-- `src/citena/`: `57` pure core and thin-shell Clojure namespaces (`api`, `anchor`, `cli/*`, `compose`, `dag`, `defaults`, `drift`, `emit/*`, `frontend`, `frontends/*`, `graph/*`, `hash`, `html`, `ir`, `json_parser`, `ledger`, `markdown/*`, `parser`, `path`, `pin`, `policy`, `privacy`, `provider`, `rationale`, `recovery`, `result`, `routes`, `schema/*`, `shell/*`, `snapshot`, `source_cache`, `synth`, `utf8`, `watch`, `yaml`).
+- `src/citena/`: `54` pure core and thin-shell Clojure namespaces (`api`, `anchor`, `cli/*`, `compose`, `dag`, `defaults`, `drift`, `emit/*`, `frontend`, `frontends/*`, `graph/*`, `hash`, `html`, `ir`, `json_parser`, `ledger`, `markdown/*`, `parser`, `path`, `pin`, `policy`, `privacy`, `provider`, `rationale`, `recovery`, `result`, `routes`, `schema/*`, `shell/*`, `snapshot`, `source_cache`, `utf8`, `watch`, `yaml`).
 - `test/`: Kaocha unit and `test.check` property tests plus standalone YAML 1.2 schema validation fixtures under `test/fixtures/schemas/`.
-- `tools/`: standalone contributor scripts, Rust `pulldown-cmark` parity and NDJSON worker crate (`tools/pulldown-cmark-parity/`), on-demand schema export (`tools/export-schemas`), and check runners invoked by `devshells.default` and `checks.*`.
+- `tools/`: standalone contributor scripts, Rust `pulldown-cmark` parity verifier crate (`tools/pulldown-cmark-parity/`), on-demand schema export (`tools/export-schemas`), and check runners invoked by `devshells.default` and `checks.*`.
 - `plans/`: declarative implementation plans.

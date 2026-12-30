@@ -18,11 +18,11 @@
 
 (def core-node-kinds
   "Built-in IR node kinds supported without caller `:leaf-handlers`."
-  #{:section :prose :excerpt :observation :bibliographic :combine :synthesize})
+  #{:section :prose :excerpt :observation :bibliographic :combine})
 
 (def container-node-kinds
   "Built-in IR node kinds carrying child `:nodes` in `:children`."
-  #{:section :combine :synthesize})
+  #{:section :combine})
 
 (def common-node-keys
   "Common metadata keys permitted on every built-in and extension IR node."
@@ -32,7 +32,7 @@
 (def ^:private ir-extensible-schema-keys
   [:citena/IrDocument :citena/IrSectionNode :citena/IrProseNode
    :citena/IrExcerptNode :citena/IrObservationNode :citena/IrBibliographicNode
-   :citena/IrCombineNode :citena/IrSynthesizeNode])
+   :citena/IrCombineNode])
 
 (def ^:private quote-slot-re
   #"\{\{ref:([^{}\s]+)\}\}")

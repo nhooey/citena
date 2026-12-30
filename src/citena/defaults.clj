@@ -80,12 +80,6 @@
    (mt/key-transformer {:decode normalize-key})
    {:decoders {:map-of {:enter (fn [x] (if (map? x) (update-keys x normalize-key) x))}}}))
 
-(def ^:private untrusted-parser-worker-top-keys
-  #{:parser_workers :parsers})
-
-(def ^:private untrusted-parser-worker-subkeys
-  #{:cmd :command :commands :argv :workers :bin :exec :executable :markdown :html :json :cli})
-
 (def ^:private untrusted-capture-top-keys
   #{:capture_cmds :capture_commands :capture_plugins :captures})
 
@@ -94,28 +88,11 @@
 
 (defn- untrusted-command-error
   [normalized]
-  (let [pw-top-bad (first (filter #(contains? normalized %) untrusted-parser-worker-top-keys))
-        pw (get normalized :parser_worker)
-        pw-sub-bad (when (map? pw)
-                     (first (filter #(contains? pw %) untrusted-parser-worker-subkeys)))
-        cap-top-bad (first (filter #(contains? normalized %) untrusted-capture-top-keys))
+  (let [cap-top-bad (first (filter #(contains? normalized %) untrusted-capture-top-keys))
         cap (get normalized :capture)
         cap-sub-bad (when (map? cap)
                       (first (filter #(contains? cap %) untrusted-capture-subkeys)))]
     (cond
-      (some? pw-top-bad)
-      (result/err :parser/untrusted-command
-                  (str "Project manifests must not declare external parser worker commands (" (name pw-top-bad)
-                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
-                  [pw-top-bad])
-
-      (some? pw-sub-bad)
-      (result/err :parser/untrusted-command
-                  (str "Project manifests must not declare external parser worker commands (parser_worker."
-                       (name pw-sub-bad)
-                       "); configure parser workers via CLI --parser-worker or $XDG_CONFIG_HOME/citena/config.yaml")
-                  [:parser_worker pw-sub-bad])
-
       (some? cap-top-bad)
       (result/err :capture/untrusted-command
                   (str "Project manifests must not declare capture plugin commands (" (name cap-top-bad)
@@ -134,8 +111,8 @@
 (defn validate-override
   "Validates and normalizes a sparse configuration override map against the
   closed `resources/citena/defaults.yaml` schema, rejecting unknown sections,
-  unknown fields, executable parser worker or capture command declarations, and
-  malformed values."
+  unknown fields, executable capture command declarations, and malformed
+  values."
   [overrides]
   (cond
     (nil? overrides)

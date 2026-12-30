@@ -46,7 +46,7 @@ Each enclosing ancestor strips exactly one level per line in outer-to-inner orde
 ### Tight list item parity rule
 
 In CommonMark AST semantics, text inside tight list items represents a logical paragraph even though HTML renderers omit `<p>` tags.
-Parsers that omit `Paragraph` events inside tight `ListItem` blocks (such as Rust `pulldown-cmark`) must synthesize an implicit `paragraph` container for each contiguous inline run directly inside a `list_item` (delimited by block children or the end of the item) and wrap those inline nodes as a paragraph during plain-text rendering.
+Parsers that omit `Paragraph` events inside tight `ListItem` blocks (such as Rust `pulldown-cmark`) must construct an implicit `paragraph` container for each contiguous inline run directly inside a `list_item` (delimited by block children or the end of the item) and wrap those inline nodes as a paragraph during plain-text rendering.
 This guarantees identical container lists, byte spans, exact digests, normalized digests, and `rendered_text` digests across `commonmark-java` and `pulldown-cmark`.
 
 ### Container ordering and indexing
@@ -102,8 +102,8 @@ Heading rebasing edits only top-level `Heading` AST byte spans so lines starting
 
 ### RFC 8785 JCS canonical JSON hashing and deterministic YAML 1.2 emission
 
-Synthesis digest inputs (`input_hash`, `prompt_hash`, `config_hash`) are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes so hashes remain strictly invariant to map key ordering and numeric representation.
-Citena-owned emitted reports and lockfiles (`provenance.yaml`, `drift-report.yaml`, and `synth.lock.yaml`) are emitted as deterministic, key-sorted, block-style UTF-8 YAML 1.2 with a trailing `\n` via `citena.yaml/emit-string` for readable git diffs and pull-request reviews.
+Structured canonical JSON outputs and `json_pointer` container slices are serialized per RFC 8785 (JSON Canonicalization Scheme) using UTF-8 bytes so digests remain strictly invariant to map key ordering and numeric representation.
+Citena-owned emitted reports (`provenance.yaml` and `drift-report.yaml`) are emitted as deterministic, key-sorted, block-style UTF-8 YAML 1.2 with a trailing `\n` via `citena.yaml/emit-string` for readable git diffs and pull-request reviews.
 
 ## Border selectors and whole-file anchoring
 
@@ -304,7 +304,7 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 ### Inspection, pinning, ambiguity diagnostics, and deterministic auto-borders
 
 - **Inspection (`--list-containers`, `--preview`):** lists addressable Markdown AST containers (`address`, byte offsets, `text` and `rendered_text` previews), matched `html_element` occurrences with per-selector `exclude` match counts and stripped `rendered_text` kernels, or projected `local_cli` `output_scope` slices alongside `file_sha256`, optional `container_exact_sha256`/`container_norm_sha256`, and `snapshot_sha256`.
-- **Pinning:** verifies unambiguous resolution across Markdown AST containers, raw HTML `html_element` + `exclude` containers, `local_cli` `output_scope` projections, whole-file anchors, and `mode: absence` citations (synthesizing a whole-container or whole-file exact span when `mode: absence` omits both `--exact`/`--start`/`--end` and `output_scope`), computes deterministic `hashes` plus `snapshot_sha256`, validates the emitted map against `:citena/Citation`, and round-trip verifies `:fresh` (`:unchanged`) via `citena.drift/evaluate-citation` before returning success.
+- **Pinning:** verifies unambiguous resolution across Markdown AST containers, raw HTML `html_element` + `exclude` containers, `local_cli` `output_scope` projections, whole-file anchors, and `mode: absence` citations (deriving a whole-container or whole-file exact span when `mode: absence` omits both `--exact`/`--start`/`--end` and `output_scope`), computes deterministic `hashes` plus `snapshot_sha256`, validates the emitted map against `:citena/Citation`, and round-trip verifies `:fresh` (`:unchanged`) via `citena.drift/evaluate-citation` before returning success.
 - **Ambiguity diagnostics:** repeated spans without `--occurrence` fail closed (`:anchor/ambiguous-span`, exit `1`) with candidate diagnostics listing each match's 1-based `occurrence`, offsets, and surrogate-safe surrounding `prefix`/`suffix` context.
 - **Opt-in deterministic auto-borders (`--occurrence N --auto-borders`):** expands minimal Unicode code-point-safe `prefix`/`suffix` borders symmetrically outward around occurrence `N` (never splitting UTF-16 surrogate pairs) until the span resolves uniquely without `:occurrence`, failing closed if `--occurrence` is omitted (`:pin/invalid-auto-borders`, exit `2`) or if no unique border distinguishes the occurrence within the step cap (`:pin/auto-borders-ambiguous`, exit `1`).
 - **Source resolution and `--source-id` contract:** `--source ID=DIR --source-id ID --path RELPATH` enforces `citena.shell.sources` containment and `--allow-store-root`, while `--file PATH` enforces `limits.max_file_bytes` and strict UTF-8; `--file` allows omitting `--source-id` only with `--list-containers` or `--preview` and fails closed with exit `2` when emitting a citation without `--source-id`.
@@ -313,12 +313,12 @@ Both `html_element.selector` and every entry in optional `html_element.exclude` 
 
 ## Offline JSON Schema composition and bundling
 
-`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 14 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 13 standalone manifest, configuration, and report schemas (`citations`, `config`, `drift-report`, `ir`, `ledger`, `policy`, `provenance`, `routes`, `snapshot-check`, `sources`, `synth-lock`, `verify-report`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
+`citena schema export` (published purely in Nix as `packages.<system>.schemas`) emits 13 offline Draft 2020-12 JSON Schemas with sorted keys, `#/$defs/` local pointers, and zero remote HTTP/HTTPS `$id` or `$ref` URIs: the 12 standalone manifest, configuration, and report schemas (`citations`, `config`, `drift-report`, `ir`, `ledger`, `policy`, `provenance`, `routes`, `snapshot-check`, `sources`, `verify-report`, `watch`) plus `defs.schema.json` (`$id: urn:citena:schema:defs`), which catalogs every reusable `citena.*` definition.
 
 Downstream consumer Draft 2020-12 schemas reference reusable definitions via canonical offline URNs:
 
-- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 13 manifest, configuration, or report schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
-- `urn:citena:schema:<name>` (for the 13 standalone schemas) referring to that schema's root type.
+- `urn:citena:schema:<name>#/$defs/<Def>` where `<name>` is `defs` or one of the 12 manifest, configuration, or report schema names and `<Def>` is defined in that schema (for example, `urn:citena:schema:defs#/$defs/citena.Citation`, `urn:citena:schema:defs#/$defs/citena.Reasons`, `urn:citena:schema:defs#/$defs/citena.ReleaseRange`, or `urn:citena:schema:ledger#/$defs/citena.ObservationEntry`).
+- `urn:citena:schema:<name>` (for the 12 standalone schemas) referring to that schema's root type.
 
 `citena schema bundle --input <file> [--out <file>] [--check] [--open-allof]` resolves all `urn:citena:schema:` references and their transitive `citena.*` `$defs` dependencies offline into a single self-contained, sorted-key Draft 2020-12 JSON Schema containing only local `#/$defs/citena.*` pointers and zero `/nix/store`, host filesystem, or remote HTTP/HTTPS `$id`/`$ref` URIs.
 Unknown URNs, remote HTTP/HTTPS or filesystem `$id`/`$ref` URIs, legacy Draft-07 `definitions`, unsupported `$schema` dialects, and consumer `$defs` name collisions fail closed with structured `:schema/*` errors (exit `2`).
@@ -352,14 +352,14 @@ Passing `--open-allof` (`:closure-mode :unevaluated-properties`) allows consumer
 
 ## Privacy redaction policy
 
-Witnesses of kind `local_file`, or marked `private: true`, `copyrighted: true`, or `visibility: private|copyrighted`, are redacted across `provenance.yaml`, `rationale.md`, `pairs`, `drift` diffs, `verify` JSON/YAML, `recover` proposals, `blast-radius`, and `synth.lock.yaml` unless `--show-private` / `:show-private true` is explicitly passed.
+Witnesses of kind `local_file`, or marked `private: true`, `copyrighted: true`, or `visibility: private|copyrighted`, are redacted across `provenance.yaml`, `rationale.md`, `pairs`, `drift` diffs, `verify` JSON/YAML, `recover` proposals, and `blast-radius` unless `--show-private` / `:show-private true` is explicitly passed.
 Structured path fields are replaced with `[redacted-local-file]` on `local_file` witnesses and on private/copyrighted `web_doc` and `local_cli` snapshot entries (including unanchored and `snapshot_mismatch` drift items), excerpt fields are replaced with `[redacted-excerpt]` (both configurable via `resources/citena/defaults.yaml`), and free-text fields (`notes`, `text`, `option`, `title`, `description`, `message`, `claim`) are scrubbed of collected private paths.
 
 ## CLI subcommands and exit-code contract
 
 Supported subcommands:
 
-- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict | --no-strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (emits a closed `:citena/VerifyReport` conforming to `verify-report.schema.json` with `schema_version`, `passed`, `strict`, `drift_skipped`, `exit_code`, `snake_case` `failures[]` plus qualified policy codes, `policy_findings`, `unused_witnesses`, `drift`, `synth` with `fresh`, and `ledgers` with per-entry `expired`; defaults to `drift.strict: true` from `resources/citena/defaults.yaml`)
+- `citena verify [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--strict | --no-strict] [--graph-only] [--public-only] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (emits a closed `:citena/VerifyReport` conforming to `verify-report.schema.json` with `schema_version`, `passed`, `strict`, `drift_skipped`, `exit_code`, `snake_case` `failures[]` plus qualified policy codes, `policy_findings`, `unused_witnesses`, `drift`, and `ledgers` with per-entry `expired`; defaults to `drift.strict: true` from `resources/citena/defaults.yaml`)
 - `citena build [--out DIR] [--source ID=PATH]... [--as-of ISO] [--target-release VER] [--show-private] [--format human|json|yaml] [--check]`
 - `citena drift [--source ID=PATH]... [--strict | --no-strict] [--full-audit] [--show-suppressed] [--no-suppress] [--show-private] [--format human|json|yaml]` (defaults to `drift.strict: true` from `resources/citena/defaults.yaml`)
 - `citena recover [--source ID=PATH]... [--show-private] [--format human|json|yaml]`
@@ -369,7 +369,6 @@ Supported subcommands:
 - `citena snapshot fetch --source-id ID [--project DIR] [--config FILE] [--user-config FILE] [--capture-cmd PROV=CMD]... [--env-allow VAR]... [--show-private] [--format human|json|yaml]`
 - `citena snapshot refresh [--source-id ID] [--force] [--kernel-only] [--project DIR] [--config FILE] [--user-config FILE] [--capture-cmd PROV=CMD]... [--env-allow VAR]... [--show-private] [--format human|json|yaml]`
 - `citena route <url> [--project DIR] [--config FILE] [--user-config FILE] [--show-private] [--format human|json|yaml]`
-- `citena synth [--check | --write] [--node ID]... [--format human|json|yaml] [--cmd ARGV...]`
 - `citena pairs [--source ID=PATH]... [--show-private] [--format human|json|yaml]`
 - `citena provenance [--query report|clusters|frontier|blast-radius] [--target ID] [--show-private] [--format human|json|yaml]`
 - `citena schema export [--out DIR]`
@@ -377,13 +376,11 @@ Supported subcommands:
 
 `drift.strict` defaults to `true` in `resources/citena/defaults.yaml` and is read dynamically by `citena.api`, `citena.drift`, and `citena.cli` (pass `--no-strict` or set `drift.strict: false` in `citena.yaml` to disable strict escalation).
 
-| Exit code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`       | Fresh (including `outer_churn_suppressed`), `ambient_update`, `unanchored` (by default, even under strict mode), unambiguous `pin` or inspection, `snapshot check` with `should_update: false`, `schema bundle --check` match, or non-strict (`--no-strict` / `drift.strict: false`) `context_drift`, `:watch` gap, or `inconclusive` ledger row                                                                                                                                                                                                                                                      |
-| `1`       | `quote_drift` (including `snapshot_mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient_update`), `snapshot check` with `should_update: true`, actionable `pin` match failures (`missing_container`, `ambiguous_container`, `missing_span`, `ambiguous_span`, `border_mismatch`, `auto-borders-ambiguous`), stale/missing/corrupt `synth.lock.yaml`, broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or strict-mode (default) `context_drift`, `:watch` gap, `unused_witnesses`, or `inconclusive` ledger row |
-| `2`       | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, path/symlink containment violation, or external synthesizer execution failure                                                                                                                                                                                                                                            |
-
-External synthesis executes strictly via `ProcessBuilder` argv vectors sourced from CLI `--cmd` or user-level config (never from untrusted project manifests), scrubs the environment to an explicit allowlist, and enforces `synthesis.timeout_seconds` and `synthesis.max_stdout_bytes` from `resources/citena/defaults.yaml`.
+| Exit code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`       | Fresh (including `outer_churn_suppressed`), `ambient_update`, `unanchored` (by default, even under strict mode), unambiguous `pin` or inspection, `snapshot check` with `should_update: false`, `schema bundle --check` match, or non-strict (`--no-strict` / `drift.strict: false`) `context_drift`, `:watch` gap, or `inconclusive` ledger row                                                                                                                                                                                                             |
+| `1`       | `quote_drift` (including `snapshot_mismatch`), opted-in `drift.fail_on` status (such as `unanchored` or `ambient_update`), `snapshot check` with `should_update: true`, actionable `pin` match failures (`missing_container`, `ambiguous_container`, `missing_span`, `ambiguous_span`, `border_mismatch`, `auto-borders-ambiguous`), broken graph or cycle, `changed` or expired ledger entry, `build --check` or `schema bundle --check` mismatch, or strict-mode (default) `context_drift`, `:watch` gap, `unused_witnesses`, or `inconclusive` ledger row |
+| `2`       | CLI usage error, invalid CSS selector or match mode, YAML/JSON schema validation failure, `snapshot check` error (unknown `source_id`, missing/oversized `--candidate`, invalid UTF-8, or containment escape), unresolved schema bundle URN or `$defs` collision, I/O error, or path/symlink containment violation                                                                                                                                                                                                                                           |
 
 ## Content parser protocol and format dispatch
 
@@ -406,29 +403,13 @@ The immutable format-indexed registry maps container kinds to built-in backends 
 Key reordering or whitespace changes outside the pointed JSON subtree classify as `ambient_update` (exit `0`), whereas edits inside the pointed JCS subtree classify as `context_drift` or `quote_drift`.
 Cryptographic hashing (`citena.hash`) and `citena.drift/classification-table` remain strictly outside the parser seam.
 
-## External parser worker NDJSON protocol (v1)
-
-`citena.shell.parser-worker` implements `citena.parser/ContentParser` and `java.io.Closeable` over a persistent stdio newline-delimited JSON (NDJSON) child process (`protocol_version: 1`) so one worker process per configured format serves an entire `citena` run with zero per-citation fork overhead.
-
-- **Trust boundary:** Worker `argv` commands are resolved strictly from Nix wrappers, CLI `--parser-worker <format>=<argv>`, or user-owned `$XDG_CONFIG_HOME/citena/config.yaml` (`parser_workers:`).
-  Project manifests (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`) must never declare worker commands and fail closed with `:parser/untrusted-command`.
-- **Isolation:** Workers launch strictly via `ProcessBuilder` `argv` vectors with scrubbed environments (`default-env-allowlist`), receive Base64-encoded UTF-8 document bytes over stdin (never host file paths), and enforce `parser_worker.timeout_seconds` and `parser_worker.max_frame_bytes` via bounded byte-stream line reading and full process-tree teardown on close, crash, EOF, timeout, or frame overflow.
-- **Operations:**
-  - `hello`: `{"protocol_version":1,"id":N,"op":"hello"}` → `{"protocol_version":1,"id":N,"ok":true,"formats":["markdown"],"worker":"..."}`.
-  - `list_containers`: sends `format`, `payload_base64`, and `limits` → returns `containers` array with `kind`, `address`, `byte_start`, `byte_end`, `raw_bytes_base64`, `rendered_text`, and `normalization_mode`.
-  - `extract_container`: sends `format`, `payload_base64`, `selector`, and `limits` → returns `container` or `{"ok":false,"error":{"code":"anchor/...","message":"...","path":[...]}}`.
-  - `render_plain_text`: sends `format`, `payload_base64`, optional `selector`, and `limits` → returns `rendered_text`.
-  - `shutdown`: `{"protocol_version":1,"id":N,"op":"shutdown"}` → `{"protocol_version":1,"id":N,"ok":true}` before clean worker exit.
-
-`verify-pulldown-cmark-parity --serve-ndjson` (built from `tools/pulldown-cmark-parity/src/`) implements protocol v1 for `:markdown` over Rust `pulldown-cmark` and passes 100% of `spec/fixtures/markdown/` byte-for-byte against `commonmark-java`.
-
 ## Authoring frontend ingestion seam
 
 `citena.frontend/Frontend` defines a pure, side-effect-free ingestion protocol lowering in-memory project file maps `{relative-path utf8-string-or-bytes}` into canonical `citena` inputs `{:works :sources :witnesses :citations :ir :ledgers :watch}` (all keys optional):
 
 - `(frontend-id frontend)` returns the canonical keyword identifier (built-in `:yaml-tree` for Hybrid B `document.yaml` plus manifests, and `:manifests` for standalone `sources.yaml` + `citations.yaml`).
 - `(lower-project frontend raw-files opts)` lowers authoring trees in memory and returns structured `citena.result` errors with source file paths on malformed inputs.
-- `citena.api/load-project` accepts `:raw-files`, `:frontend`, and `:frontends` (and CLI exposes AOT-safe `--frontend <id>`), keeping `synth.lock.yaml` and `:defaults` outside `Frontend/lower-project` and enforcing `citena.schema`, `citena.graph`, `citena.drift`, and `citena.privacy` unconditionally on all lowered outputs.
+- `citena.api/load-project` accepts `:raw-files`, `:frontend`, and `:frontends` (and CLI exposes AOT-safe `--frontend <id>`), keeping `:defaults` outside `Frontend/lower-project` and enforcing `citena.schema`, `citena.graph`, `citena.drift`, and `citena.privacy` unconditionally on all lowered outputs.
 - Any two frontends lowering to identical canonical IR and citations produce byte-identical drift reports, provenance YAML, and composed outputs.
 
 ## Canonical source providers and execution attestation
@@ -461,7 +442,7 @@ Routes are keyed by `route_id`, tagged with their origin `:layer` (`project`, `u
 
 ## Verification Policy Checks and Audit Gates
 
-`citena.policy/evaluate-policies` runs strictly as a read-only post-verification stage inside `citena.api/verify` after closed schema validation, graph cycle checks, 4-state + `:unanchored` drift evaluation, synthesis lock verification, and observation ledger evaluation.
+`citena.policy/evaluate-policies` runs strictly as a read-only post-verification stage inside `citena.api/verify` after closed schema validation, graph cycle checks, 4-state + `:unanchored` drift evaluation, and observation ledger evaluation.
 Declarative `policy:` configuration in `resources/citena/defaults.yaml` and project `citena.yaml` compiles into three built-in checks executed alongside caller-supplied `:policy-checks` functions `(fn [graph drift-report ledger-report opts] -> [{:code :severity :message :path}])`:
 
 - `require_public` (unified with CLI `--public-only`): emits `:policy/non-public-witness` (`:error`) for `local_file`, `private: true`, `copyrighted: true`, or non-`public` `:visibility` witnesses.
@@ -491,7 +472,6 @@ Repositories store human-authored Citena manifests and vendored offline snapshot
 - `citena/document.yaml` (or `citena/ir.yaml`): Hybrid B document tree or canonical IR.
 - `citena/watch.yaml`: optional watch globs and ignore rules.
 - `citena/ledger.yaml` and `citena/ledgers/*.yaml`: optional observation ledgers.
-- `citena/synth.lock.yaml`: deterministic machine-generated synthesis lockfile.
 - `citena/snapshots/`: local vendored snapshot store (`citena/snapshots/<source_id>/<rel_path>`).
 
 When `--project` is omitted on CLI commands, `citena` discovers `./citena/` automatically whenever that directory contains `.yaml` manifests, falls back to `.` only when `.yaml` manifests exist directly in the current working directory, and fails closed with `:fs/project-not-found` (CLI exit `2`) when neither contains manifests.

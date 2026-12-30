@@ -1,13 +1,12 @@
 (ns citena.cli.common
-  "Shared CLI option specifications, exit-code mapping, project/config loading,
-  and parser-worker lifecycle helpers backing `citena.cli`."
+  "Shared CLI option specifications, exit-code mapping, and project/config
+  loading helpers backing `citena.cli`."
   (:require
    [babashka.fs :as bfs]
    [citena.cli.format :as cli-fmt]
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
-   [citena.shell.parser-worker :as parser-worker]
    [citena.shell.proc :as proc]
    [clojure.string :as string]
    [medley.core :as medley]))
@@ -16,25 +15,15 @@
 (def exit-check-failed 1)
 (def exit-usage-or-io 2)
 
-(defn- corrupt-synth-lock-error?
-  [err]
-  (let [path (:path err)
-        code (:code err)]
-    (and (= :synth-lock (first path))
-         (or (= :schema/invalid code)
-             (= "yaml" (when (keyword? code) (namespace code)))))))
-
 (defn exit-code-for-error
-  "Maps a structured `citena.result` error map to CLI exit code `1` (graph,
-  policy gate, or corrupt `synth.lock.yaml`) or `2` (usage, schema, I/O, or
-  containment)."
+  "Maps a structured `citena.result` error map to CLI exit code `1` (graph or
+  policy gate) or `2` (usage, schema, I/O, or containment)."
   [err]
   (let [code (:code err)
         ns-part (when (keyword? code) (namespace code))]
     (cond
       (= "graph" ns-part) exit-check-failed
       (= "policy" ns-part) exit-check-failed
-      (corrupt-synth-lock-error? err) exit-check-failed
       :else exit-usage-or-io)))
 
 (defn exit-code-for-errors
@@ -140,8 +129,7 @@
 
 (def source-mount-spec
   {:source {:ref "<ID=PATH>" :coerce [:string] :desc "Read-only source directory mapping (repeatable)"}
-   :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}
-   :parser-worker {:ref "<FMT=CMD>" :coerce [:string] :desc "External NDJSON parser worker command (repeatable)"}})
+   :allow-store-root {:ref "<path>" :coerce [:string] :desc "Declared read-only /nix/store symlink root (repeatable)"}})
 
 (def capture-plugin-spec
   {:capture-cmd {:ref "<PROV=CMD>" :coerce [:string] :desc "Allowlisted out-of-band capture plugin command (repeatable)"}
@@ -176,7 +164,6 @@
 (def common-spec
   (merge project-base-spec
          {:ledger {:ref "<file>" :coerce [] :desc "Observation ledger path (repeatable)"}
-          :lock {:ref "<file>" :desc "Override synth.lock.yaml path"}
           :watch {:ref "<file>" :desc "Override watch.yaml path"}}))
 
 (def ledger-eval-spec
@@ -237,32 +224,6 @@
     (assoc api-opts :show-private (boolean (:show-private cli-opts)))
     api-opts))
 
-(defn with-cli-parsers
-  [cli-opts project-defaults f]
-  (let [user-specs (or (parser-worker/load-user-parser-workers) {})
-        cli-specs-res (result/collect
-                       (map parser-worker/parse-cli-worker-spec
-                            (or (:parser-worker cli-opts) [])))]
-    (if (result/err? cli-specs-res)
-      cli-specs-res
-      (let [merged-specs (merge user-specs (into {} (:value cli-specs-res)))]
-        (if (empty? merged-specs)
-          (f nil)
-          (let [cfg-res (defaults/resolve-config project-defaults)
-                pw-cfg (when (result/ok? cfg-res) (:parser_worker (:value cfg-res)))
-                workers-res (parser-worker/open-workers
-                             merged-specs
-                             (medley/assoc-some {}
-                                                :timeout-seconds (:timeout_seconds pw-cfg)
-                                                :max-frame-bytes (:max_frame_bytes pw-cfg)))]
-            (if (result/err? workers-res)
-              workers-res
-              (let [workers (:value workers-res)]
-                (try
-                  (f workers)
-                  (finally
-                    (parser-worker/close-workers! workers)))))))))))
-
 (defn load-project-for-cli
   "Routes CLI project, source-mount, and snapshot loading exclusively through
   `citena.shell.fs/load-project-dir` so `:sources-map` and `watch.yaml`
@@ -276,7 +237,6 @@
                        :citations (:citations opts)
                        :document (:document opts)
                        :ledgers (:ledger opts)
-                       :lock (:lock opts)
                        :watch (:watch opts)
                        :source (:source opts)
                        :allow-store-root (:allow-store-root opts)

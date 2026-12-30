@@ -120,7 +120,6 @@
   "Renders a human-readable `verify` report."
   [v show-suppressed?]
   (let [d-sum (get-in v [:drift :summary])
-        s-sum (get-in v [:synth :summary])
         suppressed-items (when (and show-suppressed? (not (:drift_skipped v)))
                            (filterv :outer_churn_suppressed (get-in v [:drift :results])))
         unused (:unused_witnesses v)
@@ -131,8 +130,6 @@
            (str "drift: skipped watch-gaps=" (:watch_gaps d-sum 0) "\n")
            (str (format-drift-summary-line d-sum false)
                 (string/join "" (map #(format-drift-item-line % false) suppressed-items))))
-         "synth: total=" (:total s-sum 0)
-         " fresh=" (:fresh s-sum 0) "\n"
          "ledgers: " (count (:ledgers v))
          (when (seq unused)
            (str "\nwarnings: " (count unused) " unused witness(es): "
@@ -170,21 +167,6 @@
               (str "  - " (:source_id p)
                    (when-let [cid (:citation_id p)] (str " (" cid ")"))
                    ": " (count (:candidates p)) " candidate(s)\n")))))))
-
-(defn human-synth-plan
-  "Renders a human-readable `synth` plan summary."
-  [plan]
-  (if (:up_to_date? plan)
-    "synth: up to date\n"
-    (str "synth: " (count (:items plan)) " stale/missing/corrupt node(s)\n"
-         (string/join "" (for [it (:items plan)]
-                           (str "  - " (:node_id it) ": " (name (:status it)) "\n"))))))
-
-(defn human-synth-write
-  "Renders a human-readable `synth --write` summary."
-  [val]
-  (str "synth: updated " (count (:updated_ids val))
-       ", reused " (count (:reused_ids val)) "\n"))
 
 (defn human-build-write
   "Renders a human-readable `build` write summary."

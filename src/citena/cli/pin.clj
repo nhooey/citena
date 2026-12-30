@@ -357,37 +357,34 @@
                                                             :source-id source-id
                                                             :base-profiles base-profiles
                                                             :max-ignore-span-chars max-ignore-span-chars)]]
-         (cli-common/with-cli-parsers opts nil
-           (fn [workers]
-             (let [eff-policy-opts (medley/assoc-some policy-opts :parsers workers)]
-               (if inspect-only?
-                 (result/let-ok [insp-val (api/inspect-source
-                                           bytes
-                                           (merge eff-policy-opts
-                                                  (medley/assoc-some
-                                                   {:list-containers? (boolean (:list-containers opts))
-                                                    :preview? (boolean (:preview opts))}
-                                                   :output_scope output-scope
-                                                   :container container
-                                                   :match_mode (some-> (:match-mode opts) keyword))))]
-                   (case fmt
-                     "json" (result/ok (cli-fmt/format-json (medley/assoc-some insp-val :capture capture)))
-                     "human" (result/ok (cli-fmt/human-pin-inspect insp-val))
-                     (yaml/emit-string insp-val)))
-                 (result/let-ok [pin-val (api/pin
-                                          bytes
-                                          (medley/assoc-some {:source_id source-id
-                                                              :mode (keyword (:mode opts))
-                                                              :auto-borders (boolean (:auto-borders opts))}
-                                                             :path path
-                                                             :output_scope output-scope
-                                                             :container container
-                                                             :span (build-pin-span opts))
-                                          eff-policy-opts)]
-                   (if (= "json" fmt)
-                     (result/ok (cli-fmt/format-json (medley/assoc-some pin-val :capture capture)))
-                     (result/map-ok (yaml/emit-string (:citation pin-val))
-                                    #(if (= "human" fmt) (cli-fmt/human-pin-result pin-val %) %)))))))))
+         (if inspect-only?
+           (result/let-ok [insp-val (api/inspect-source
+                                     bytes
+                                     (merge policy-opts
+                                            (medley/assoc-some
+                                             {:list-containers? (boolean (:list-containers opts))
+                                              :preview? (boolean (:preview opts))}
+                                             :output_scope output-scope
+                                             :container container
+                                             :match_mode (some-> (:match-mode opts) keyword))))]
+             (case fmt
+               "json" (result/ok (cli-fmt/format-json (medley/assoc-some insp-val :capture capture)))
+               "human" (result/ok (cli-fmt/human-pin-inspect insp-val))
+               (yaml/emit-string insp-val)))
+           (result/let-ok [pin-val (api/pin
+                                    bytes
+                                    (medley/assoc-some {:source_id source-id
+                                                        :mode (keyword (:mode opts))
+                                                        :auto-borders (boolean (:auto-borders opts))}
+                                                       :path path
+                                                       :output_scope output-scope
+                                                       :container container
+                                                       :span (build-pin-span opts))
+                                    policy-opts)]
+             (if (= "json" fmt)
+               (result/ok (cli-fmt/format-json (medley/assoc-some pin-val :capture capture)))
+               (result/map-ok (yaml/emit-string (:citation pin-val))
+                              #(if (= "human" fmt) (cli-fmt/human-pin-result pin-val %) %))))))
        (fn [out-str]
          {:exit cli-common/exit-ok :out out-str :err ""})
        pin-error-response))))

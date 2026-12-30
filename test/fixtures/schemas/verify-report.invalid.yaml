@@ -31,16 +31,4 @@ drift:
     full_span_evaluations: 0
   results: []
   watch_gaps: []
-synth:
-  fresh?: true
-  results: []
-  outputs: {}
-  summary:
-    total: 0
-    fresh: 0
-    stale_inputs: 0
-    stale_prompt: 0
-    stale_config: 0
-    missing_lock: 0
-    corrupt_output: 0
 ledgers: []

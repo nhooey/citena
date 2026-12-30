@@ -97,14 +97,6 @@
            [:ledgers idx])))
       raw-entries))))
 
-(defn load-synth-lock
-  "Validates `:citena/SynthLock` from `:synth-lock` on `raw-project`."
-  [raw-project]
-  (validate-schema-artifact raw-project
-                            {:map-key :synth-lock
-                             :schema-key :citena/SynthLock
-                             :path [:synth-lock]}))
-
 (defn- validate-watch-globs
   [entries]
   (let [errs (into []

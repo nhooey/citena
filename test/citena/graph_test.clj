@@ -118,11 +118,7 @@
                             :citations [{:source_id "src-git"
                                          :mode :diverge}
                                         {:source_id "src-alt"
-                                         :mode :cite}]}}
-   :synthesis_locks {"lock-main" {:node_ids ["node-grandchild"]
-                                  :outputs ["output.md"]}
-                     "lock-unrelated" {:node_ids ["node-original"]
-                                       :outputs ["OTHER.md"]}}})
+                                         :mode :cite}]}}})
 
 (deftest validate-graph-valid-and-standalone-witness-test
   (let [res (graph/validate-graph (sample-graph))]
@@ -298,12 +294,6 @@
     (is (result/err? res))
     (is (= :graph/duplicate-witness-id (-> res :errors first :code)))))
 
-(deftest validate-graph-locks-shape-test
-  (let [res (graph/validate-graph {:synthesis_locks ["not-a-map"]})
-        codes (set (map :code (:errors res)))]
-    (is (result/err? res))
-    (is (contains? codes :graph/invalid-synthesis-locks))))
-
 (deftest author-clusters-query-test
   (let [clusters (graph/author-clusters (sample-graph))
         work-ids (mapv :work_id (:works clusters))
@@ -349,10 +339,9 @@
         by-path (graph/blast-radius (sample-graph) "/private/notes/internal.md")
         by-path-priv (graph/blast-radius (sample-graph) "/private/notes/internal.md" {:show-private true})
         by-alt-witness (graph/blast-radius (sample-graph) "w-alt")]
-    (testing "traces reverse transitive impact from work to nodes, dispositions, and locks"
+    (testing "traces reverse transitive impact from work to nodes and dispositions"
       (is (= :work (:target_kind by-work)))
       (is (= ["node-child" "node-grandchild" "node-rejected" "node-root"] (:nodes by-work)))
-      (is (= ["lock-main"] (:synthesis_locks by-work)))
       (is (= [{:node_id "node-child" :disposition :included}
               {:node_id "node-grandchild" :disposition :omitted}
               {:node_id "node-rejected" :disposition :rejected}
@@ -383,9 +372,7 @@
                                       :rejected_alternatives [{:option "Old"
                                                                :reasons [{:audience :maintainer :text "no"}]
                                                                :witness_ids ["w-priv"]}]}
-                                "n2" {:citations [{:source_id "s-sib" :mode :cite}]}}
-                        :synthesis_locks {"lock-path" {:paths ["/private/claim-override.md"]}
-                                          "lock-nil" {:paths [nil]}}}
+                                "n2" {:citations [{:source_id "s-sib" :mode :cite}]}}}
             by-claim-path (graph/blast-radius override-g "/private/claim-override.md")
             by-claim-priv (graph/blast-radius override-g "/private/claim-override.md" {:show-private true})
             by-src-path (graph/blast-radius override-g "/private/src-override.md")
@@ -397,15 +384,13 @@
         (is (= ["w-priv"] (:witnesses by-claim-path)))
         (is (= ["n1" "n2"] (:nodes by-claim-path)))
         (is (= [{:node_id "n1" :index 0 :option "Old"}] (:rejected_alternatives by-claim-path)))
-        (is (= ["lock-path"] (:synthesis_locks by-claim-path)))
         (is (= "/private/claim-override.md" (:target by-claim-priv)))
         (is (= path-placeholder (:target by-src-path)))
         (is (= ["w-priv"] (:witnesses by-src-path)))
         (is (= [{:node_id "n1" :index 0 :option "Old"}] (:rejected_alternatives by-src-path)))
         (is (= ["w-priv"] (:witnesses by-src-id)))
         (is (= ["s-priv" "s-sib"] (:sources by-src-id)))
-        (is (= :unknown (:target_kind by-nil)))
-        (is (= [] (:synthesis_locks by-nil)))))))
+        (is (= :unknown (:target_kind by-nil)))))))
 
 (deftest claim-source-pairs-redaction-and-determinism-test
   (let [redacted (graph/claim-source-pairs (sample-graph))

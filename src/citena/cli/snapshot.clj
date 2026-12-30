@@ -113,22 +113,19 @@
                                   (map capture-cmd/parse-cli-capture-cmd-spec
                                        (or (:capture-cmd opts) [])))
                    cli-stores (cli-common/parse-cli-stores opts)]
-     (cli-common/with-cli-parsers opts (:defaults raw-project)
-       (fn [workers]
-         (capture-cmd/fetch-source!
-          sid
-          source-entry
-          snaps-root
-          (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
-                              :env-allowlist (vec (or (:env-allow opts) []))
-                              :show-private (boolean (:show-private opts))}
-                             :project-defaults (:defaults raw-project)
-                             :user-routes user-routes
-                             :user-providers user-providers
-                             :user-stores user-stores
-                             :cli-stores (when (seq cli-stores) cli-stores)
-                             :user-config-path user-config-path
-                             :parsers workers)))))
+     (capture-cmd/fetch-source!
+      sid
+      source-entry
+      snaps-root
+      (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
+                          :env-allowlist (vec (or (:env-allow opts) []))
+                          :show-private (boolean (:show-private opts))}
+                         :project-defaults (:defaults raw-project)
+                         :user-routes user-routes
+                         :user-providers user-providers
+                         :user-stores user-stores
+                         :cli-stores (when (seq cli-stores) cli-stores)
+                         :user-config-path user-config-path)))
    (fn [res]
      {:exit cli-common/exit-ok
       :out (cli-fmt/render-formatted fmt res #(cli-fmt/human-snapshot-fetch res))
@@ -161,63 +158,59 @@
                                    (str "Unknown source_id: " requested-sid)
                                    [:source_id])
                        (result/ok nil))]
-     (cli-common/with-cli-parsers opts (:defaults raw-project)
-       (fn [workers]
-         (let [cap-opts (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
-                                            :env-allowlist (vec (or (:env-allow opts) []))
-                                            :show-private (boolean (:show-private opts))}
-                                           :project-defaults (:defaults raw-project)
-                                           :user-routes user-routes
-                                           :user-providers user-providers
-                                           :user-stores user-stores
-                                           :cli-stores (when (seq cli-stores) cli-stores)
-                                           :user-config-path user-config-path
-                                           :parsers workers)
-               force? (boolean (:force opts))
-               kernel-only? (boolean (:kernel-only opts))]
-           (result/map-ok
-            (result/collect
-             (map (fn [sid]
-                    (let [entry (get sources-map sid)]
-                      (result/let-ok [acq (capture-cmd/acquire-source-bytes sid entry cap-opts)
-                                      chk (api/check-snapshot
-                                           project
-                                           (:upstream_bytes acq)
-                                           (-> {:source-id sid
-                                                :kernel-only? kernel-only?
-                                                :source-store source-store}
-                                               (cli-common/assoc-cli-show-private opts)
-                                               (medley/assoc-some :parsers workers)))
-                                      :let [verdict (:verdict chk)
-                                            should-write? (or force? (= :kernel_changed verdict))]
-                                      action (if should-write?
-                                               (result/map-ok
-                                                (fs/write-bytes-atomically! snaps-root {(:path acq) (:bytes acq)})
-                                                #(if (seq (:written %)) :written :unchanged))
-                                               (result/ok :skipped))]
-                        (result/ok (medley/assoc-some
-                                    {:source_id sid
-                                     :provider (:provider acq)
-                                     :path (:path acq)
-                                     :mode (:mode acq)
-                                     :verdict verdict
-                                     :should_update (:should_update chk)
-                                     :action action
-                                     :sha256 (:sha256 acq)
-                                     :changed (not= (:sha256 acq) (:previous_sha256 acq))}
-                                    :previous_sha256 (:previous_sha256 acq)
-                                    :upstream_sha256 (when (= :excerpt (:mode acq))
-                                                       (:upstream_sha256 acq)))))))
-                  target-ids))
-            (fn [items]
-              (let [counts (frequencies (map :action items))]
-                {:schema_version 1
-                 :snapshots_dir snaps-root
-                 :summary {:total (count items)
-                           :written (get counts :written 0)
-                           :unchanged (get counts :unchanged 0)
-                           :skipped (get counts :skipped 0)}
-                 :results (vec items)})))))))
+     (let [cap-opts (medley/assoc-some {:capture-cmds (into {} cli-cap-pairs)
+                                        :env-allowlist (vec (or (:env-allow opts) []))
+                                        :show-private (boolean (:show-private opts))}
+                                       :project-defaults (:defaults raw-project)
+                                       :user-routes user-routes
+                                       :user-providers user-providers
+                                       :user-stores user-stores
+                                       :cli-stores (when (seq cli-stores) cli-stores)
+                                       :user-config-path user-config-path)
+           force? (boolean (:force opts))
+           kernel-only? (boolean (:kernel-only opts))]
+       (result/map-ok
+        (result/collect
+         (map (fn [sid]
+                (let [entry (get sources-map sid)]
+                  (result/let-ok [acq (capture-cmd/acquire-source-bytes sid entry cap-opts)
+                                  chk (api/check-snapshot
+                                       project
+                                       (:upstream_bytes acq)
+                                       (-> {:source-id sid
+                                            :kernel-only? kernel-only?
+                                            :source-store source-store}
+                                           (cli-common/assoc-cli-show-private opts)))
+                                  :let [verdict (:verdict chk)
+                                        should-write? (or force? (= :kernel_changed verdict))]
+                                  action (if should-write?
+                                           (result/map-ok
+                                            (fs/write-bytes-atomically! snaps-root {(:path acq) (:bytes acq)})
+                                            #(if (seq (:written %)) :written :unchanged))
+                                           (result/ok :skipped))]
+                    (result/ok (medley/assoc-some
+                                {:source_id sid
+                                 :provider (:provider acq)
+                                 :path (:path acq)
+                                 :mode (:mode acq)
+                                 :verdict verdict
+                                 :should_update (:should_update chk)
+                                 :action action
+                                 :sha256 (:sha256 acq)
+                                 :changed (not= (:sha256 acq) (:previous_sha256 acq))}
+                                :previous_sha256 (:previous_sha256 acq)
+                                :upstream_sha256 (when (= :excerpt (:mode acq))
+                                                   (:upstream_sha256 acq)))))))
+              target-ids))
+        (fn [items]
+          (let [counts (frequencies (map :action items))]
+            {:schema_version 1
+             :snapshots_dir snaps-root
+             :summary {:total (count items)
+                       :written (get counts :written 0)
+                       :unchanged (get counts :unchanged 0)
+                       :skipped (get counts :skipped 0)}
+             :results (vec items)})))))
    (fn [report]
      {:exit cli-common/exit-ok
       :out (cli-fmt/render-formatted fmt report #(cli-fmt/human-snapshot-refresh report))

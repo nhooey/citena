@@ -1,6 +1,6 @@
 (ns citena.privacy
   "Universal witness-redaction policy applied across provenance, rationale,
-  pairs, drift diffs, verify JSON, and synth lock artifacts.
+  pairs, drift diffs, and verify JSON artifacts.
 
   Default flags and placeholders come from `resources/citena/defaults.yaml`."
   (:require
@@ -247,8 +247,8 @@
 
 (defn redact-provenance
   "Recursively redacts private witnesses, wrappers, diffs, and all descendant
-  maps beneath them across a provenance, rationale, pairs, verify, or synth-lock
-  data structure unless `:show-private true` is set."
+  maps beneath them across a provenance, rationale, pairs, or verify data
+  structure unless `:show-private true` is set."
   ([data]
    (redact-provenance data {}))
   ([data opts]

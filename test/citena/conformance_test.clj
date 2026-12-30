@@ -212,9 +212,6 @@
                   (str label " result[" idx "] outer_churn_suppressed")))
             (when (contains? exp :failed)
               (is (= (:failed exp) (:failed actual)) (str label " result[" idx "] failed"))))))
-      (when-let [sst (:expected_synth_status case-spec)]
-        (is (= (keyword sst) (get-in v [:synth :results 0 :status]))
-            (str label " synth status")))
       (when (contains? case-spec :expected_ledger_expired)
         (is (= (:expected_ledger_expired case-spec) (get-in v [:ledgers 0 :summary :expired]))
             (str label " ledger expired")))
@@ -280,8 +277,7 @@
         "build"
         (let [{:keys [raw-project source-store source-inventory]} (load-fixture-inputs dir case-spec)
               opts (merge {:source-store source-store
-                           :source-inventory source-inventory
-                           :require-synth? true}
+                           :source-inventory source-inventory}
                           (extension-opts (:extensions case-spec)))
               res (api/build raw-project opts)]
           (is (result/ok? res) (str label " build error: " (pr-str (:errors res))))
@@ -648,10 +644,6 @@
                     (assert-eq! (str "CLI verify result[" idx "] failed mismatch in " label)
                                 (:failed exp)
                                 (:failed actual))))))
-            (when (contains? case-spec :expected_synth_status)
-              (assert-eq! (str "CLI verify synth status mismatch in " label)
-                          (:expected_synth_status case-spec)
-                          (get-in parsed [:synth :results 0 :status])))
             (when (contains? case-spec :expected_ledger_expired)
               (assert-eq! (str "CLI verify ledger expired mismatch in " label)
                           (:expected_ledger_expired case-spec)

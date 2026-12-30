@@ -50,29 +50,6 @@
        (sort-by (juxt :from :to))
        vec))
 
-(defn- format-synth-entries
-  [resolved-ctx]
-  (let [raw (or (get-in resolved-ctx [:synth :results])
-                (:synth_results resolved-ctx)
-                (map (fn [sn]
-                       {:node_id (or (:node_id sn) (:id sn))
-                        :status :missing_lock
-                        :model (:model sn)})
-                     (:synth_nodes resolved-ctx)))]
-    (->> raw
-         (map (fn [entry]
-                (medley/assoc-some {:node_id (or (:node_id entry) (:id entry))
-                                    :status (or (:status entry) :missing_lock)}
-                                   :input_hash (:input_hash entry)
-                                   :prompt_hash (:prompt_hash entry)
-                                   :config_hash (:config_hash entry)
-                                   :output_hash (:output_hash entry)
-                                   :model (when (and (string? (:model entry)) (pos? (count (:model entry))))
-                                            (:model entry))
-                                   :redacted (when (true? (:redacted entry)) true))))
-         (sort-by :node_id)
-         vec)))
-
 (defn- format-ledger-entries
   [resolved-ctx]
   (->> (or (:ledgers resolved-ctx) [])
@@ -128,7 +105,6 @@
                  :traces_to (collect-trace-edges records)
                  :author_clusters (graph/author-clusters graph-map redact-opts)
                  :first_party_frontier (graph/first-party-frontier graph-map redact-opts)
-                 :synthesis (format-synth-entries resolved-ctx)
                  :ledgers (format-ledger-entries resolved-ctx)}
          redacted (privacy/redact-provenance report redact-opts)]
      (if show-private

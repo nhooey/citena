@@ -1,6 +1,3 @@
-synthesis:
-  - node_id: summary-1
-    status: bogus-status
 ledgers: []
 first_party_frontier:
   original: []

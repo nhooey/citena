@@ -4,8 +4,8 @@ citations:
     mode: cite
     verification_status: verified
     container:
-      kind: html_element
-      selector: article#limits
+      kind: css
+      value: article#limits
     span:
       exact: Context limit is 200k tokens.
       match_mode: rendered_text

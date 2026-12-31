@@ -80,7 +80,7 @@ nodes:
                                                    {:id (:id claim)
                                                     :kind :prose
                                                     :body (:summary claim)
-                                                    :origin :derived
+                                                    :origin :cited
                                                     :disposition :included
                                                     :verification_status :verified
                                                     :citations (:citations claim)})

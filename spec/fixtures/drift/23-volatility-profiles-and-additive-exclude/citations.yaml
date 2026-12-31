@@ -4,8 +4,8 @@ citations:
   - source_id: web-limits
     mode: cite
     container:
-      kind: html_element
-      selector: article#limits
+      kind: css
+      value: article#limits
       exclude:
         - .currency-toggle
     span:
@@ -19,8 +19,8 @@ citations:
   - source_id: web-limits
     mode: cite
     container:
-      kind: html_element
-      selector: article#limits
+      kind: css
+      value: article#limits
       exclude:
         - .currency-toggle
     span:

@@ -8,8 +8,10 @@ sources:
       rev: 0123456789abcdef
       path: config.toml
     span:
-      start: "mode = "
-      end: "true"
+      startSelector:
+        exact: "mode = "
+      endSelector:
+        exact: "true"
       match_mode: raw_markdown
     hashes:
       file_sha256: sha256:c01b8eaedb46f69f7436b08650523b7f0685e713655c4ee12795ac59e8ed682b

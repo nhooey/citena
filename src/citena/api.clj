@@ -806,7 +806,7 @@
 (defn inspect-source
   "Inspects offline UTF-8 `doc-input` (bytes or string) without filesystem or
   network I/O, listing addressable Markdown AST containers, matched
-  `html_element` occurrences with per-selector `exclude` match counts, or
+  W3C `css` (`CssSelector`) occurrences with per-selector `exclude` match counts, or
   projected `local_cli` `output_scope` slices alongside `file_sha256`,
   optional `container_exact_sha256`/`container_norm_sha256`, and
   `snapshot_sha256` metadata."
@@ -818,7 +818,7 @@
 (defn pin
   "Deterministically pins a single unambiguous citation against offline UTF-8
   `doc-input` (bytes or string) across Markdown AST containers, raw HTML
-  `html_element` + `exclude` containers, `local_cli` `output_scope`
+  W3C `css` (`CssSelector`) + `exclude` containers, `local_cli` `output_scope`
   projections, whole-file anchors, and `mode: absence` citations.
 
   Validates the emitted map against `:citena/Citation` and round-trip verifies

@@ -5,6 +5,7 @@
   (:require
    [citena.defaults :as defaults]
    [citena.graph :as graph]
+   [citena.graph.query :as query]
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -44,10 +45,13 @@
                  (let [from (:id rec)
                        node-targets (:traces_to rec)
                        cit-targets (mapcat :traces_to (:citations rec))]
-                   (map (fn [to] {:from from :to to})
-                        (concat node-targets cit-targets)))))
+                   (keep #(query/normalize-trace-edge from %)
+                         (concat node-targets cit-targets)))))
        distinct
-       (sort-by (juxt :from :to))
+       (sort-by (juxt :from :to
+                      #(some-> (:relation %) name)
+                      #(get-in % [:warrant :kind])
+                      #(get-in % [:warrant :summary])))
        vec))
 
 (defn- format-ledger-entries

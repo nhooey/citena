@@ -32,11 +32,13 @@
 
 (defn- pattern-for-recovery
   [anchor-spec]
-  (let [span (:span anchor-spec)]
+  (let [span (anchor/effective-span anchor-spec)]
     (or (:pinned_quote anchor-spec)
         (:exact span)
-        (when (and (:start span) (:end span))
-          (str (:start span) (:end span))))))
+        (when (and (get-in span [:startSelector :exact])
+                   (get-in span [:endSelector :exact]))
+          (str (get-in span [:startSelector :exact])
+               (get-in span [:endSelector :exact]))))))
 
 (defn- bitap-probe
   [^String pattern]
@@ -98,7 +100,8 @@
         occ (when (> (count hits) 1)
               (some (fn [[i pos]] (when (== pos match-idx) (inc i)))
                     (map-indexed vector hits)))]
-    (medley/assoc-some {:exact candidate-quote
+    (medley/assoc-some {:type "TextQuoteSelector"
+                        :exact candidate-quote
                         :match_mode match-mode}
                        :prefix (when (seq prefix) prefix)
                        :suffix (when (seq suffix) suffix)
@@ -148,7 +151,7 @@
                                  (let [sc (:value s-res)
                                        rendered? (= match-mode :rendered_text)
                                        search-text (if rendered? (:rendered-text sc) (:text sc))
-                                       counts (if (and rendered? (not= :html_element (:kind sc)))
+                                       counts (if (and rendered? (not= :css (:kind sc)))
                                                 (:rendered-ignore-span-counts sc)
                                                 (:ignore-span-counts sc))]
                                    (eval-fn match-mode sc search-text counts))))))
@@ -207,13 +210,14 @@
                                                  container)
                            ignore-spans (:ignore_spans effective-policy)
                            is-html? (anchor/html-container? effective-container)
-                           match-mode (or (:match_mode span)
+                           eff-span (anchor/effective-span {:span span :container effective-container})
+                           match-mode (or (:match_mode eff-span)
                                           (if is-html? :rendered_text :raw_markdown))
                            pattern (pattern-for-recovery anchor-spec)]
                      _ (cond
                          (empty? pattern)
                          (result/err :recovery/missing-pattern
-                                     "Recovery requires a pinned quote, :span.exact, or :span.start/:span.end"
+                                     "Recovery requires a pinned quote, :span.exact, or :span.startSelector/:span.endSelector"
                                      [:span])
 
                          is-html?
@@ -302,11 +306,11 @@
                          (store {:source-id (:source_id overlay)
                                  :path (:path overlay)
                                  :overlay overlay}))
-            span (:span overlay)
+            span (anchor/effective-span overlay)
             has-pattern? (boolean (or (seq (:pinned_text cit))
                                       (seq (:exact span))
-                                      (and (seq (:start span))
-                                           (seq (:end span)))))]
+                                      (and (seq (get-in span [:startSelector :exact]))
+                                           (seq (get-in span [:endSelector :exact])))))]
         (cond
           (nil? raw-source)
           (result/ok (empty-project-proposal cit item overlay :missing_file show-private))

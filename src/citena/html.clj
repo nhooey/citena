@@ -180,7 +180,7 @@
 
   Returns `{:ok true :value {:selector trimmed :evaluator Evaluator}}`."
   ([selector]
-   (validate-css-selector selector [:container :selector]))
+   (validate-css-selector selector [:container :value]))
   ([selector error-path]
    (if-not (and (string? selector) (not (string/blank? selector)))
      (result/err :anchor/invalid-container
@@ -585,18 +585,29 @@
                         :exclude-counts exclude-counts})))))))
 
 (defn validate-container-spec
-  "Validates an `:html_element` container specification map, checking `:kind`,
-  `:selector`, optional `:exclude`, optional `:occurrence`, and optional
-  `:inherit_exclude` against the deterministic standard CSS selector subset."
-  [{:keys [kind selector exclude occurrence inherit_exclude] :as spec}]
+  "Validates a W3C `:css` (`CssSelector`) container specification map, checking
+  `:kind`, optional `:type` (`\"CssSelector\"`), `:value`, optional `:exclude`,
+  optional `:occurrence`, optional `:inherit_exclude`, and optional `:refinedBy`
+  against the deterministic standard CSS selector subset."
+  [{:keys [kind type value exclude occurrence inherit_exclude refinedBy] :as spec}]
   (cond
     (not (map? spec))
     (result/err :anchor/invalid-container "HTML container specification must be a map" [:container])
 
-    (and (some? kind) (not= :html_element kind))
+    (and (some? kind) (not= :css kind))
     (result/err :anchor/unsupported-container
-                (str "Expected :html_element container kind, got " (pr-str kind))
+                (str "Expected :css container kind, got " (pr-str kind))
                 [:container :kind])
+
+    (and (contains? spec :type) (not= "CssSelector" type))
+    (result/err :anchor/invalid-container
+                (str "CssSelector :type must be \"CssSelector\", got " (pr-str type))
+                [:container :type])
+
+    (contains? spec :selector)
+    (result/err :anchor/invalid-container
+                "Legacy :selector key is unsupported; use W3C CssSelector :value"
+                [:container :selector])
 
     (and (some? occurrence) (not (and (integer? occurrence) (pos? occurrence))))
     (result/err :anchor/invalid-container
@@ -615,9 +626,14 @@
                 "HTML container :exclude must be a non-empty vector of CSS selectors"
                 [:container :exclude])
 
+    (and (contains? spec :refinedBy) (some? refinedBy) (not (map? refinedBy)))
+    (result/err :anchor/invalid-container
+                "CssSelector :refinedBy must be a span selector map"
+                [:container :refinedBy])
+
     :else
     (result/bind
-     (validate-css-selector selector [:container :selector])
+     (validate-css-selector value [:container :value])
      (fn [sel-spec]
        (result/map-ok
         (result/collect
@@ -628,24 +644,28 @@
           {:selector-spec sel-spec
            :exclude-specs exclude-specs
            :occurrence occurrence
-           :inherit-exclude inherit_exclude}))))))
+           :inherit-exclude inherit_exclude
+           :refined-by refinedBy}))))))
 
 (defn- canonical-address
-  [selector exclude explicit-occurrence match-count inherit-exclude]
-  (cond-> {:kind :html_element
-           :selector selector}
+  [value exclude explicit-occurrence match-count inherit-exclude refined-by]
+  (cond-> {:kind :css
+           :type "CssSelector"
+           :value value}
     (seq exclude) (assoc :exclude (vec exclude))
     (false? inherit-exclude) (assoc :inherit_exclude false)
     (or (some? explicit-occurrence) (> match-count 1))
-    (assoc :occurrence (or explicit-occurrence 1))))
+    (assoc :occurrence (or explicit-occurrence 1))
+    (some? refined-by) (assoc :refinedBy refined-by)))
 
 (defn- build-container-node
-  [selector exclude resolved-occurrence explicit-occurrence match-count inherit-exclude
-   byte-start byte-end rendered-text exclude-counts]
+  [value exclude resolved-occurrence explicit-occurrence match-count inherit-exclude
+   refined-by byte-start byte-end rendered-text exclude-counts]
   (let [raw-kernel-bytes (.getBytes ^String rendered-text StandardCharsets/UTF_8)]
-    {:kind :html_element
-     :address (canonical-address selector exclude explicit-occurrence match-count inherit-exclude)
-     :selector selector
+    {:kind :css
+     :type "CssSelector"
+     :address (canonical-address value exclude explicit-occurrence match-count inherit-exclude refined-by)
+     :value value
      :exclude (vec (or exclude []))
      :occurrence resolved-occurrence
      :match-count match-count
@@ -658,23 +678,23 @@
 
 (defn- extract-matched-element
   [^Element el sel-str excl-strs resolved-occ explicit-occ total inherit-exclude
-   exclude-specs ^ints byte-table ^bytes raw-bytes]
+   refined-by exclude-specs ^ints byte-table ^bytes raw-bytes]
   (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
     (result/map-ok
      (prune-and-extract el exclude-specs)
      (fn [{:keys [rendered-text exclude-counts]}]
        (build-container-node sel-str excl-strs resolved-occ explicit-occ total
-                             inherit-exclude b-start b-end rendered-text exclude-counts)))))
+                             inherit-exclude refined-by b-start b-end rendered-text exclude-counts)))))
 
 (defn inspect-containers
-  "Parses `doc-input` offline as HTML5, validates `selector` and `exclude`
+  "Parses `doc-input` offline as HTML5, validates `value` and `exclude`
   against the standard CSS subset, and inspects every matched element
   occurrence with per-selector `exclude` match counts and stripped minimal
   `rendered_text` kernels."
   ([doc-input container-spec]
    (inspect-containers doc-input container-spec {}))
   ([doc-input container-spec opts]
-   (result/let-ok [{:keys [selector-spec exclude-specs inherit-exclude]}
+   (result/let-ok [{:keys [selector-spec exclude-specs inherit-exclude refined-by]}
                    (validate-container-spec container-spec)
                    {:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}
                    (parse-html-document doc-input opts)]
@@ -689,14 +709,15 @@
                          occ (inc zero-idx)
                          explicit-occ (when (> total 1) occ)
                          extracted (extract-matched-element el sel-str excl-strs occ explicit-occ
-                                                            total inherit-exclude exclude-specs
+                                                            total inherit-exclude refined-by exclude-specs
                                                             byte-table raw-bytes)]
                      (if (result/ok? extracted)
                        (assoc (:value extracted) :valid? true)
                        (let [[b-start b-end] (element-byte-bounds el byte-table raw-bytes)]
-                         {:kind :html_element
-                          :address (canonical-address sel-str excl-strs explicit-occ total inherit-exclude)
-                          :selector sel-str
+                         {:kind :css
+                          :type "CssSelector"
+                          :address (canonical-address sel-str excl-strs explicit-occ total inherit-exclude refined-by)
+                          :value sel-str
                           :exclude excl-strs
                           :occurrence occ
                           :match-count total
@@ -705,14 +726,14 @@
                           :valid? false
                           :error (first (:errors extracted))}))))
                  (range total))]
-       (result/ok {:selector sel-str
+       (result/ok {:value sel-str
                    :exclude excl-strs
                    :match-count total
                    :occurrences occurrences})))))
 
 (defn- resolve-validated-container-from-doc
   [{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]}
-   {:keys [selector-spec exclude-specs occurrence inherit-exclude]}]
+   {:keys [selector-spec exclude-specs occurrence inherit-exclude refined-by]}]
   (let [^Evaluator sel-eval (:evaluator selector-spec)
         sel-str (:selector selector-spec)
         excl-strs (mapv :selector exclude-specs)
@@ -722,13 +743,13 @@
       (zero? total)
       (result/err :anchor/missing-container
                   (str "HTML selector matched 0 elements: " (pr-str sel-str))
-                  [:container :selector])
+                  [:container :value])
 
       (some? occurrence)
       (if (<= 1 occurrence total)
         (extract-matched-element (.get matches (int (dec occurrence)))
                                  sel-str excl-strs occurrence occurrence total
-                                 inherit-exclude exclude-specs byte-table raw-bytes)
+                                 inherit-exclude refined-by exclude-specs byte-table raw-bytes)
         (result/err :anchor/missing-container
                     (str "HTML container occurrence " occurrence " out of range (found " total ")")
                     [:container :occurrence]))
@@ -757,10 +778,10 @@
       :else
       (extract-matched-element (.get matches 0)
                                sel-str excl-strs 1 nil total
-                               inherit-exclude exclude-specs byte-table raw-bytes))))
+                               inherit-exclude refined-by exclude-specs byte-table raw-bytes))))
 
 (defn resolve-container-from-doc
-  "Resolves a single unambiguous `:html_element` container from an already-parsed
+  "Resolves a single unambiguous `:css` container from an already-parsed
   `parsed-doc` map returned by `parse-document`, cloning matched elements before
   pruning so the parsed DOM remains immutable across repeated lookups."
   [parsed-doc container-spec]
@@ -769,7 +790,7 @@
    #(resolve-validated-container-from-doc parsed-doc %)))
 
 (defn resolve-container
-  "Resolves a single unambiguous `:html_element` container from UTF-8 HTML5
+  "Resolves a single unambiguous `:css` container from UTF-8 HTML5
   `doc-input`, pruning non-content tags, comments, and `exclude` descendants on
   a cloned subtree and returning a canonical container node whose `:raw-bytes`,
   `:text`, and `:rendered-text` all carry the unnormalized stripped minimal

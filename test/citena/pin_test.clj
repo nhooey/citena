@@ -52,17 +52,17 @@
         (is (some #(= :heading_section (:kind %)) (:containers v)))
         (is (some #(= :table (:kind %)) (:containers v))))))
 
-  (testing "lists matched html_element occurrences with per-selector exclude match counts"
+  (testing "lists matched css occurrences with per-selector exclude match counts"
     (let [res (api/inspect-source
                sample-html
                {:list-containers? true
-                :container {:kind :html_element
-                            :selector "article.entry"
+                :container {:kind :css
+                            :value "article.entry"
                             :exclude [".copy-button" ".updated" ".nonexistent"]}})]
       (is (result/ok? res))
       (let [v (:value res)
             occ1 (first (:occurrences v))]
-        (is (= :html_element (:mode v)))
+        (is (= :css (:mode v)))
         (is (= 2 (:match_count v)))
         (is (= 1 (:occurrence occ1)))
         (is (true? (:valid occ1)))
@@ -104,12 +104,12 @@
         (is (= (hash/sha256-string sample-md) snapshot_sha256))
         (is (= :fresh (:status (drift/evaluate-citation citation nil (fn [_] sample-md) {:strict? true})))))))
 
-  (testing "Raw HTML html_element + exclude multi-<p> quote pin"
+  (testing "Raw HTML css + exclude multi-<p> quote pin"
     (let [res (api/pin sample-html
                        {:source_id "src-html"
                         :path "snapshots/page.html"
-                        :container {:kind :html_element
-                                    :selector "article.entry"
+                        :container {:kind :css
+                                    :value "article.entry"
                                     :exclude [".copy-button" ".updated"]
                                     :occurrence 1}
                         :span {:exact "First paragraph of the multi-block quote.\n\nSecond paragraph completes the thought."}})]
@@ -143,9 +143,12 @@
           res (api/pin toml
                        {:source_id "src-toml"
                         :path "config.toml"
-                        :span {:start "[core]" :end "mode = \"strict\"" :match_mode :raw_markdown}})]
+                        :span {:startSelector {:exact "[core]"}
+                               :endSelector {:exact "mode = \"strict\""}
+                               :match_mode :raw_markdown}})]
       (is (result/ok? res))
       (let [cit (:citation (:value res))]
+        (is (= "RangeSelector" (get-in cit [:span :type])))
         (is (not (contains? (:hashes cit) :container_exact_sha256)))
         (is (result/ok? (schema/validate :citena/Citation cit)))
         (is (= :fresh (:status (drift/evaluate-citation cit nil (fn [_] toml) {:strict? true})))))))
@@ -183,8 +186,8 @@
     (let [ok-html (api/pin sample-html
                            {:source_id "src-html"
                             :mode "cite"
-                            :container {:kind "html_element"
-                                        :selector "article.entry"
+                            :container {:kind "css"
+                                        :value "article.entry"
                                         :exclude '(".copy-button" ".updated")
                                         :occurrence 1}
                             :span {:exact "First paragraph of the multi-block quote."
@@ -276,8 +279,8 @@
                       pin-res (api/pin html-doc
                                        {:source_id "src-prop"
                                         :path "snap.html"
-                                        :container {:kind :html_element
-                                                    :selector "article#a"
+                                        :container {:kind :css
+                                                    :value "article#a"
                                                     :exclude [".copy"]}
                                         :span {:exact quote-str}})
                       emitted (when (result/ok? pin-res)
@@ -325,8 +328,8 @@
                                      {:sources-catalog sources-catalog
                                       :source-id "web-spec"
                                       :preview? true
-                                      :container {:kind :html_element
-                                                  :selector "article#spec"
+                                      :container {:kind :css
+                                                  :value "article#spec"
                                                   :exclude [".currency-toggle"]}})]
         (is (result/ok? insp) (pr-str insp))
         (is (= ["nav.toc" ".copy-button" "time.updated" ".currency-toggle"]
@@ -338,8 +341,8 @@
       (let [pin-res (api/pin html-doc
                              {:source_id "web-spec"
                               :path "snapshots/spec.html"
-                              :container {:kind :html_element
-                                          :selector "article#spec"
+                              :container {:kind :css
+                                          :value "article#spec"
                                           :exclude [".currency-toggle"]}
                               :span {:exact "Context limit is 200k tokens."}}
                              {:sources-catalog sources-catalog})]
@@ -421,7 +424,7 @@
       (let [insp (pin/inspect-source html-v1
                                      {:sources-catalog catalog
                                       :source-id "web-inline"
-                                      :container {:kind :html_element :selector "article#limits"}
+                                      :container {:kind :css :value "article#limits"}
                                       :preview? true})]
         (is (result/ok? insp) (pr-str insp))
         (is (= "Context limit is 200k tokens [citena:volatile]." (get-in insp [:value :kernel_text])))
@@ -431,7 +434,7 @@
     (testing "pin emits citation verifying immediately as :fresh and staying quiet across volatile timestamp churn"
       (let [pinned (pin/pin html-v1
                             {:source_id "web-inline"
-                             :container {:kind :html_element :selector "article#limits"}
+                             :container {:kind :css :value "article#limits"}
                              :span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}}
                             {:sources-catalog catalog})]
         (is (result/ok? pinned) (pr-str pinned))
@@ -457,14 +460,14 @@
       (let [rec (recovery/propose-candidates
                  html-drifted
                  {:path "snapshots/limits.html"
-                  :container {:kind :html_element :selector "article#limits"}
+                  :container {:kind :css :value "article#limits"}
                   :span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}}
                  {:profiles (:profiles catalog)
                   :source-entry (get-in catalog [:sources "web-inline"])})
             cand (first (get-in rec [:value :candidates]))
             expected-pin (pin/pin html-drifted
                                   {:source_id "web-inline"
-                                   :container {:kind :html_element :selector "article#limits"}
+                                   :container {:kind :css :value "article#limits"}
                                    :span {:exact "Context limit is 250k tokens" :match_mode :rendered_text}}
                                   {:sources-catalog catalog})]
         (is (result/ok? rec) (pr-str rec))

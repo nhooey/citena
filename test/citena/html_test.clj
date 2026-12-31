@@ -53,13 +53,13 @@
                    "<div data-x=\"a]b:c,d\"><p>Quoted punctuation</p></div>"
                    "</body></html>")]
       (is (= "Escaped ID"
-             (-> (html/resolve-container doc {:kind :html_element :selector "#foo\\:bar"})
+             (-> (html/resolve-container doc {:kind :css :value "#foo\\:bar"})
                  :value :rendered-text)))
       (is (= "Escaped class"
-             (-> (html/resolve-container doc {:kind :html_element :selector ".a\\:b"})
+             (-> (html/resolve-container doc {:kind :css :value ".a\\:b"})
                  :value :rendered-text)))
       (is (= "Quoted punctuation"
-             (-> (html/resolve-container doc {:kind :html_element :selector "div[data-x=\"a]b:c,d\"]"})
+             (-> (html/resolve-container doc {:kind :css :value "div[data-x=\"a]b:c,d\"]"})
                  :value :rendered-text)))))
 
   (testing "rejects jsoup-proprietary, regex, pseudo-element, and malformed selectors"
@@ -140,26 +140,26 @@
                  "</article>"
                  "</body></html>")]
     (testing "zero matches returns :anchor/missing-container"
-      (let [res (html/resolve-container doc {:kind :html_element :selector "section#absent"})]
+      (let [res (html/resolve-container doc {:kind :css :value "section#absent"})]
         (is (result/err? res))
         (is (= :anchor/missing-container (-> res :errors first :code)))))
 
     (testing "multiple matches without occurrence returns :anchor/ambiguous-container with candidates"
-      (let [res (html/resolve-container doc {:kind :html_element :selector "article.card"})]
+      (let [res (html/resolve-container doc {:kind :css :value "article.card"})]
         (is (result/err? res))
         (is (= :anchor/ambiguous-container (-> res :errors first :code)))
         (is (= 2 (count (-> res :errors first :candidates))))))
 
     (testing "out-of-range occurrence returns :anchor/missing-container"
-      (let [res (html/resolve-container doc {:kind :html_element :selector "article.card" :occurrence 3})]
+      (let [res (html/resolve-container doc {:kind :css :value "article.card" :occurrence 3})]
         (is (result/err? res))
         (is (= :anchor/missing-container (-> res :errors first :code)))))
 
     (testing "selects occurrence 2, strips non-content tags, comments, and exclude widgets"
       (let [res (html/resolve-container
                  doc
-                 {:kind :html_element
-                  :selector "article.card"
+                 {:kind :css
+                  :value "article.card"
                   :exclude [".copy-button" "nav.toc" ".missing-widget" "time"]
                   :occurrence 2})]
         (is (result/ok? res))
@@ -175,8 +175,8 @@
     (testing "exclude matching the selected container root fails closed with :anchor/invalid-container"
       (let [res (html/resolve-container
                  doc
-                 {:kind :html_element
-                  :selector "article.card"
+                 {:kind :css
+                  :value "article.card"
                   :exclude ["article.card"]
                   :occurrence 1})]
         (is (result/err? res))
@@ -185,8 +185,8 @@
     (testing "pruning to empty or whitespace-only kernel fails closed with :anchor/invalid-container"
       (let [res (html/resolve-container
                  doc
-                 {:kind :html_element
-                  :selector "article.card"
+                 {:kind :css
+                  :value "article.card"
                   :exclude ["p"]
                   :occurrence 1})]
         (is (result/err? res))
@@ -201,12 +201,12 @@
                               "<p class=\"keep\">Keep me.</p>"
                               "</section>")
             r1 (html/resolve-container sibling-html
-                                       {:kind :html_element
-                                        :selector "section#s"
+                                       {:kind :css
+                                        :value "section#s"
                                         :exclude [".banner" ".banner + div"]})
             r2 (html/resolve-container sibling-html
-                                       {:kind :html_element
-                                        :selector "section#s"
+                                       {:kind :css
+                                        :value "section#s"
                                         :exclude [".banner + div" ".banner"]})]
         (is (result/ok? r1))
         (is (result/ok? r2))
@@ -238,7 +238,7 @@
                "  <blockquote><p>Quoted wisdom.</p></blockquote>"
                "  <pre><code>  fn main() {\n    println!(\"ok\");\n  }\n</code></pre>"
                "</main>")
-          res (html/resolve-container rich-html {:kind :html_element :selector "main#doc"})
+          res (html/resolve-container rich-html {:kind :css :value "main#doc"})
           expected (str "API Reference\n\n"
                         "First bold and linked\nline two.\n\n"
                         "Second inline paragraph.\n\n"
@@ -255,9 +255,9 @@
                         "<tbody><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></tbody>"
                         "<tfoot><tr><td>total</td><td>2</td></tr></tfoot>"
                         "</table>")
-          r-head (html/resolve-container tbl-html {:kind :html_element :selector "thead"})
-          r-body (html/resolve-container tbl-html {:kind :html_element :selector "tbody"})
-          r-foot (html/resolve-container tbl-html {:kind :html_element :selector "tfoot"})]
+          r-head (html/resolve-container tbl-html {:kind :css :value "thead"})
+          r-body (html/resolve-container tbl-html {:kind :css :value "tbody"})
+          r-foot (html/resolve-container tbl-html {:kind :css :value "tfoot"})]
       (is (result/ok? r-head))
       (is (result/ok? r-body))
       (is (result/ok? r-foot))
@@ -268,7 +268,7 @@
   (testing "enforces limits.max_ast_nodes"
     (let [many-nodes (str "<div id=\"big\">" (apply str (repeat 40 "<p>x</p>")) "</div>")
           res (html/resolve-container many-nodes
-                                      {:kind :html_element :selector "div#big"}
+                                      {:kind :css :value "div#big"}
                                       {:max-ast-nodes 20})]
       (is (result/err? res))
       (is (= :html/ast-too-large (-> res :errors first :code))))))
@@ -310,8 +310,8 @@
                                         "<template><p>hidden " nonce "</p></template>"
                                         "</article>"
                                         "<footer>Footer " footer-min "m</footer></body></html>")
-                      spec {:container {:kind :html_element
-                                        :selector "article#spec"
+                      spec {:container {:kind :css
+                                        :value "article#spec"
                                         :exclude [".copy-button" ".last-updated" "time"]}
                             :span {:exact "First paragraph of the spec.\n\nSecond paragraph continues the claim."
                                    :match_mode :rendered_text}}

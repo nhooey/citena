@@ -358,7 +358,7 @@
               pin-opts (cond-> {}
                          (some? sources-catalog) (assoc :sources-catalog sources-catalog))
               container (when-let [sel (:html_selector case-spec)]
-                          (cond-> {:kind :html_element :selector sel}
+                          (cond-> {:kind :css :value sel}
                             (seq (:exclude case-spec)) (assoc :exclude (vec (:exclude case-spec)))
                             (some? (:container_occurrence case-spec))
                             (assoc :occurrence (:container_occurrence case-spec))))
@@ -367,8 +367,8 @@
               base-span (when (or (:exact case-spec) (and (:start case-spec) (:end case-spec)))
                           (cond-> {}
                             (:exact case-spec) (assoc :exact (:exact case-spec))
-                            (:start case-spec) (assoc :start (:start case-spec))
-                            (:end case-spec) (assoc :end (:end case-spec))
+                            (:start case-spec) (assoc :startSelector {:exact (:start case-spec)})
+                            (:end case-spec) (assoc :endSelector {:exact (:end case-spec)})
                             (:match_mode case-spec) (assoc :match_mode (keyword (:match_mode case-spec)))))
               pin-spec (cond-> {:source_id (:source_id case-spec)
                                 :path (:path case-spec)

@@ -22,16 +22,42 @@
   [x]
   (and (string? x) (pos? (count x))))
 
+(defn trace-entry->target-id
+  "Extracts the non-empty string target ID from a concise string `traces_to`
+  entry or a typed epistemic edge map `{:to ...}`, or returns nil."
+  [entry]
+  (cond
+    (non-empty-string? entry) entry
+    (and (map? entry) (non-empty-string? (:to entry))) (:to entry)
+    :else nil))
+
+(defn normalize-trace-edge
+  "Normalizes a concise string target ID or typed epistemic edge map
+  `{:to :relation? :warrant?}` from `from-id` into a closed
+  `:citena/EpistemicEdge` map, or returns nil if malformed."
+  [from-id entry]
+  (cond
+    (non-empty-string? entry)
+    {:from from-id :to entry}
+
+    (and (map? entry) (non-empty-string? (:to entry)))
+    (medley/assoc-some {:from from-id :to (:to entry)}
+                       :relation (:relation entry)
+                       :warrant (:warrant entry))
+
+    :else nil))
+
 (defn node-trace-targets
   "Returns the deduplicated vector of non-empty string trace targets declared
-  directly on `node` or on any of its `:citations`."
+  directly on `node` or on any of its `:citations` (accepting both concise
+  string target IDs and typed epistemic edge maps)."
   [node]
   (let [direct (when (vector? (:traces_to node))
-                 (filter non-empty-string? (:traces_to node)))
+                 (keep trace-entry->target-id (:traces_to node)))
         from-citations (when (vector? (:citations node))
                          (mapcat (fn [c]
                                    (when (and (map? c) (vector? (:traces_to c)))
-                                     (filter non-empty-string? (:traces_to c))))
+                                     (keep trace-entry->target-id (:traces_to c))))
                                  (:citations node)))]
     (vec (distinct (concat direct from-citations)))))
 
@@ -196,29 +222,29 @@
                                opts)))
 
 (defn first-party-frontier
-  "Partitions local nodes into `:original`, `:derived`, and `:untraced` sorted
+  "Partitions local nodes into `:cited`, `:original`, and `:uncited` sorted
   node-ID vectors plus `:counts`."
   [indexed-graph opts]
   (let [{:keys [nodes]} indexed-graph
         grouped (reduce (fn [acc node-id]
                           (let [node (get nodes node-id)
                                 origin (cond
-                                         (contains? #{:original :derived :untraced} (:origin node))
+                                         (contains? #{:cited :original :uncited} (:origin node))
                                          (:origin node)
 
                                          (or (seq (:citations node))
                                              (seq (:traces_to node))
                                              (seq (:witness_ids node)))
-                                         :derived
+                                         :cited
 
-                                         :else :untraced)]
+                                         :else :uncited)]
                             (update acc origin conj node-id)))
-                        {:original [] :derived [] :untraced []}
+                        {:cited [] :original [] :uncited []}
                         (sort (keys nodes)))]
     (privacy/redact-provenance
-     (assoc grouped :counts {:original (count (:original grouped))
-                             :derived (count (:derived grouped))
-                             :untraced (count (:untraced grouped))})
+     (assoc grouped :counts {:cited (count (:cited grouped))
+                             :original (count (:original grouped))
+                             :uncited (count (:uncited grouped))})
      opts)))
 
 (defn- redacted-path-placeholder

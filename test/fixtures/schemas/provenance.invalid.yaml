@@ -1,12 +1,12 @@
 ledgers: []
 first_party_frontier:
+  cited: []
   original: []
-  derived: []
-  untraced: []
+  uncited: []
   counts:
+    cited: 0
     original: 0
-    derived: 0
-    untraced: 0
+    uncited: 0
 witnesses: {}
 nodes: []
 schema_version: 1

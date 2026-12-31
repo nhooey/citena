@@ -3,7 +3,7 @@ id: graph-demo
 nodes:
   - id: n-base
     kind: prose
-    origin: derived
+    origin: cited
     verification_status: verified
     citations:
       - source_id: pub-src
@@ -11,7 +11,7 @@ nodes:
     body: Public derived rule.
   - id: n-priv
     kind: prose
-    origin: derived
+    origin: cited
     verification_status: verified
     traces_to:
       - n-base

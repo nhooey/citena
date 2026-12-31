@@ -29,7 +29,7 @@
           :index {:ref "<N>" :coerce :long :desc "0-based Markdown container index"}
           :lang {:ref "<lang>" :coerce :string :desc "Fenced code block language filter"}
           :container-occurrence {:ref "<N>" :coerce :long :desc "1-based container occurrence"}
-          :html-selector {:ref "<css>" :coerce :string :desc "Standard CSS selector for html_element container"}
+          :html-selector {:ref "<css>" :coerce :string :desc "Standard CSS selector for W3C css container"}
           :exclude {:ref "<css>" :coerce [:string] :desc "Standard CSS selector for excluded descendant widget (repeatable)"}
           :inherit-exclude {:coerce :boolean :desc "Inherit policy html_exclude selectors (pass --no-inherit-exclude or --inherit-exclude=false to opt out)"}
           :json-pointer {:ref "<ptr>" :coerce :string :desc "RFC 6901 JSON Pointer for json_pointer container"}
@@ -45,9 +45,9 @@
           :scope-prefix {:ref "<text>" :coerce :string :desc "Optional left border for border_section output_scope"}
           :scope-suffix {:ref "<text>" :coerce :string :desc "Optional right border for border_section output_scope"}
           :scope-occurrence {:ref "<N>" :coerce :long :desc "1-based occurrence for border_section output_scope"}
-          :exact {:ref "<text>" :coerce :string :desc "Exact quoted substring to pin"}
-          :start {:ref "<text>" :coerce :string :desc "Start border for border span"}
-          :end {:ref "<text>" :coerce :string :desc "End border for border span"}
+          :exact {:ref "<text>" :coerce :string :desc "Exact quoted substring for TextQuoteSelector"}
+          :start {:ref "<text>" :coerce :string :desc "Start exact marker for RangeSelector startSelector"}
+          :end {:ref "<text>" :coerce :string :desc "End exact marker for RangeSelector endSelector"}
           :prefix {:ref "<text>" :coerce :string :desc "Optional left border context"}
           :suffix {:ref "<text>" :coerce :string :desc "Optional right border context"}
           :occurrence {:ref "<N>" :coerce :long :desc "1-based span occurrence"}
@@ -192,8 +192,8 @@
 
       has-html?
       (result/ok
-       (medley/assoc-some {:kind :html_element
-                           :selector (:html-selector opts)}
+       (medley/assoc-some {:kind :css
+                           :value (:html-selector opts)}
                           :exclude (when has-excl? (vec (:exclude opts)))
                           :inherit_exclude (when (false? (:inherit-exclude opts)) false)
                           :occurrence (:container-occurrence opts)))
@@ -234,10 +234,12 @@
 
 (defn- build-pin-span
   [opts]
-  (let [span (medley/assoc-some {}
+  (let [has-start? (some? (:start opts))
+        has-end? (some? (:end opts))
+        span (medley/assoc-some {}
                                 :exact (:exact opts)
-                                :start (:start opts)
-                                :end (:end opts)
+                                :startSelector (when has-start? {:exact (:start opts)})
+                                :endSelector (when has-end? {:exact (:end opts)})
                                 :prefix (:prefix opts)
                                 :suffix (:suffix opts)
                                 :occurrence (:occurrence opts)

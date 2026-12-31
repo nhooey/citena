@@ -46,12 +46,14 @@ nodes:
                   end: " UTC)"
                   max_chars: 40
             container:
-              kind: html_element
-              selector: article#spec
+              kind: css
+              type: CssSelector
+              value: article#spec
               exclude:
                 - .copy-button
               inherit_exclude: true
             span:
+              type: TextQuoteSelector
               exact: quoted html text
               match_mode: rendered_text
             hashes:

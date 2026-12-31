@@ -106,24 +106,26 @@
                       "<p>Always validate HTML anchor borders carefully.</p>"
                       "</article></body></html>")
         spec {:path "snapshots/docs.html"
-              :container {:kind :html_element
-                          :selector "article#docs"
+              :container {:kind :css
+                          :value "article#docs"
                           :exclude [".copy-button"]}
               :span {:exact "Always validate HTML anchor border carefully."
                      :match_mode :rendered_text}}
         res (recovery/propose-candidates html-doc spec)]
-    (testing "recovers html_element via citena.html with minimal-kernel Level 2 hashes and stripped plain-text diff"
+    (testing "recovers css via citena.html with minimal-kernel Level 2 hashes and stripped plain-text diff"
       (is (result/ok? res))
       (let [top (first (:candidates (:value res)))]
         (is (some? top))
-        (is (= :html_element (get-in top [:container :kind])))
-        (is (= "article#docs" (get-in top [:container :selector])))
+        (is (= :css (get-in top [:container :kind])))
+        (is (= "CssSelector" (get-in top [:container :type])))
+        (is (= "article#docs" (get-in top [:container :value])))
         (is (= [".copy-button"] (get-in top [:container :exclude])))
         (is (= (hash/sha256-string "Always validate HTML anchor borders carefully.")
                (get-in top [:hashes :container_exact_sha256])))
-        (is (= (hash/container-norm-sha256 :html_element "Always validate HTML anchor borders carefully.")
+        (is (= (hash/container-norm-sha256 :css "Always validate HTML anchor borders carefully.")
                (get-in top [:hashes :container_norm_sha256])))
         (is (= :rendered_text (get-in top [:span :match_mode])))
+        (is (= "TextQuoteSelector" (get-in top [:span :type])))
         (is (not (string/includes? (get-in top [:diff :diff]) "<article")))))
 
     (testing "rejects match_mode :raw_markdown on html_element recovery"

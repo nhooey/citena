@@ -82,8 +82,9 @@
                   {:witness_id "w-web"
                    :kind :web_doc
                    :url "https://example.org/doc"
+                   :version_url "https://archive.example.org/doc"
                    :locators ["https://mirror.example.org/doc"]
-                   :accessed_at "2026-04-01"}
+                   :version_date "2026-04-01"}
                   {:witness_id "w-local"
                    :kind :local_file
                    :path "notes/local.md"}
@@ -176,8 +177,8 @@
                                     :quote_sha256 sha-d}}
         whole-file-anchor {:source_id "src-2"
                            :path "config/app.toml"
-                           :span {:start "[section]"
-                                  :end "flag = true"
+                           :span {:startSelector {:exact "[section]"}
+                                  :endSelector {:exact "flag = true"}
                                   :match_mode :raw_markdown}
                            :hashes {:file_sha256 sha-a
                                     :quote_sha256 sha-d}}
@@ -457,7 +458,9 @@
                                                   "observed_at" "2026-04-01"
                                                   "artifact_hashes" {:out sha-a}
                                                   "details" {"nested" {"runs" 3}}}
-                                       "span" {"start" "a" "end" "b" "match_mode" "raw_markdown"}
+                                       "span" {"startSelector" {"exact" "a"}
+                                               "endSelector" {"exact" "b"}
+                                               "match_mode" "raw_markdown"}
                                        "hashes" {"file_sha256" sha-a "quote_sha256" sha-b}}}}
           decoded (schema/decode :citena/SourcesCatalog raw-sources)
           bad-type (schema/decode :citena/Work {"work_id" 123 "title" "Bad"})]
@@ -491,12 +494,15 @@
                 (result/ok? (schema/validate :citena/VerificationStatus status))))
 
 (deftest registry-ergonomics-schema-extensions-test
-  (testing "WebDocWitness accepts optional url, locators, and accessed_at, rejects legacy transport cache fields and snapshot_sha256"
+  (testing "WebDocWitness accepts optional url, version_url, locators, and version_date, rejects legacy archive_url, accessed_at, transport cache fields, and snapshot_sha256"
     (let [ok-w {:witness_id "w-web"
                 :kind :web_doc
                 :locators ["https://example.org/doc"]
-                :accessed_at "2026-04-01"}]
+                :version_url "https://archive.example.org/doc"
+                :version_date "2026-04-01"}]
       (is (result/ok? (schema/validate :citena/WebDocWitness ok-w)))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :archive_url "https://archive.example.org/doc"))))
+      (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :accessed_at "2026-04-01"))))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :snapshot_sha256 sha-a))))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :etag "\"abc-123\""))))
       (is (result/err? (schema/validate :citena/WebDocWitness (assoc ok-w :last_modified "Tue, 01 Apr 2026 12:00:00 GMT"))))
@@ -779,7 +785,7 @@
                                         "definitions" {"Local" {"type" "string"}}})
                  :errors first :code))))))
 
-(deftest html-element-container-schema-validation-test
+(deftest css-selector-container-schema-validation-test
   (let [exported (schema/export-json-schemas)
         citations-schema (get exported "citations.schema.json")
         sources-schema (get exported "sources.schema.json")
@@ -789,16 +795,26 @@
                      :container_exact_sha256 sha-b
                      :container_norm_sha256 sha-c
                      :quote_sha256 sha-d}]
-    (testing "defs.schema.json exports citena.HtmlElementContainer"
-      (let [parsed (json/parse-string defs-schema)]
-        (is (contains? (get parsed "$defs") "citena.HtmlElementContainer"))))
+    (testing "defs.schema.json exports citena.CssSelector, citena.TextQuoteSelector, citena.RangeSelector, and citena.EpistemicEdge"
+      (let [parsed (json/parse-string defs-schema)
+            defs (get parsed "$defs")]
+        (doseq [d ["citena.CssSelector" "citena.TextQuoteSelector" "citena.RangeSelector"
+                   "citena.EpistemicEdge" "citena.EdgeRelation" "citena.EdgeWarrant"]]
+          (is (contains? defs d) d))
+        (doseq [retired ["citena.HtmlElementContainer" "citena.ExactSpan"
+                         "citena.BorderSpan" "citena.TraceEdge"]]
+          (is (not (contains? defs retired)) retired))))
 
-    (testing "validates html_element containers with and without exclude and occurrence across citations, sources, and ir"
-      (let [c-minimal {:kind :html_element :selector "article#main"}
-            c-full {:kind :html_element
-                    :selector "main > article.docs"
+    (testing "validates css containers with and without type, exclude, occurrence, and refinedBy across citations, sources, and ir"
+      (let [c-minimal {:kind :css :value "article#main"}
+            c-full {:kind :css
+                    :type "CssSelector"
+                    :value "main > article.docs"
                     :exclude [".copy-button" "nav.toc" "time"]
-                    :occurrence 2}]
+                    :occurrence 2
+                    :refinedBy {:type "TextQuoteSelector"
+                                :exact "hello"
+                                :match_mode :rendered_text}}]
         (is (result/ok? (schema/validate :citena/Container c-minimal)))
         (is (result/ok? (schema/validate :citena/Container c-full)))
         (is (empty? (validate-draft-2020-12
@@ -807,11 +823,14 @@
                       {:schema_version 1
                        :citations [{:source_id "src-html"
                                     :mode "cite"
-                                    :container {:kind "html_element"
-                                                :selector "article#main"
+                                    :container {:kind "css"
+                                                :type "CssSelector"
+                                                :value "article#main"
                                                 :exclude [".copy-button"]
                                                 :occurrence 1}
-                                    :span {:exact "hello" :match_mode "rendered_text"}
+                                    :span {:type "TextQuoteSelector"
+                                           :exact "hello"
+                                           :match_mode "rendered_text"}
                                     :hashes base-hashes}]}))))
         (is (empty? (validate-draft-2020-12
                      sources-schema
@@ -821,8 +840,8 @@
                                                        :kind "web_doc"
                                                        :url "https://example.org/doc"}
                                              :path "snapshots/doc.html"
-                                             :container {:kind "html_element"
-                                                         :selector "article#main"}
+                                             :container {:kind "css"
+                                                         :value "article#main"}
                                              :span {:exact "hello" :match_mode "rendered_text"}
                                              :hashes base-hashes}}}))))
         (is (empty? (validate-draft-2020-12
@@ -834,19 +853,20 @@
                                 :body "Claim."
                                 :citations [{:source_id "src-html"
                                              :mode "cite"
-                                             :container {:kind "html_element"
-                                                         :selector "section#api"
+                                             :container {:kind "css"
+                                                         :value "section#api"
                                                          :exclude ["nav.toc"]}
                                              :span {:exact "hello" :match_mode "rendered_text"}
                                              :hashes base-hashes}]}]}))))))
 
-    (testing "rejects unknown keys, empty selectors, empty exclude vectors, and non-positive occurrences"
-      (doseq [bad-container [{:kind :html_element :selector ""}
-                             {:kind :html_element :selector "article" :exclude []}
-                             {:kind :html_element :selector "article" :exclude [""]}
-                             {:kind :html_element :selector "article" :occurrence 0}
-                             {:kind :html_element :selector "article" :occurrence -1}
-                             {:kind :html_element :selector "article" :extra "nope"}]]
+    (testing "rejects unknown keys, legacy html_element/selector, empty values, empty exclude vectors, and non-positive occurrences"
+      (doseq [bad-container [{:kind :css :value ""}
+                             {:kind :css :value "article" :exclude []}
+                             {:kind :css :value "article" :exclude [""]}
+                             {:kind :css :value "article" :occurrence 0}
+                             {:kind :css :value "article" :occurrence -1}
+                             {:kind :css :value "article" :extra "nope"}
+                             {:kind :html_element :selector "article"}]]
         (is (result/err? (schema/validate :citena/Container bad-container))
             (str "Expected Malli rejection for " (pr-str bad-container)))
         (is (seq (validate-draft-2020-12
@@ -855,7 +875,7 @@
                    {:schema_version 1
                     :citations [{:source_id "src-html"
                                  :mode "cite"
-                                 :container (assoc bad-container :kind "html_element")
+                                 :container (update bad-container :kind name)
                                  :span {:exact "hello" :match_mode "rendered_text"}
                                  :hashes base-hashes}]})))
             (str "Expected JSON Schema rejection for " (pr-str bad-container)))))))
@@ -919,8 +939,8 @@
                  {:schema_version 1
                   :citations [{:source_id "s"
                                :mode "cite"
-                               :container {:kind "html_element"
-                                           :selector "main"
+                               :container {:kind "css"
+                                           :value "main"
                                            :inherit_exclude "no"}
                                :span {:exact "x" :match_mode "rendered_text"}
                                :hashes {:file_sha256 sha-a
@@ -1126,3 +1146,59 @@
       (let [cfg {:stores {"git" [bad-entry]}}]
         (is (result/err? (schema/validate :citena/Config cfg)) (pr-str bad-entry))
         (is (result/err? (defaults/validate-override cfg)) (pr-str bad-entry))))))
+
+(deftest w3c-web-annotation-robust-links-and-epistemic-edges-schema-test
+  (testing "Origin accepts cited/original/uncited and rejects legacy derived/untraced fail-closed"
+    (doseq [origin [:cited :original :uncited]]
+      (is (result/ok? (schema/validate :citena/Origin origin)) (pr-str origin)))
+    (doseq [legacy [:derived :untraced]]
+      (let [res (schema/validate :citena/Origin legacy)]
+        (is (result/err? res) (pr-str legacy))
+        (is (= :schema/invalid (-> res :errors first :code)) (pr-str legacy)))))
+
+  (testing "Robust Links version_date works across all seven witness kinds and version_url works on web_doc and bibliographic while rejecting archive_url and accessed_at"
+    (let [seven-witnesses [{:kind :vcs_file :rev "abc1234" :path "README.md" :version_date "2026-04-01"}
+                           {:kind :discussion :repo "org/r" :number 1 :version_date "2026-04-01"}
+                           {:kind :change_request :repo "org/r" :number 2 :version_date "2026-04-01"}
+                           {:kind :ci_run :run_id 9 :version_date "2026-04-01"}
+                           {:kind :web_doc :url "https://example.org" :version_url "https://archive.example.org/1" :version_date "2026-04-01"}
+                           {:kind :bibliographic :title "Book" :version_url "https://archive.example.org/book" :version_date "2026-04-01"}
+                           {:kind :external :provider "p" :id "1" :version_date "2026-04-01"}]]
+      (doseq [w seven-witnesses]
+        (is (result/ok? (schema/validate :citena/Witness w)) (pr-str w))
+        (is (result/err? (schema/validate :citena/Witness (-> w (dissoc :version_date) (assoc :accessed_at "2026-04-01"))))
+            (pr-str w)))))
+
+  (testing "RangeSelector accepts W3C startSelector/endSelector bounds and rejects legacy BorderSpan start/end"
+    (let [valid-range {:type "RangeSelector"
+                       :startSelector {:type "TextQuoteSelector" :exact "Alpha" :prefix "Lead "}
+                       :endSelector {:type "TextQuoteSelector" :exact "Omega" :suffix " tail"}
+                       :match_mode :raw_markdown}
+          concise-range {:startSelector {:exact "Alpha"}
+                         :endSelector {:exact "Omega"}
+                         :match_mode :raw_markdown}
+          legacy-border {:start "Alpha" :end "Omega" :match_mode :raw_markdown}]
+      (is (result/ok? (schema/validate :citena/SpanSelector valid-range)))
+      (is (result/ok? (schema/validate :citena/SpanSelector concise-range)))
+      (is (result/err? (schema/validate :citena/SpanSelector legacy-border)))))
+
+  (testing "EpistemicEdge and TraceTarget support concise strings and typed relation/warrant edges"
+    (let [raw-targets ["src-1"
+                       {"to" "node-2"
+                        "relation" "supports"
+                        "warrant" {"kind" "empirical_benchmark"
+                                   "summary" "Verified on corpus."
+                                   "verifier" "citena-bench"
+                                   "artifact_sha256" sha-a
+                                   "details" {"runs" 3}}}]
+          decoded (mapv #(schema/decode :citena/TraceTarget %) raw-targets)]
+      (doseq [t decoded]
+        (is (result/ok? (schema/validate :citena/TraceTarget t)) (pr-str t)))
+      (is (= :supports (get-in decoded [1 :relation])))
+      (is (= {:runs 3} (get-in decoded [1 :warrant :details])))
+      (is (result/ok? (schema/validate :citena/EpistemicEdge
+                                       (assoc (second decoded) :from "node-1"))))
+      (is (result/err? (schema/validate :citena/TraceTarget
+                                        {:to "node-2" :relation :unknown_rel})))
+      (is (result/err? (schema/validate :citena/TraceTarget
+                                        {:to "node-2" :warrant {:kind "k" :extra true}}))))))

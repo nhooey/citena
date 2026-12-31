@@ -293,14 +293,14 @@
                      (apply-policy-layer cit-policy))))))
 
 (defn effective-container
-  "Applies effective DOM `html_exclude` selectors to an `:html_element`
+  "Applies effective DOM `html_exclude` selectors to a `:css`
   container by unioning inherited policy exclusions with `container.exclude`
   (deduplicated preserving order: policy -> container) unless
   `container.inherit_exclude` is explicitly `false`.
 
   Returns non-HTML or `nil` containers unchanged."
   [container effective-policy]
-  (if-not (and (map? container) (= :html_element (:kind container)))
+  (if-not (and (map? container) (= :css (:kind container)))
     container
     (let [inherit? (not (false? (:inherit_exclude container)))
           policy-excludes (if inherit? (:html_exclude effective-policy) [])
@@ -319,7 +319,7 @@
   (let [eff (effective-container container effective-policy)
         ignore-spans (:ignore_spans effective-policy)]
     (cond-> {}
-      (and (map? eff) (= :html_element (:kind eff)))
+      (and (map? eff) (= :css (:kind eff)))
       (assoc :html_exclude (vec (or (:exclude eff) [])))
 
       (seq ignore-spans)
@@ -335,25 +335,28 @@
   the sub-span's `quote_sha256` without pinning the surrounding projection, so
   it is not a hash-verified Level 2 boundary."
   [{:keys [container output_scope span]}]
-  (boolean (or (some? container)
-               (and (some? output_scope) (nil? span)))))
+  (let [eff-span (or span (when (map? container) (:refinedBy container)))]
+    (boolean (or (some? container)
+                 (and (some? output_scope) (nil? eff-span))))))
 
 (defn validate-citation-policy
   "Enforces fail-closed policy invariants on a resolved citation:
-  - Any anchored citation (declaring `:span` or `:hashes`) whose effective
-    `:outer_churn` is `:suppress` must declare a hash-verified Level 2 boundary
-    (`:container`, or spanless `local_cli` `:output_scope`).
+  - Any anchored citation (declaring `:span`, `:container.refinedBy`, or
+    `:hashes`) whose effective `:outer_churn` is `:suppress` must declare a
+    hash-verified Level 2 boundary (`:container`, or spanless `local_cli`
+    `:output_scope`).
   - Any anchored citation whose effective policy declares `:ignore_spans` must
     declare a Level 2 `:container` or `local_cli` `:output_scope` extraction
     scope.
   - Every `ignore_spans` rule's `:max_chars` must not exceed
     `limits.max_ignore_span_chars`.
-  Unanchored and snapshot-only witnesses (lacking both `:span` and `:hashes`)
-  remain valid on volatile profiles."
+  Unanchored and snapshot-only witnesses (lacking `:span`, `:container.refinedBy`,
+  and `:hashes`) remain valid on volatile profiles."
   ([resolved-citation effective-policy]
    (validate-citation-policy resolved-citation effective-policy nil))
   ([resolved-citation effective-policy opts]
    (let [anchored? (or (some? (:span resolved-citation))
+                       (some? (get-in resolved-citation [:container :refinedBy]))
                        (some? (:hashes resolved-citation)))
          has-verified-level2? (hash-verified-level2-boundary? resolved-citation)
          has-level2-scope? (or (some? (:container resolved-citation))

@@ -4,8 +4,8 @@ citations:
   - source_id: web-spec
     mode: cite
     container:
-      kind: html_element
-      selector: article#spec
+      kind: css
+      value: article#spec
       exclude:
         - nav.toc
         - .copy-button
@@ -22,8 +22,8 @@ citations:
   - source_id: web-spec
     mode: cite
     container:
-      kind: html_element
-      selector: article#spec
+      kind: css
+      value: article#spec
       exclude:
         - nav.toc
         - .copy-button

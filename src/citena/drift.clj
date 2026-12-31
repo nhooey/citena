@@ -316,6 +316,7 @@
   (or (:pinned_container_text overlay)
       (:pinned_text overlay)
       (get-in overlay [:span :exact])
+      (get-in overlay [:container :refinedBy :exact])
       ""))
 
 (defn- private-redacted?
@@ -460,7 +461,8 @@
                               (boolean (provider/snapshot-backed? witness providers-map)))
         has-output-scope? (some? output_scope)
         has-container? (some? container)
-        has-span? (some? span)
+        eff-span (anchor/effective-span overlay)
+        has-span? (some? eff-span)
         has-hashes? (some? hashes)
         has-anchor? (and has-hashes? (or has-span? has-output-scope?))
         partial-anchor? (or (and has-container? (not has-anchor?))
@@ -478,7 +480,7 @@
       [cache
        (drifted-quote-item common whole-file? hashes :invalid_anchor
                            (cond
-                             (and (nil? span) (nil? output_scope))
+                             (and (nil? eff-span) (nil? output_scope))
                              "Citation anchor is missing required :span selector"
                              (nil? hashes) "Citation anchor is missing required :hashes"
                              :else "Citation anchor specification is incomplete")
@@ -503,7 +505,7 @@
                                  (get-in src-entry [:error :message]))
                                opts)]
 
-          (and (nil? span) (nil? output_scope))
+          (and (nil? eff-span) (nil? output_scope))
           [cache1
            (drifted-quote-item common whole-file? hashes :invalid_anchor
                                "Citation anchor is missing required :span selector"
@@ -589,7 +591,7 @@
                              :as level2-val} (:value level2-res)
                             can-l2-short-circuit?
                             (and layered?
-                                 (level2-exact-short-circuit-sound? container output_scope span match-mode)
+                                 (level2-exact-short-circuit-sound? container output_scope eff-span match-mode)
                                  (if has-container?
                                    (= container-exact-sha256 (:container_exact_sha256 hashes))
                                    (and has-output-scope?

@@ -34,7 +34,7 @@
   [[:origin {:optional true} [:ref :citena/Origin]]
    [:disposition {:optional true} [:ref :citena/Disposition]]
    [:reasons {:optional true} [:ref :citena/Reasons]]
-   [:traces_to {:optional true} [:vector prim/non-empty-string]]
+   [:traces_to {:optional true} [:vector [:ref :citena/TraceTarget]]]
    [:release_range {:optional true} [:ref :citena/ReleaseRange]]
    [:notes {:optional true} :string]])
 
@@ -78,14 +78,14 @@
               [:blob_sha {:optional true} prim/non-empty-string]
               [:track_ref {:optional true} prim/non-empty-string]
               [:locators {:optional true} [:vector prim/non-empty-string]]
-              [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+              [:version_date {:optional true} [:ref :citena/Iso8601]]]
    :discussion [[:message_id {:optional true} prim/non-empty-string]
                 [:thread_uri {:optional true} prim/non-empty-string]
                 [:repo {:optional true} prim/non-empty-string]
                 [:number {:optional true} prim/positive-int]
                 [:comment_id {:optional true} [:or prim/positive-int prim/non-empty-string]]
                 [:locators {:optional true} [:vector prim/non-empty-string]]
-                [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+                [:version_date {:optional true} [:ref :citena/Iso8601]]]
    :change_request [[:change_id {:optional true} prim/non-empty-string]
                     [:thread_uri {:optional true} prim/non-empty-string]
                     [:repo {:optional true} prim/non-empty-string]
@@ -94,7 +94,7 @@
                     [:head_rev {:optional true} [:ref :citena/VcsRev]]
                     [:base_rev {:optional true} [:ref :citena/VcsRev]]
                     [:locators {:optional true} [:vector prim/non-empty-string]]
-                    [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+                    [:version_date {:optional true} [:ref :citena/Iso8601]]]
    :ci_run [[:run_id [:or prim/positive-int prim/non-empty-string]]
             [:repo {:optional true} prim/non-empty-string]
             [:workflow {:optional true} prim/non-empty-string]
@@ -102,13 +102,13 @@
             [:job_name {:optional true} prim/non-empty-string]
             [:locators {:optional true} [:vector prim/non-empty-string]]
             [:observed_at {:optional true} [:ref :citena/Iso8601]]
-            [:accessed_at {:optional true} [:ref :citena/Iso8601]]
+            [:version_date {:optional true} [:ref :citena/Iso8601]]
             [:attestation {:optional true} [:ref :citena/Attestation]]
             [:code_ref {:optional true} [:ref :citena/CodeRef]]]
    :web_doc [[:url {:optional true} prim/non-empty-string]
              [:locators {:optional true} [:vector prim/non-empty-string]]
-             [:archive_url {:optional true} prim/non-empty-string]
-             [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+             [:version_url {:optional true} prim/non-empty-string]
+             [:version_date {:optional true} [:ref :citena/Iso8601]]]
    :local_file [[:path prim/non-empty-string]]
    :local_cli [[:command [:vector {:min 1} prim/non-empty-string]]
                [:tool {:optional true} prim/non-empty-string]
@@ -135,14 +135,15 @@
                    [:isbn {:optional true} prim/non-empty-string]
                    [:doi {:optional true} prim/non-empty-string]
                    [:url {:optional true} prim/non-empty-string]
+                   [:version_url {:optional true} prim/non-empty-string]
                    [:locators {:optional true} [:vector prim/non-empty-string]]
                    [:pages {:optional true} prim/non-empty-string]
-                   [:accessed_at {:optional true} [:ref :citena/Iso8601]]]
+                   [:version_date {:optional true} [:ref :citena/Iso8601]]]
    :external [[:provider prim/non-empty-string]
               [:id prim/non-empty-string]
               [:fields {:optional true} [:map]]
               [:locators {:optional true} [:vector prim/non-empty-string]]
-              [:accessed_at {:optional true} [:ref :citena/Iso8601]]]})
+              [:version_date {:optional true} [:ref :citena/Iso8601]]]})
 
 (defn- closed-witness
   [kind fields common-entries]
@@ -212,7 +213,7 @@
    [:disposition {:optional true} [:ref :citena/Disposition]]
    [:reasons {:optional true} [:ref :citena/Reasons]]
    [:citations {:optional true} [:vector [:ref :citena/IrCitation]]]
-   [:traces_to {:optional true} [:vector prim/non-empty-string]]
+   [:traces_to {:optional true} [:vector [:ref :citena/TraceTarget]]]
    [:origin {:optional true} [:ref :citena/Origin]]
    [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
    [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
@@ -321,7 +322,27 @@
     :citena/Mode [:enum :transclude :cite :diverge :absence]
     :citena/Disposition [:enum :included :omitted :rejected :superseded]
     :citena/VerificationStatus [:enum :verified :partial :unverified :unsupported]
-    :citena/Origin [:enum :original :derived :untraced]
+    :citena/Origin (prim/keyword-enum prim/origin-values)
+    :citena/EdgeRelation (prim/keyword-enum prim/edge-relation-values)
+
+    :citena/EdgeWarrant
+    [:map {:closed true}
+     [:kind prim/non-empty-string]
+     [:summary {:optional true} prim/non-empty-string]
+     [:verifier {:optional true} prim/non-empty-string]
+     [:artifact_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:details {:optional true} [:map]]]
+
+    :citena/TraceTargetEdge
+    [:map {:closed true}
+     [:to prim/non-empty-string]
+     [:relation {:optional true} [:ref :citena/EdgeRelation]]
+     [:warrant {:optional true} [:ref :citena/EdgeWarrant]]]
+
+    :citena/TraceTarget
+    [:or
+     prim/non-empty-string
+     [:ref :citena/TraceTargetEdge]]
     :citena/MatchMode (prim/keyword-enum prim/match-mode-values)
     :citena/Outcome [:enum :confirmed :changed :inconclusive]
     :citena/Visibility prim/visibility-schema
@@ -517,13 +538,15 @@
     :citena/FencedCodeContainer (indexed-container :fenced_code [[:lang {:optional true} :string]])
     :citena/TableContainer (indexed-container :table)
 
-    :citena/HtmlElementContainer
+    :citena/CssSelector
     [:map {:closed true}
-     [:kind [:= :html_element]]
-     [:selector prim/non-empty-string]
+     [:kind [:= :css]]
+     [:type {:optional true} [:= "CssSelector"]]
+     [:value prim/non-empty-string]
      [:exclude {:optional true} [:vector {:min 1} prim/non-empty-string]]
      [:inherit_exclude {:optional true} :boolean]
-     [:occurrence {:optional true} prim/positive-int]]
+     [:occurrence {:optional true} prim/positive-int]
+     [:refinedBy {:optional true} [:ref :citena/SpanSelector]]]
 
     :citena/JsonPointerContainer
     [:map {:closed true}
@@ -538,24 +561,33 @@
      [:blockquote [:ref :citena/BlockquoteContainer]]
      [:fenced_code [:ref :citena/FencedCodeContainer]]
      [:table [:ref :citena/TableContainer]]
-     [:html_element [:ref :citena/HtmlElementContainer]]
+     [:css [:ref :citena/CssSelector]]
      [:json_pointer [:ref :citena/JsonPointerContainer]]]
 
-    :citena/ExactSpan
+    :citena/TextQuoteBound
+    [:map {:closed true}
+     [:type {:optional true} [:= "TextQuoteSelector"]]
+     [:exact prim/non-empty-string]
+     [:prefix {:optional true} :string]
+     [:suffix {:optional true} :string]]
+
+    :citena/TextQuoteSelector
     (into [:map {:closed true}
+           [:type {:optional true} [:= "TextQuoteSelector"]]
            [:exact prim/non-empty-string]]
           span-common-entries)
 
-    :citena/BorderSpan
+    :citena/RangeSelector
     (into [:map {:closed true}
-           [:start prim/non-empty-string]
-           [:end prim/non-empty-string]]
+           [:type {:optional true} [:= "RangeSelector"]]
+           [:startSelector [:ref :citena/TextQuoteBound]]
+           [:endSelector [:ref :citena/TextQuoteBound]]]
           span-common-entries)
 
     :citena/SpanSelector
     [:or
-     [:ref :citena/ExactSpan]
-     [:ref :citena/BorderSpan]]
+     [:ref :citena/TextQuoteSelector]
+     [:ref :citena/RangeSelector]]
 
     :citena/AnchorHashes
     [:map {:closed true}
@@ -581,7 +613,7 @@
      [:origin {:optional true} [:ref :citena/Origin]]
      [:disposition {:optional true} [:ref :citena/Disposition]]
      [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
-     [:traces_to {:optional true} [:vector prim/non-empty-string]]
+     [:traces_to {:optional true} [:vector [:ref :citena/TraceTarget]]]
      [:reasons {:optional true} [:ref :citena/Reasons]]
      [:rejected_alternatives {:optional true} [:vector [:ref :citena/RejectedAlternative]]]
      [:release_range {:optional true} [:ref :citena/ReleaseRange]]]
@@ -931,17 +963,19 @@
      [:classifier_reason {:optional true} [:ref :citena/Reason]]
      [:origin {:optional true} [:ref :citena/Origin]]
      [:verification_status {:optional true} [:ref :citena/VerificationStatus]]
-     [:traces_to {:optional true} [:vector prim/non-empty-string]]
+     [:traces_to {:optional true} [:vector [:ref :citena/TraceTarget]]]
      [:witness_ids {:optional true} [:vector prim/non-empty-string]]
      [:citations {:optional true} [:vector [:map]]]
      [:collapsed {:optional true} :boolean]
      [:omitted_by_renderer {:optional true} :boolean]
      [:redacted {:optional true} :boolean]]
 
-    :citena/TraceEdge
+    :citena/EpistemicEdge
     [:map {:closed true}
      [:from prim/non-empty-string]
-     [:to prim/non-empty-string]]
+     [:to prim/non-empty-string]
+     [:relation {:optional true} [:ref :citena/EdgeRelation]]
+     [:warrant {:optional true} [:ref :citena/EdgeWarrant]]]
 
     :citena/AuthorClusters
     [:map {:closed true}
@@ -950,10 +984,10 @@
 
     :citena/FirstPartyFrontier
     [:map {:closed true}
+     [:cited [:vector prim/non-empty-string]]
      [:original [:vector prim/non-empty-string]]
-     [:derived [:vector prim/non-empty-string]]
-     [:untraced [:vector prim/non-empty-string]]
-     [:counts (count-map [:original :derived :untraced])]]
+     [:uncited [:vector prim/non-empty-string]]
+     [:counts (count-map [:cited :original :uncited])]]
 
     :citena/LedgerSummary
     (count-map [:total :confirmed :changed :inconclusive
@@ -1092,7 +1126,7 @@
      [:works [:map-of prim/non-empty-string [:map]]]
      [:witnesses [:map-of prim/non-empty-string [:map]]]
      [:nodes [:vector [:ref :citena/ProvenanceNode]]]
-     [:traces_to [:vector [:ref :citena/TraceEdge]]]
+     [:traces_to [:vector [:ref :citena/EpistemicEdge]]]
      [:author_clusters [:ref :citena/AuthorClusters]]
      [:first_party_frontier [:ref :citena/FirstPartyFrontier]]
      [:ledgers [:vector [:ref :citena/LedgerProvenanceEntry]]]]}

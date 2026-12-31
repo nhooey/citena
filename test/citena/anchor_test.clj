@@ -40,8 +40,8 @@
   (let [toml "[section]\nkey = \"value\"\nflag = true\n"
         res (anchor/resolve-anchor
              toml
-             {:span {:start "[section]"
-                     :end "flag = true"
+             {:span {:startSelector {:exact "[section]"}
+                     :endSelector {:exact "flag = true"}
                      :match_mode :raw_markdown}})]
     (is (result/ok? res))
     (let [{:keys [quote hashes container]} (:value res)]
@@ -52,8 +52,8 @@
       (is (= (hash/sha256-string toml) (:file_sha256 hashes)))
       (is (result/ok? (schema/validate :citena/Anchor
                                        {:source_id "src-toml"
-                                        :span {:start "[section]"
-                                               :end "flag = true"
+                                        :span {:startSelector {:exact "[section]"}
+                                               :endSelector {:exact "flag = true"}
                                                :match_mode :raw_markdown}
                                         :hashes hashes}))))))
 
@@ -385,24 +385,35 @@
                       "<p>Alpha target one.</p>"
                       "<p>Beta target two.</p>"
                       "</article></body></html>")]
-    (testing "resolves multi-<p> html_element quote in rendered_text and rejects raw_markdown"
+    (testing "resolves multi-<p> css quote in rendered_text and rejects raw_markdown"
       (let [ok-res (anchor/resolve-anchor
                     html-doc
-                    {:container {:kind :html_element
-                                 :selector "article#guide"
+                    {:container {:kind :css
+                                 :value "article#guide"
                                  :exclude [".copy-button"]}
                      :span {:exact "Alpha target one.\n\nBeta target two."
                             :match_mode :rendered_text}})
+            refined-res (anchor/resolve-anchor
+                         html-doc
+                         {:container {:kind :css
+                                      :type "CssSelector"
+                                      :value "article#guide"
+                                      :exclude [".copy-button"]
+                                      :refinedBy {:type "TextQuoteSelector"
+                                                  :exact "Alpha target one."
+                                                  :match_mode :rendered_text}}})
             bad-mm (anchor/resolve-anchor
                     html-doc
-                    {:container {:kind :html_element
-                                 :selector "article#guide"}
+                    {:container {:kind :css
+                                 :value "article#guide"}
                      :span {:exact "Alpha"
                             :match_mode :raw_markdown}})]
         (is (result/ok? ok-res))
+        (is (result/ok? refined-res))
+        (is (= "Alpha target one." (get-in refined-res [:value :quote])))
         (is (= (hash/sha256-string "Alpha target one.\n\nBeta target two.")
                (get-in ok-res [:value :hashes :container_exact_sha256])))
-        (is (= (hash/container-norm-sha256 :html_element "Alpha target one.\n\nBeta target two.")
+        (is (= (hash/container-norm-sha256 :css "Alpha target one.\n\nBeta target two.")
                (get-in ok-res [:value :hashes :container_norm_sha256])))
         (is (result/err? bad-mm))
         (is (= :anchor/invalid-match-mode (-> bad-mm :errors first :code)))))
@@ -410,8 +421,8 @@
     (testing "ambiguous span exposes candidate occurrences, offsets, and surrounding context"
       (let [amb-res (anchor/resolve-anchor
                      html-doc
-                     {:container {:kind :html_element
-                                  :selector "article#guide"
+                     {:container {:kind :css
+                                  :value "article#guide"
                                   :exclude [".copy-button"]}
                       :span {:exact "target"
                              :match_mode :rendered_text}})
@@ -425,12 +436,12 @@
         (is (= " one.\n\nBeta target two." (:suffix (first cands))))))))
 
 (deftest bounded-inline-ignore-spans-anchor-test
-  (testing "html_element, markdown paragraph, and output_scope scrub bounded inline spans before hashing"
+  (testing "css, markdown paragraph, and output_scope scrub bounded inline spans before hashing"
     (let [rules [{:start "(page rendered " :end " UTC)" :max_chars 48}]
           html-v1 "<html><body><article id=\"a\"><p>Limit is 200k (page rendered 2026-12-20 15:04 UTC).</p></article></body></html>"
           html-v2 "<html><body><article id=\"a\"><p>Limit is 200k (page rendered 2026-12-21 09:00 UTC).</p></article></body></html>"
           html-prose "<html><body><article id=\"a\"><p>Limit is 200k! (page rendered 2026-12-21 09:00 UTC).</p></article></body></html>"
-          spec {:container {:kind :html_element :selector "article#a"}
+          spec {:container {:kind :css :value "article#a"}
                 :span {:exact "Limit is 200k" :match_mode :rendered_text}}
           r1 (anchor/resolve-anchor html-v1 spec {:ignore-spans rules})
           r2 (anchor/resolve-anchor html-v2 spec {:ignore-spans rules})
@@ -470,3 +481,26 @@
       (is (= (get-in c1 [:value :hashes :quote_sha256])
              (get-in c2 [:value :hashes :quote_sha256])))
       (is (= :anchor/invalid-container (-> r-empty :errors first :code))))))
+
+(deftest w3c-range-selector-disambiguation-and-legacy-rejection-test
+  (let [doc "First [start] alpha [end]. Second [start] beta [end]."]
+    (testing "resolves RangeSelector with per-bound prefix/suffix disambiguation"
+      (let [res (anchor/resolve-anchor
+                 doc
+                 {:span {:type "RangeSelector"
+                         :startSelector {:type "TextQuoteSelector"
+                                         :exact "[start]"
+                                         :prefix "Second "}
+                         :endSelector {:type "TextQuoteSelector"
+                                       :exact "[end]"
+                                       :prefix " beta "}
+                         :match_mode :raw_markdown}})]
+        (is (result/ok? res) (pr-str res))
+        (is (= "[start] beta [end]" (get-in res [:value :quote])))))
+
+    (testing "rejects legacy :start/:end BorderSpan fail-closed"
+      (let [res (anchor/resolve-anchor
+                 doc
+                 {:span {:start "[start]" :end "[end]" :match_mode :raw_markdown}})]
+        (is (result/err? res))
+        (is (= :anchor/invalid-span (-> res :errors first :code)))))))

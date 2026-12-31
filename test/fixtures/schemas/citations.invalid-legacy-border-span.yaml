@@ -1,0 +1,11 @@
+schema_version: 1
+citations:
+  - source_id: src-config
+    mode: cite
+    span:
+      start: "[section]"
+      end: flag = true
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      quote_sha256: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

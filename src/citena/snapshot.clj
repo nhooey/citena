@@ -134,7 +134,7 @@
   [level2-val has-container?]
   (if has-container?
     (let [cn (:container-node level2-val)]
-      (if (= :html_element (:kind cn))
+      (if (= :css (:kind cn))
         (:rendered-text cn)
         (:text cn)))
     (:scoped-text level2-val)))
@@ -309,7 +309,8 @@
                                     has-container?
                                     (get-in source-entry [:hashes :container_exact_sha256])
 
-                                    (nil? (:span source-entry))
+                                    (nil? (or (:span source-entry)
+                                              (get-in source-entry [:container :refinedBy])))
                                     (get-in source-entry [:hashes :quote_sha256])
 
                                     :else nil)

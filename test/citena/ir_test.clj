@@ -48,7 +48,7 @@
       (let [leaf (get-in (:value res) [:nodes 0 :children 0])]
         (is (= :linter_rule (:kind leaf)))
         (is (= "ruff/E501" (:rule_name leaf)))
-        (is (= :derived (:origin leaf)))
+        (is (= :cited (:origin leaf)))
         (is (= ["lint" "python"] (:tags leaf))))))
 
   (testing "rejects invalid extension leaf payload fields"

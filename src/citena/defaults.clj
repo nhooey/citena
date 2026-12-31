@@ -332,12 +332,13 @@
           (if (seq hints) {vcs-ns hints} {}))
 
         :web_doc
-        (let [hints (compact (concat [(get-field :url) (get-field :archive_url)]
+        (let [hints (compact (concat [(get-field :url) (get-field :version_url)]
                                      (get-field :locators)))]
           (if (seq hints) {"web" hints} {}))
 
         :bibliographic
-        (let [hints (compact (concat [(get-field :doi) (get-field :isbn) (get-field :url)]
+        (let [hints (compact (concat [(get-field :doi) (get-field :isbn)
+                                      (get-field :url) (get-field :version_url)]
                                      (get-field :locators)))]
           (if (seq hints) {"identifiers" hints} {}))
 

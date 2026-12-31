@@ -28,7 +28,7 @@
     (testing "lookup by format keyword or container selector"
       (is (result/ok? (parser/lookup-parser reg :markdown)))
       (is (result/ok? (parser/lookup-parser reg {:kind :heading_section :heading_path ["Intro"]})))
-      (is (result/ok? (parser/lookup-parser reg {:kind :html_element :selector "article"})))
+      (is (result/ok? (parser/lookup-parser reg {:kind :css :value "article"})))
       (is (result/ok? (parser/lookup-parser reg {:kind :json_pointer :pointer "/a"})))
       (is (result/ok? (parser/lookup-parser reg {:kind :columns :delimiter :whitespace :columns [1]}))))
 

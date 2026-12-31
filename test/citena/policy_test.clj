@@ -138,16 +138,16 @@
 (deftest additive-container-exclude-and-extraction-policy-test
   (let [eff-pol {:outer_churn :suppress
                  :html_exclude ["nav.toc" ".copy-button" "time"]}
-        base-container {:kind :html_element
-                        :selector "article#limits"}
-        with-local {:kind :html_element
-                    :selector "article#limits"
+        base-container {:kind :css
+                        :value "article#limits"}
+        with-local {:kind :css
+                    :value "article#limits"
                     :exclude [".currency-toggle" "time"]}
-        opt-out {:kind :html_element
-                 :selector "article#limits"
+        opt-out {:kind :css
+                 :value "article#limits"
                  :inherit_exclude false}
-        opt-out-local {:kind :html_element
-                       :selector "article#limits"
+        opt-out-local {:kind :css
+                       :value "article#limits"
                        :inherit_exclude false
                        :exclude [".only-local"]}]
     (is (= ["nav.toc" ".copy-button" "time"]
@@ -179,7 +179,7 @@
 
     (testing "permits container-scoped, output_scope-scoped, report-policy, and unanchored/snapshot-only citations"
       (is (result/ok? (policy/validate-citation-policy
-                       {:container {:kind :html_element :selector "main"}
+                       {:container {:kind :css :value "main"}
                         :span {:exact "x" :match_mode :rendered_text}
                         :hashes {:file_sha256 "a"}}
                        suppress-pol)))
@@ -223,8 +223,8 @@
                                                :check_policy (when (seq extra-ex)
                                                                {:html_exclude_extra extra-ex})}})
                       eff-pol (:value pol-res)
-                      container (cond-> {:kind :html_element
-                                         :selector "main"
+                      container (cond-> {:kind :css
+                                         :value "main"
                                          :inherit_exclude inherit?}
                                   (seq local-ex) (assoc :exclude local-ex))
                       merged (policy/effective-container container eff-pol)
@@ -254,7 +254,7 @@
                              {:all-profiles (:value all-res)
                               :source-entry {:profile "base"}
                               :citation {:check_policy {:ignore_spans [{:start "[" :end "]"}]}}}))
-            container {:kind :html_element :selector "main"}]
+            container {:kind :css :value "main"}]
         (is (= [{:start "(a " :end ")" :max_chars 32}] (:ignore_spans eff-base)))
         (is (= [{:start "(b " :end ")" :max_chars 24}] (:ignore_spans eff-child)))
         (is (= [{:start "[" :end "]"}] (:ignore_spans eff-cit)))
@@ -293,7 +293,7 @@
       (is (result/ok? (policy/validate-citation-policy {:source_id "w" :mode :cite} pol)))
       ;; Container-scoped and output_scope-scoped citations remain valid.
       (is (result/ok? (policy/validate-citation-policy
-                       {:container {:kind :html_element :selector "main"}
+                       {:container {:kind :css :value "main"}
                         :span {:exact "x" :match_mode :rendered_text}}
                        pol)))
       (is (result/ok? (policy/validate-citation-policy

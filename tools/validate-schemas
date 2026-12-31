@@ -34,6 +34,12 @@ for schema_file in "${schema_files[@]}"; do
                    and has("citena.ThreadComment")
                    and has("citena.ThreadSnapshot")
                    and has("citena.ThreadWatermark")
+                   and has("citena.CssSelector")
+                   and has("citena.TextQuoteSelector")
+                   and has("citena.RangeSelector")
+                   and has("citena.EpistemicEdge")
+                   and has("citena.EdgeRelation")
+                   and has("citena.EdgeWarrant")
                    and has("citena.WatchLockDocument")
                    and has("citena.VerifyReport"))' "${schema_file}" >/dev/null; then
       printf 'Invalid defs.schema.json catalog: %s\n' "${schema_file}" >&2
@@ -62,7 +68,12 @@ for schema_file in "${schema_files[@]}"; do
   done
 done
 
-if jq -e '[recurse | objects | select(has("snapshot_sha256"))] | length > 0' "${schemas_dir}/sources.schema.json" >/dev/null; then
-  printf 'Found forbidden legacy snapshot_sha256 property in sources.schema.json\n' >&2
+if jq -e '[recurse | objects | select(has("snapshot_sha256") or has("archive_url") or has("accessed_at"))] | length > 0' "${schemas_dir}/sources.schema.json" >/dev/null; then
+  printf 'Found forbidden legacy snapshot_sha256, archive_url, or accessed_at property in sources.schema.json\n' >&2
+  exit 1
+fi
+
+if jq -e '[recurse | objects | select(."const" == "html_element")] | length > 0' "${schemas_dir}/citations.schema.json" "${schemas_dir}/sources.schema.json" "${schemas_dir}/defs.schema.json" >/dev/null; then
+  printf 'Found forbidden legacy html_element container kind in exported schemas\n' >&2
   exit 1
 fi

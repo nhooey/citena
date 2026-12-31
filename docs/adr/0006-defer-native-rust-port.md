@@ -1,6 +1,6 @@
 # ADR 0006 — Defer native Rust core rewrite in favor of GraalVM native image
 
-- **Status:** Accepted (updated: `provenance.yaml` superseded `.json` outputs, `packages.<system>.default` now selects `citena-graal` with `citena-leyden` fallback, and the unused synthesis and external parser-worker IPC subsystems were pruned in favor of pure in-process deterministic parsing).
+- **Status:** Accepted (updated: `provenance.yaml` superseded `.json` outputs, `packages.<system>.default` selects `citena-graal` with `citena-jvm` fallback, and the unused synthesis and external parser-worker IPC subsystems were pruned in favor of pure in-process deterministic parsing).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Keep Clojure as the sole core engine

@@ -1,6 +1,6 @@
 # ADR 0005 — Runtime packaging and benchmarking
 
-- **Status:** Accepted.
+- **Status:** Accepted (updated: after `citena-graal` became the default runtime in [ADR 0006](0006-defer-native-rust-port.md), the historical benchmark variants `citena-jvm-tiered1`, `citena-custom-jdk`, and `citena-leyden` plus `tools/gen-graal-config.clj` were retired; `flake.nix` now ships `citena-graal` and `citena-jvm`, falling back to `citena-jvm` on `x86_64-darwin`, with minimal resource metadata under `resources/META-INF/native-image/`).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Multi-runtime Nix package matrix and platform gating

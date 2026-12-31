@@ -1,11 +1,11 @@
 # ADR 0008 — Standard `citena/` directory layout and first-class snapshot store
 
-- **Status:** Accepted (updated: synthesis lockfile standardized on `synth.lock.yaml` alongside `provenance.yaml` and `drift-report.yaml`).
+- **Status:** Accepted (updated: emitted artifacts standardized on YAML 1.2 — `provenance.yaml` and `drift-report.yaml` — and the unused synthesis lockfile was pruned).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Visible `citena/` repository convention and pure-core shell loader
 
-Repositories organize `citena` manifests and vendored local snapshots under a single visible `citena/` root (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`, `watch.yaml`, `ledger.yaml` / `ledgers/*.yaml`, `synth.lock.json`, `snapshots/`), configured via `project.default_dir: citena` and `project.snapshots_dir: snapshots` in `resources/citena/defaults.yaml`.
+Repositories organize `citena` manifests and vendored local snapshots under a single visible `citena/` root (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`, `watch.yaml`, `watch.lock.yaml`, `ledger.yaml` / `ledgers/*.yaml`, `snapshots/`), configured via `project.default_dir: citena` and `project.snapshots_dir: snapshots` in `resources/citena/defaults.yaml`.
 When `--project` is omitted on CLI commands, `citena.cli` auto-discovers `./citena/` (falling back to `.` only when manifests exist directly in the current working directory) while honoring explicit `--project DIR` overrides.
 
 `citena.api/load-project` remains 100% pure in-memory; `citena.shell.fs/load-project-dir` provides the single-call thin-shell entry point returning `{:project ... :source-store ... :project-dir ...}` with `citena/snapshots/` auto-mounted so downstream Clojure callers drop custom `:source-store` walkers.

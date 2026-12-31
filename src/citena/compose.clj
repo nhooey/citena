@@ -52,7 +52,7 @@
 
 (defn- heading-edit
   [^bytes raw-bytes {:keys [level style byte-start byte-end]} target-level normalize-atx?]
-  (let [raw (String. (markdown/slice-bytes raw-bytes byte-start byte-end)
+  (let [raw (String. ^bytes (markdown/slice-bytes raw-bytes byte-start byte-end)
                      StandardCharsets/UTF_8)
         replacement (cond
                       (and (= style :setext) (<= target-level 2) (not normalize-atx?))
@@ -126,7 +126,7 @@
                (let [edits (mapv (fn [{:keys [heading target-level]}]
                                    (heading-edit raw-bytes heading target-level normalize-atx?))
                                  checked)
-                     updated (markdown/replace-byte-ranges raw-bytes edits)]
+                     ^bytes updated (markdown/replace-byte-ranges raw-bytes edits)]
                  (result/ok (String. updated StandardCharsets/UTF_8)))))))))))
 
 (defn- rebase-to-target-level
@@ -262,7 +262,7 @@
           (if (seq (:errors outcome))
             (result/errors (:errors outcome))
             (let [edits (tokens->edits raw-bytes (:tokens outcome))]
-              (result/ok (String. (markdown/replace-byte-ranges raw-bytes edits)
+              (result/ok (String. ^bytes (markdown/replace-byte-ranges raw-bytes edits)
                                   StandardCharsets/UTF_8)))))))))
 
 (defn- format-inline-agent-reasons

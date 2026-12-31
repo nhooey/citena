@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-out_dir="${1:-schemas}"
-exec clojure -M -m citena.schema export "${out_dir}"

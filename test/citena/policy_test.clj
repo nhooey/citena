@@ -505,6 +505,25 @@
         (is (= 1 (get-in drifted [:value :exit_code])))
         (is (some #{:quote_drift} (get-in drifted [:value :failures])))))
 
+    (testing "public-only-findings rejects local_file, private, copyrighted, and non-public visibility (including non-keyword)"
+      (let [bad-g {:sources {"pub" {:witness {:witness_id "w-pub" :kind :web_doc :url "https://example.org/ok"}}
+                             "loc" {:witness {:witness_id "w-loc" :kind :local_file :path "/secret/a.md"}}
+                             "prv" {:witness {:witness_id "w-prv" :kind :web_doc :url "https://example.org/p" :private true}}
+                             "vis" {:witness {:witness_id "w-vis" :kind :web_doc :url "https://example.org/v" :visibility :private}}
+                             "vis-int" {:witness {:witness_id "w-vis-int" :kind :web_doc :url "https://example.org/vi" :visibility 42}}
+                             "cpy" {:witness {:witness_id "w-cpy" :kind :bibliographic :title "Book" :visibility :copyrighted}}}}
+            bad-findings (policy/public-only-findings bad-g)
+            ok-findings (policy/public-only-findings
+                         {:sources {"pub" (get-in bad-g [:sources "pub"])
+                                    "explicit" {:witness {:witness_id "w-exp"
+                                                          :kind :web_doc
+                                                          :visibility :public
+                                                          :url "https://example.org/exp"}}}})]
+        (is (= 5 (count bad-findings)))
+        (is (every? #(= :policy/non-public-witness (:code %)) bad-findings))
+        (is (not (string/includes? (pr-str bad-findings) "/secret/a.md")))
+        (is (empty? ok-findings))))
+
     (testing "closed PolicyConfig and PolicyFinding Malli schemas validate cleanly"
       (is (result/ok? (schema/validate :citena/PolicyConfig
                                        {:require_public true

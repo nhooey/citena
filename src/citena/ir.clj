@@ -6,8 +6,7 @@
    [citena.markdown.commonmark :as commonmark]
    [citena.result :as result]
    [citena.schema :as schema]
-   [clojure.set :as set]
-   [clojure.string :as string])
+   [clojure.set :as set])
   (:import
    (citena.markdown.commonmark CommonMarkAdapter)
    (java.nio.charset StandardCharsets)))
@@ -410,8 +409,3 @@
     (if (seq errs)
       (result/errors errs)
       (check-malli-registry leaf-handlers))))
-
-(defn blank-body?
-  "Returns true when `body` is nil or contains only whitespace."
-  [body]
-  (or (nil? body) (string/blank? body)))

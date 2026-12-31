@@ -6,18 +6,7 @@ cp -rL "${src}" "${work}"
 chmod -R u+w "${work}"
 
 export HOME="${TMPDIR}/home"
-mkdir -p "${HOME}/.m2" "${HOME}/.gitlibs" "${HOME}/.clojure"
-cp -rL "${depsCache}/.m2/repository" "${HOME}/.m2/repository"
-chmod -R u+w "${HOME}/.m2/repository"
-ln -s "${depsCache}/.gitlibs/libs" "${HOME}/.gitlibs/libs"
-ln -s "${depsCache}/.gitlibs/_repos" "${HOME}/.gitlibs/_repos"
-ln -s "${depsCache}/.clojure/deps.edn" "${HOME}/.clojure/deps.edn"
-ln -s "${depsCache}/.clojure/tools" "${HOME}/.clojure/tools"
-
-export CLJ_CONFIG="${HOME}/.clojure"
-export CLJ_CACHE="${TMPDIR}/cp_cache"
-export GITLIBS="${HOME}/.gitlibs"
-export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+mkdir -p "${HOME}"
 
 expected_schemas=(
   citations.schema.json
@@ -46,7 +35,7 @@ done
 
 exported="${TMPDIR}/exported"
 cd "${work}"
-clojure -M -m citena.schema export "${exported}"
+"${citenaBin}" schema export --out "${exported}"
 diff -ru "${exported}" "${schemasPackage}"
 
 # Verify Draft 2020-12 dialect, #/$defs/ (no legacy definitions), and zero remote $id fields.
@@ -75,19 +64,19 @@ fi
 bundled_dir="${TMPDIR}/bundled"
 mkdir -p "${bundled_dir}"
 
-clojure -M -m citena.cli schema bundle \
+"${citenaBin}" schema bundle \
   --input "${work}/test/fixtures/schemas/composite.template.yaml" \
   --out "${bundled_dir}/composite.schema.json"
-clojure -M -m citena.cli schema bundle \
+"${citenaBin}" schema bundle \
   --input "${work}/test/fixtures/schemas/composite.template.yaml" \
   --out "${bundled_dir}/composite.schema.json" \
   --check
 
-clojure -M -m citena.cli schema bundle \
+"${citenaBin}" schema bundle \
   --input "${work}/test/fixtures/schemas/composite-allof.template.yaml" \
   --open-allof \
   --out "${bundled_dir}/composite-allof.schema.json"
-clojure -M -m citena.cli schema bundle \
+"${citenaBin}" schema bundle \
   --input "${work}/test/fixtures/schemas/composite-allof.template.yaml" \
   --open-allof \
   --out "${bundled_dir}/composite-allof.schema.json" \

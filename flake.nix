@@ -87,51 +87,6 @@
             ];
           };
 
-          citena-jvm-tiered1 = clj-nix.lib.mkCljApp {
-            inherit pkgs;
-            modules = [
-              (
-                baseCljModule
-                // {
-                  java-opts = [ "-XX:TieredStopAtLevel=1" ];
-                  customJdk.enable = false;
-                  nativeImage.enable = false;
-                }
-              )
-            ];
-          };
-
-          citena-custom-jdk = clj-nix.lib.mkCljApp {
-            inherit pkgs;
-            modules = [
-              (
-                baseCljModule
-                // {
-                  customJdk.enable = true;
-                  nativeImage.enable = false;
-                }
-              )
-            ];
-          };
-
-          leydenTrainingFixture = lib.fileset.toSource {
-            root = ./spec/fixtures/drift/01-fresh;
-            fileset = ./spec/fixtures/drift/01-fresh;
-          };
-
-          citena-leyden-jar = pkgs.runCommand "citena-leyden-jar-${citenaVersion}" {
-            citenaJvm = citena-jvm;
-          } (builtins.readFile ./tools/stage-leyden-jar);
-
-          citena-leyden = pkgs.runCommand "citena-leyden-${citenaVersion}" {
-            citenaLeydenJar = citena-leyden-jar;
-            pinnedJdk = toolchain.pinnedJdk;
-            runtimeShell = pkgs.runtimeShell;
-            trainingFixture = leydenTrainingFixture;
-            trainingSourceSpec = "policy=${leydenTrainingFixture}/sources";
-            meta.mainProgram = "citena";
-          } (builtins.readFile ./tools/build-leyden);
-
           supportsGraal = !(pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isx86_64);
 
           citena-graal = clj-nix.lib.mkCljApp {
@@ -166,16 +121,13 @@
             gh = pkgs.gh;
           } (builtins.readFile ./tools/build-capture-adapters);
 
-          defaultCitena = if supportsGraal then citena-graal else citena-leyden;
+          defaultCitena = if supportsGraal then citena-graal else citena-jvm;
         in
         {
           packages = {
             inherit
               citena-capture-adapters
-              citena-custom-jdk
               citena-jvm
-              citena-jvm-tiered1
-              citena-leyden
               ;
             citena = defaultCitena;
             default = defaultCitena;

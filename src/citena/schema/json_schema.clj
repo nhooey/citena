@@ -262,13 +262,13 @@
                     (str (json/generate-string schema-doc {:pretty true}) "\n")])))
           pairs)))
 
-(def ^:private atomic-move-opts
+(def ^:private ^"[Ljava.nio.file.CopyOption;" atomic-move-opts
   (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
 
-(def ^:private replace-move-opts
+(def ^:private ^"[Ljava.nio.file.CopyOption;" replace-move-opts
   (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))
 
-(def ^:private empty-open-opts
+(def ^:private ^"[Ljava.nio.file.OpenOption;" empty-open-opts
   (make-array OpenOption 0))
 
 (defn- write-file-atomic!

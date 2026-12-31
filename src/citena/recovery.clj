@@ -110,8 +110,8 @@
     (let [effective-distance (if (some? explicit-distance)
                                explicit-distance
                                (max 1000 (* 2 (.length search-text))))
-          dmp (new-dmp threshold effective-distance)
-          probe (bitap-probe pattern)
+          ^DiffMatchPatch dmp (new-dmp threshold effective-distance)
+          ^String probe (bitap-probe pattern)
           match-idx (.matchMain dmp search-text probe 0)]
       (when (>= match-idx 0)
         (let [[start-idx end-idx candidate-quote score]

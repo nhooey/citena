@@ -23,14 +23,6 @@
       inherit (toolchain) pinnedJdk pinnedClojure;
       cljPkgs = pkgs.extend inputs.clj-nix.overlays.default;
       sentencePerLine = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
-      sentencePerLineCheck = pkgs.writeShellApplication {
-        name = "citena-markdown-sentence-per-line";
-        runtimeInputs = [
-          pkgs.babashka
-          sentencePerLine
-        ];
-        text = ''exec bb ${../tools/markdown-sentence-per-line-check.clj} "$@"'';
-      };
 
       depsCache = cljPkgs.mk-deps-cache {
         clojure = pinnedClojure;
@@ -64,22 +56,16 @@
         {
           name,
           pkg,
-          verifyLeydenAot ? false,
         }:
-        pkgs.runCommand "citena-conformance-${name}" (
-          {
-            inherit depsCache;
-            citenaBin = "${pkg}/bin/citena";
-            src = cljSrc;
-            nativeBuildInputs = [
-              pinnedClojure
-              pinnedJdk
-            ];
-          }
-          // lib.optionalAttrs verifyLeydenAot {
-            verifyLeydenAot = "1";
-          }
-        ) (builtins.readFile ../tools/check-conformance-cli);
+        pkgs.runCommand "citena-conformance-${name}" {
+          inherit depsCache;
+          citenaBin = "${pkg}/bin/citena";
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+          ];
+        } (builtins.readFile ../tools/check-conformance-cli);
 
       pulldownCmarkParity = pkgs.rustPlatform.buildRustPackage {
         pname = "verify-pulldown-cmark-parity";
@@ -109,20 +95,8 @@
         bench.variants = {
           enable = true;
           packages = {
-            citena-custom-jdk = {
-              attr = "citena-custom-jdk";
-              bin = "citena";
-            };
             citena-jvm = {
               attr = "citena-jvm";
-              bin = "citena";
-            };
-            citena-jvm-tiered1 = {
-              attr = "citena-jvm-tiered1";
-              bin = "citena";
-            };
-            citena-leyden = {
-              attr = "citena-leyden";
               bin = "citena";
             };
           }
@@ -185,7 +159,7 @@
           enable = true;
           rust = true;
           yaml = true;
-          markdownSentencePerLinePkg = sentencePerLineCheck;
+          markdownSentencePerLinePkg = sentencePerLine;
         };
       };
 
@@ -203,25 +177,9 @@
           nativeBuildInputs = [ pkgs.clj-kondo ];
         } (builtins.readFile ../tools/check-clj-kondo);
 
-        conformance-custom-jdk = mkConformanceCheck {
-          name = "custom-jdk";
-          pkg = self.packages.${system}.citena-custom-jdk;
-        };
-
         conformance-jvm = mkConformanceCheck {
           name = "jvm";
           pkg = self.packages.${system}.citena-jvm;
-        };
-
-        conformance-jvm-tiered1 = mkConformanceCheck {
-          name = "jvm-tiered1";
-          pkg = self.packages.${system}.citena-jvm-tiered1;
-        };
-
-        conformance-leyden = mkConformanceCheck {
-          name = "leyden";
-          pkg = self.packages.${system}.citena-leyden;
-          verifyLeydenAot = true;
         };
 
         pulldown-cmark-parity =
@@ -236,36 +194,24 @@
             '';
 
         schemas = pkgs.runCommand "citena-schemas-check" {
-          inherit depsCache;
+          citenaBin = "${self.packages.${system}.citena}/bin/citena";
           schemasPackage = self.packages.${system}.schemas;
           src = cljSrc;
           nativeBuildInputs = [
-            pinnedClojure
-            pinnedJdk
             pkgs.check-jsonschema
             pkgs.diffutils
             pkgs.jq
           ];
         } (builtins.readFile ../tools/check-schemas);
 
-        sentence-per-line-canary = pkgs.runCommand "citena-sentence-per-line-canary" {
-          fixture = ../test/fixtures/markdown/gfm-alert-canary.md;
-          nativeBuildInputs = [
-            sentencePerLine
-            pkgs.gnugrep
-          ];
-        } ''bash ${../tools/check-sentence-per-line-canary} "$fixture"'';
-
         tests = pkgs.runCommand "citena-tests" {
           inherit depsCache;
-          CITENA_RUST_PARSER_WORKER = "${pulldownCmarkParity}/bin/verify-pulldown-cmark-parity";
           src = cljSrc;
           nativeBuildInputs = [
             pinnedClojure
             pinnedJdk
             pkgs.babashka
             pkgs.git
-            pulldownCmarkParity
           ];
         } (builtins.readFile ../tools/check-tests);
       }
@@ -288,13 +234,6 @@
           '';
         };
 
-        env = [
-          {
-            name = "CITENA_RUST_PARSER_WORKER";
-            value = "${pulldownCmarkParity}/bin/verify-pulldown-cmark-parity";
-          }
-        ];
-
         packages = [
           cljPkgs.deps-lock
           config.treefmt.build.wrapper
@@ -316,12 +255,6 @@
           }
           {
             category = "build";
-            command = ''nix build .#citena-custom-jdk "$@"'';
-            help = "Build the jlink custom-JDK citena package";
-            name = "build-custom-jdk";
-          }
-          {
-            category = "build";
             command = ''nix build .#citena-graal "$@"'';
             help = "Build the GraalVM native-image citena package";
             name = "build-graal";
@@ -331,24 +264,6 @@
             command = ''nix build .#citena-jvm "$@"'';
             help = "Build the base AOT uberjar citena package";
             name = "build-jvm";
-          }
-          {
-            category = "build";
-            command = ''nix build .#citena-leyden "$@"'';
-            help = "Build the JDK 25 Project Leyden AOT cache citena package";
-            name = "build-leyden";
-          }
-          {
-            category = "build";
-            command = ''nix build .#citena-jvm-tiered1 "$@"'';
-            help = "Build the TieredStopAtLevel=1 citena package";
-            name = "build-tiered1";
-          }
-          {
-            category = "build";
-            command = ''exec "$PRJ_ROOT/tools/gen-graal-config.clj" "$@"'';
-            help = "Generate GraalVM native-image metadata via the tracing agent";
-            name = "gen-graal-config";
           }
 
           # dev
@@ -372,8 +287,8 @@
           }
           {
             category = "dev";
-            command = "nix flake update";
-            help = "Update root flake.lock inputs";
+            command = "nix flake update && nix flake update --flake ./dev";
+            help = "Update root and dev flake.lock inputs";
             name = "update-flake";
           }
         ];

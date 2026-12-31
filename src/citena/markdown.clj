@@ -97,9 +97,10 @@
                              :cursor cursor
                              :byte-start s
                              :byte-end e})))
-          (let [rep-bytes (if (bytes? replacement)
-                            ^bytes replacement
-                            (.getBytes ^String (or replacement "") StandardCharsets/UTF_8))]
+          (let [^bytes rep-bytes (if (bytes? replacement)
+                                   replacement
+                                   (let [^String s (or replacement "")]
+                                     (.getBytes s StandardCharsets/UTF_8)))]
             (when (> s cursor)
               (.write out raw-bytes cursor (- s cursor)))
             (when (pos? (alength rep-bytes))

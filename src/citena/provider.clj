@@ -473,9 +473,9 @@
                                 pres-url
                                 opts)))
 
-      :html_element
-      (let [selector (medley/assoc-some {:kind :html_element
-                                         :selector (:selector proj)}
+      :css
+      (let [selector (medley/assoc-some {:kind :css
+                                         :value (:value proj)}
                                         :exclude (when (seq (:exclude proj)) (:exclude proj)))]
         (result/map-ok
          (parser/extract-container-for parsers selector raw-bytes opts)

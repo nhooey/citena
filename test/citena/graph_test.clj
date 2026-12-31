@@ -75,7 +75,7 @@
    :nodes {"node-root" {:id "node-root"
                         :claim "Primary claim grounded in specification."
                         :disposition :included
-                        :origin :derived
+                        :origin :cited
                         :verification_status :verified
                         :citations [{:source_id "src-git"
                                      :mode :transclude
@@ -328,10 +328,10 @@
 
 (deftest first-party-frontier-query-test
   (let [frontier (graph/first-party-frontier (sample-graph))]
+    (is (= ["node-child" "node-grandchild" "node-rejected" "node-root"] (:cited frontier)))
     (is (= ["node-original"] (:original frontier)))
-    (is (= ["node-child" "node-grandchild" "node-rejected" "node-root"] (:derived frontier)))
-    (is (= ["node-untraced"] (:untraced frontier)))
-    (is (= {:original 1 :derived 4 :untraced 1} (:counts frontier)))))
+    (is (= ["node-untraced"] (:uncited frontier)))
+    (is (= {:cited 4 :original 1 :uncited 1} (:counts frontier)))))
 
 (deftest blast-radius-query-test
   (let [by-work (graph/blast-radius (sample-graph) "wk-spec")
@@ -653,7 +653,7 @@
                                  :witness web-witness}
                  "web-with-default" {:path "snapshots/spec.html"
                                      :profile "docs-site"
-                                     :container {:kind :html_element :selector "article#main"}
+                                     :container {:kind :css :value "article#main"}
                                      :span {:exact "quoted" :match_mode :rendered_text}
                                      :hashes {:file_sha256 sha-a
                                               :container_exact_sha256 sha-b
@@ -671,7 +671,7 @@
                                     :verification_status :verified
                                     :citations [{:source_id "web-volatile"
                                                  :mode :cite
-                                                 :container {:kind :html_element :selector "main"}
+                                                 :container {:kind :css :value "main"}
                                                  :span {:exact "hello" :match_mode :rendered_text}
                                                  :hashes {:file_sha256 sha-a
                                                           :container_exact_sha256 sha-b
@@ -761,8 +761,8 @@
             opt-out-no-hashes (validate-cit
                                {:source_id "web-with-default"
                                 :mode :cite
-                                :container {:kind :html_element
-                                            :selector "article#main"
+                                :container {:kind :css
+                                            :value "article#main"
                                             :inherit_exclude false}})]
         (is (result/ok? report-only) (pr-str report-only))
         (is (= sha-b (get-in report-only [:value :resolved_citations "n" 0 :hashes :container_exact_sha256])))
@@ -771,3 +771,40 @@
         (is (= sha-a (get-in extra-with-hashes [:value :resolved_citations "n" 0 :hashes :file_sha256])))
         (is (= sha-c (get-in extra-with-hashes [:value :resolved_citations "n" 0 :hashes :container_exact_sha256])))
         (is (result/err? opt-out-no-hashes))))))
+
+(deftest typed-epistemic-edges-validation-cycles-and-blast-radius-test
+  (let [base-graph
+        {:sources {"src-a" {:witness {:witness_id "w-a"
+                                      :kind :web_doc
+                                      :url "https://example.org/a"
+                                      :version_url "https://archive.example.org/a"
+                                      :version_date "2026-04-01"}}}
+         :nodes {"n-principle" {:id "n-principle"
+                                :origin :cited
+                                :verification_status :verified
+                                :citations [{:source_id "src-a" :mode :cite}]}
+                 "n-rule" {:id "n-rule"
+                           :origin :cited
+                           :verification_status :unsupported
+                           :traces_to [{:to "n-principle"
+                                        :relation :derives_from
+                                        :warrant {:kind "editorial"
+                                                  :summary "Derived from upstream principle."}}]}}}]
+    (testing "validates typed traces_to edges and traverses them in blast-radius and frontier"
+      (let [v-res (graph/validate-graph base-graph)
+            br (graph/blast-radius base-graph "src-a")
+            fr (graph/first-party-frontier base-graph)]
+        (is (result/ok? v-res) (pr-str v-res))
+        (is (= ["n-principle" "n-rule"] (:nodes br)))
+        (is (= ["n-principle" "n-rule"] (:cited fr)))))
+
+    (testing "rejects dangling typed traces_to targets and cycles through typed edges"
+      (let [dangling (assoc-in base-graph [:nodes "n-rule" :traces_to 0 :to] "missing-id")
+            cyclic (assoc-in base-graph [:nodes "n-principle" :traces_to]
+                             [{:to "n-rule" :relation :refines}])
+            d-res (graph/validate-graph dangling)
+            c-res (graph/validate-graph cyclic)]
+        (is (result/err? d-res))
+        (is (some #(= :graph/dangling-trace-id (:code %)) (:errors d-res)))
+        (is (result/err? c-res))
+        (is (some #(= :graph/cycle (:code %)) (:errors c-res)))))))

@@ -207,18 +207,18 @@
 
 (defn- pair-quote-preview
   [pair excerpt-placeholder]
-  (let [span (:span pair)
+  (let [span (or (:span pair) (get-in pair [:container :refinedBy]))
+        start-exact (get-in span [:startSelector :exact])
+        end-exact (get-in span [:endSelector :exact])
         raw-quote (cond
                     (some? (:exact span)) (:exact span)
-                    (some? (:start span)) (let [st (:start span)
-                                                en (:end span)]
-                                            (cond
-                                              (and (= st excerpt-placeholder)
-                                                   (= en excerpt-placeholder))
-                                              excerpt-placeholder
+                    (some? start-exact) (cond
+                                          (and (= start-exact excerpt-placeholder)
+                                               (= end-exact excerpt-placeholder))
+                                          excerpt-placeholder
 
-                                              (some? en) (str st " .. " en)
-                                              :else st))
+                                          (some? end-exact) (str start-exact " .. " end-exact)
+                                          :else start-exact)
                     :else nil)
         cleaned (when (some? raw-quote)
                   (-> (str raw-quote)
@@ -349,10 +349,10 @@
                    " preview=" (pr-str (:text_preview c))
                    "\n"))))
 
-      :html_element
+      :css
       (if (contains? insp :occurrences)
         (str header
-             "selector: " (:selector insp) " (matches=" (:match_count insp) ")\n"
+             "selector: " (:value insp) " (matches=" (:match_count insp) ")\n"
              (string/join
               ""
               (for [occ (:occurrences insp)]
@@ -368,7 +368,7 @@
                        (str "    kernel: " (pr-str (:rendered_text occ)) "\n")
                        (str "    error: " (get-in occ [:error :message]) "\n"))))))
         (str header
-             "selector: " (get-in insp [:container :selector])
+             "selector: " (get-in insp [:container :value])
              " (occurrence=" (:occurrence insp) "/" (:match_count insp) ")\n"
              (when-let [ec (format-exclude-counts (:exclude_counts insp))]
                (str "excludes: " ec "\n"))

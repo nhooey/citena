@@ -11,14 +11,14 @@ ledgers:
       hash_missing: 0
       release_triggered: 0
 first_party_frontier:
-  original: []
-  derived:
+  cited:
     - rule-1
-  untraced: []
+  original: []
+  uncited: []
   counts:
+    cited: 1
     original: 0
-    derived: 1
-    untraced: 0
+    uncited: 0
 witnesses:
   w-local:
     witness_id: w-local
@@ -26,7 +26,7 @@ witnesses:
     path: "[redacted-local-file]"
     redacted: true
 nodes:
-  - origin: derived
+  - origin: cited
     citation_reasons: []
     declared_disposition: included
     id: rule-1
@@ -47,6 +47,10 @@ author_clusters:
 traces_to:
   - from: rule-1
     to: src-1
+    relation: derives_from
+    warrant:
+      kind: editorial
+      summary: Direct derivation from specification section.
 works:
   wk-1:
     work_id: wk-1

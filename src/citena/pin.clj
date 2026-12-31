@@ -1,8 +1,8 @@
 (ns citena.pin
   "Pure offline citation pinning and minimal-kernel inspection engine across
-  Markdown AST containers, raw HTML `html_element` + `exclude` containers,
-  `local_cli` `output_scope` projections, whole-file anchors, and `mode: absence`
-  citations.
+  Markdown AST containers, raw HTML W3C `css` (`CssSelector`) + `exclude`
+  containers, `local_cli` `output_scope` projections, whole-file anchors, and
+  `mode: absence` citations.
 
   Performs zero filesystem or network I/O, shares exact resolution semantics
   with `citena.anchor`, validates every emitted citation against
@@ -34,19 +34,6 @@
    :source-entry nil
    :effective-policy nil})
 
-(defn- decode-container
-  [container]
-  (when (map? container)
-    (let [decoded (schema/decode :citena/Container container)]
-      (cond-> decoded
-        (sequential? (:exclude decoded)) (update :exclude vec)
-        (sequential? (:heading_path decoded)) (update :heading_path vec)))))
-
-(defn- decode-output-scope
-  [scope]
-  (when (map? scope)
-    (schema/decode :citena/OutputScope scope)))
-
 (defn- decode-span
   [span html-container?]
   (when (map? span)
@@ -57,6 +44,20 @@
         (nil? (:prefix decoded)) (dissoc :prefix)
         (nil? (:suffix decoded)) (dissoc :suffix)
         (nil? (:occurrence decoded)) (dissoc :occurrence)))))
+
+(defn- decode-container
+  [container]
+  (when (map? container)
+    (let [decoded (schema/decode :citena/Container container)]
+      (cond-> decoded
+        (sequential? (:exclude decoded)) (update :exclude vec)
+        (sequential? (:heading_path decoded)) (update :heading_path vec)
+        (map? (:refinedBy decoded)) (update :refinedBy decode-span (= :css (:kind decoded)))))))
+
+(defn- decode-output-scope
+  [scope]
+  (when (map? scope)
+    (schema/decode :citena/OutputScope scope)))
 
 (defn- summarize-markdown-container
   [c preview-chars]
@@ -113,7 +114,7 @@
                      :exclude_counts (:exclude-counts sc)
                      :rendered_text text
                      :container_exact_sha256 (hash/sha256-bytes (:raw-bytes sc))
-                     :container_norm_sha256 (hash/container-norm-sha256 :html_element text)}
+                     :container_norm_sha256 (hash/container-norm-sha256 :css text)}
               (seq rule-counts) (assoc :ignore_span_counts rule-counts))))))))
 
 (defn- resolve-pin-policy-context
@@ -177,7 +178,7 @@
   "Inspects offline UTF-8 `doc-input` (bytes or string) without mutating any
   files, supporting:
   - Markdown AST container listing (`:list-containers? true`) and single-container preview
-  - Raw HTML `html_element` + `exclude` occurrence listing and minimal-kernel preview
+  - Raw HTML W3C `css` (`CssSelector`) + `exclude` occurrence listing and minimal-kernel preview
   - `local_cli` `output_scope` projection preview
   - Whole-file preview with `file_sha256` and `snapshot_sha256` metadata
   - Optional `:sources-catalog` + `:source-id` volatility policy resolution."
@@ -220,7 +221,7 @@
 
                        (and is-html? (= :raw_markdown match-mode))
                        (result/err :anchor/invalid-match-mode
-                                   "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                                   "css containers require match_mode :rendered_text (raw_markdown is forbidden)"
                                    [:match_mode])
 
                        :else (result/ok nil))
@@ -242,10 +243,10 @@
          (and is-html? list-containers?)
          (result/map-ok
           (html/inspect-containers effective-bytes eval-container html-opts)
-          (fn [{:keys [selector exclude match-count occurrences]}]
+          (fn [{:keys [value exclude match-count occurrences]}]
             (merge base
-                   {:mode :html_element
-                    :selector selector
+                   {:mode :css
+                    :value value
                     :exclude exclude
                     :effective_exclude exclude
                     :match_count match-count
@@ -282,7 +283,7 @@
             (cond
               is-html?
               (cond-> (merge base
-                             {:mode :html_element
+                             {:mode :css
                               :container (:address container-node)
                               :effective_exclude (vec (:exclude container-node))
                               :occurrence (:occurrence container-node)
@@ -430,16 +431,18 @@
                          (recur (inc step) next-p next-s))))))))))))))
 
 (defn- emitted-container-address
-  [explicit-container? declared-container container-node effective-policy]
+  [explicit-container? declared-container container-node _effective-policy]
   (when (and explicit-container? (some? container-node))
-    (if (and (some? effective-policy)
-             (= :html_element (:kind container-node)))
-      (cond-> {:kind :html_element
-               :selector (:selector container-node)}
+    (if (= :css (:kind container-node))
+      (cond-> {:kind :css
+               :type "CssSelector"
+               :value (:value container-node)}
         (seq (:exclude declared-container)) (assoc :exclude (vec (:exclude declared-container)))
         (false? (:inherit_exclude declared-container)) (assoc :inherit_exclude false)
         (or (some? (:occurrence declared-container)) (> (:match-count container-node) 1))
-        (assoc :occurrence (:occurrence container-node)))
+        (assoc :occurrence (:occurrence container-node))
+        (some? (:refinedBy declared-container))
+        (assoc :refinedBy (anchor/canonicalize-span-selector (:refinedBy declared-container))))
       (:address container-node))))
 
 (defn pin
@@ -491,12 +494,15 @@
                                               declared-container)
                              is-html? (anchor/html-container? eval-container)
                              span (decode-span (:span spec) is-html?)
+                             has-refined-by? (map? (:refinedBy eval-container))
                              span-match-mode-only? (and (map? span) (empty? (dissoc span :match_mode)))
                              absence-whole-target? (and (= :absence mode)
                                                         (nil? output-scope)
+                                                        (not has-refined-by?)
                                                         (or (nil? span) span-match-mode-only?))
                              top-mm (when (some? (:match_mode spec)) (schema/decode :citena/MatchMode (:match_mode spec)))
                              effective-mm (or (:match_mode span)
+                                              (get-in eval-container [:refinedBy :match_mode])
                                               top-mm
                                               (if is-html? :rendered_text :raw_markdown))
                              auto-borders? (boolean (or (:auto-borders spec) (:auto_borders spec) (:auto-borders opts)))
@@ -533,9 +539,9 @@
                                        "auto-borders requires an explicit 1-based positive :occurrence"
                                        [:span :occurrence])
 
-                           (and (nil? span) (nil? output-scope) (not= :absence mode))
+                           (and (nil? span) (not has-refined-by?) (nil? output-scope) (not= :absence mode))
                            (result/err :anchor/invalid-span
-                                       "Citation pinning requires :span (exact or start/end) or :output_scope"
+                                       "Citation pinning requires :span (exact or startSelector/endSelector), :container.refinedBy, or :output_scope"
                                        [:span])
 
                            :else (result/ok nil))
@@ -583,6 +589,8 @@
                                                 declared-container
                                                 container-node
                                                 effective-policy)
+                             emitted-span (when (some? final-span)
+                                            (anchor/canonicalize-span-selector final-span))
                              normalized-check-policy (when (some? (:check_policy spec))
                                                        (policy/normalize-policy-layer (:check_policy spec)))
                              citation (medley/assoc-some {:source_id source-id
@@ -592,12 +600,13 @@
                                                          :path path
                                                          :output_scope (when explicit-scope? output-scope)
                                                          :container emitted-container
-                                                         :span final-span
+                                                         :span emitted-span
                                                          :check_policy normalized-check-policy
                                                          :origin (some-> (:origin spec) (->> (schema/decode :citena/Origin)))
                                                          :disposition (some-> (:disposition spec) (->> (schema/decode :citena/Disposition)))
                                                          :reasons (when (seq (:reasons spec)) (:reasons spec))
-                                                         :traces_to (when (seq (:traces_to spec)) (vec (:traces_to spec)))
+                                                         :traces_to (when (seq (:traces_to spec))
+                                                                      (mapv #(schema/decode :citena/TraceTarget %) (:traces_to spec)))
                                                          :release_range (:release_range spec)
                                                          :notes (:notes spec))]
                        valid-citation (schema/validate :citena/Citation citation)]
@@ -632,7 +641,7 @@
                             :byte_end (:byte-end container-node)
                             :container_exact_sha256 (:container_exact_sha256 hashes)
                             :container_norm_sha256 (:container_norm_sha256 hashes))
-                     (= :html_element (:kind container-node))
+                     (= :css (:kind container-node))
                      (assoc :effective_exclude (vec (:exclude container-node))
                             :exclude_counts (:exclude-counts container-node)
                             :match_count (:match-count container-node)

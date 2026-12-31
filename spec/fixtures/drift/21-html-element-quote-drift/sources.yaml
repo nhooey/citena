@@ -8,10 +8,10 @@ sources:
       witness_id: w-web-spec
       kind: web_doc
       url: https://example.org/spec
-      accessed_at: '2026-04-01T12:00:00Z'
+      version_date: '2026-04-01T12:00:00Z'
     container:
-      kind: html_element
-      selector: article#spec
+      kind: css
+      value: article#spec
       exclude:
         - .copy-button
         - nav.toc

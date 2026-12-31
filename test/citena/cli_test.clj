@@ -1099,7 +1099,7 @@
                   validated (schema/validate :citena/Citation decoded)]
               (is (result/ok? parsed-yaml))
               (is (result/ok? validated))
-              (is (= :html_element (get-in (:value validated) [:container :kind]))))
+              (is (= :css (get-in (:value validated) [:container :kind]))))
             (is (= 0 (:exit json-res)) (:err json-res))
             (let [j (json/parse-string (:out json-res) true)]
               (is (contains? j :citation))
@@ -1876,7 +1876,7 @@
                          "\n"
                          "FAKE_PRIVATE_KEY=DO_NOT_VENDOR\n")
         ex-expected "## Public\n\nSafe option = true\n"
-        html-cont {:kind :html_element :selector "article#a"}
+        html-cont {:kind :css :value "article#a"}
         html-span {:exact "Stable rule text." :match_mode :rendered_text}
         html-hashes (:hashes (:value (anchor/resolve-anchor v1-html {:container html-cont :span html-span})))
         payload-file (write-file! scripts "payload.txt" v1-html)
@@ -1900,8 +1900,8 @@
                           "      kind: web_doc\n"
                           "      url: https://example.org/page\n"
                           "    container:\n"
-                          "      kind: html_element\n"
-                          "      selector: article#a\n"
+                          "      kind: css\n"
+                          "      value: article#a\n"
                           "    span:\n"
                           "      exact: Stable rule text.\n"
                           "      match_mode: rendered_text\n"

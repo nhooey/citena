@@ -31,6 +31,36 @@
   [x]
   (and (string? x) (pos? (count x))))
 
+(defn- validate-trace-targets
+  [v path]
+  (cond
+    (nil? v) []
+    (not (vector? v))
+    [(result/error :graph/invalid-id-list
+                   "Expected a vector of target ID strings or epistemic edge maps"
+                   path)]
+
+    :else
+    (into []
+          (mapcat (fn [[idx item]]
+                    (let [res (schema/validate :citena/TraceTarget item)]
+                      (when (result/err? res)
+                        (result/errors-at res (conj path idx))))))
+          (map-indexed vector v))))
+
+(defn- check-dangling-trace-targets
+  [entries known-set code msg-prefix base-path]
+  (into []
+        (keep-indexed (fn [i entry]
+                        (when-let [id (query/trace-entry->target-id entry)]
+                          (when-not (contains? known-set id)
+                            (result/error code
+                                          (str msg-prefix id)
+                                          (if (map? entry)
+                                            (conj base-path i :to)
+                                            (conj base-path i)))))))
+        entries))
+
 (defn- validate-id-vector
   [v path]
   (cond
@@ -233,7 +263,8 @@
                 anchor (:anchor resolved)
                 anchor-result (cond
                                 (and (or (contains? anchor :span)
-                                         (contains? anchor :output_scope))
+                                         (contains? anchor :output_scope)
+                                         (some? (get-in anchor [:container :refinedBy])))
                                      (contains? anchor :hashes))
                                 (schema/validate :citena/Anchor anchor)
 
@@ -426,12 +457,12 @@
                                                            [:nodes node-id field])
                                          [])))
                              node-schema-fields)
-            trace-vec-errs (validate-id-vector (:traces_to node) [:nodes node-id :traces_to])
+            trace-vec-errs (validate-trace-targets (:traces_to node) [:nodes node-id :traces_to])
             dangling-trace-errs (if (empty? trace-vec-errs)
-                                  (check-dangling-ids (:traces_to node) all-targets
-                                                      :graph/dangling-trace-id
-                                                      "traces_to references unknown id: "
-                                                      [:nodes node-id :traces_to])
+                                  (check-dangling-trace-targets (:traces_to node) all-targets
+                                                                :graph/dangling-trace-id
+                                                                "traces_to references unknown id: "
+                                                                [:nodes node-id :traces_to])
                                   [])
             w-vec-errs (validate-id-vector (:witness_ids node) [:nodes node-id :witness_ids])
             dangling-w-errs (if (empty? w-vec-errs)
@@ -475,10 +506,10 @@
                                                c-res (schema/validate :citena/Citation citation)]
                                            (if (result/err? c-res)
                                              (update acc :errors into (result/errors-at c-res c-path))
-                                             (let [c-trace-errs (check-dangling-ids (:traces_to citation) all-targets
-                                                                                    :graph/dangling-trace-id
-                                                                                    "Citation traces_to references unknown id: "
-                                                                                    (conj c-path :traces_to))
+                                             (let [c-trace-errs (check-dangling-trace-targets (:traces_to citation) all-targets
+                                                                                              :graph/dangling-trace-id
+                                                                                              "Citation traces_to references unknown id: "
+                                                                                              (conj c-path :traces_to))
                                                    resolved-res (resolve-citation-with-index idx-map citation)]
                                                (if (result/err? resolved-res)
                                                  (update acc :errors into
@@ -582,12 +613,12 @@
    (query/author-clusters (index-graph graph) opts)))
 
 (defn first-party-frontier
-  "Partitions local nodes into `:original`, `:derived`, and `:untraced` sorted
+  "Partitions local nodes into `:cited`, `:original`, and `:uncited` sorted
   node-ID vectors plus `:counts`.
 
   Explicit node `:origin` takes precedence; otherwise nodes with any
-  `:citations`, `:traces_to`, or `:witness_ids` classify as `:derived` and
-  nodes without provenance links classify as `:untraced`."
+  `:citations`, `:traces_to`, or `:witness_ids` classify as `:cited` and
+  nodes without provenance links classify as `:uncited`."
   ([graph]
    (first-party-frontier graph {}))
   ([graph opts]

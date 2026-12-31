@@ -513,7 +513,9 @@
         anchored-cli-cit {:source_id "cli-anchored" :span cli-span :hashes cli-hashes}]
 
     (testing "anchored mounted web_doc snapshot evaluates 4-state drift with ambient_update on outer chrome churn"
-      (let [border-span {:start "with the " :end " here." :match_mode :raw_markdown}
+      (let [border-span {:startSelector {:exact "with the "}
+                         :endSelector {:exact " here."}
+                         :match_mode :raw_markdown}
             border-pinned (pin-anchor base-doc container border-span)
             border-cit {:source_id "web-anchored" :container container :span border-span :hashes border-pinned}
             fresh (drift/evaluate-drift [anchored-web-cit]
@@ -780,8 +782,8 @@
         html-rewrap (string/replace html-orig "Lead visible prose stays here." "Lead visible\nprose   stays here.")
         html-semantic (string/replace html-orig "Lead visible prose stays here." "Lead visible prose was edited.")
         html-quote-mutated (string/replace html-orig "Pinned quote line two." "Pinned quote line CHANGED.")
-        container {:kind :html_element
-                   :selector "article#spec"
+        container {:kind :css
+                   :value "article#spec"
                    :exclude [".copy-button" ".last-updated" "time"]}
         span {:exact "Pinned quote line one.\n\nPinned quote line two."
               :match_mode :rendered_text}
@@ -873,8 +875,8 @@
         html-outer-churn (-> html-doc
                              (string/replace "Date: 2026-01-01" "Date: 2026-12-20")
                              (string/replace "1m ago" "99m ago"))
-        html-container {:kind :html_element
-                        :selector "article#spec"
+        html-container {:kind :css
+                        :value "article#spec"
                         :exclude [".copy-button" "time"]}
         html-cits (mapv (fn [i]
                           (let [span {:exact (str "rule-" i " ok.") :match_mode :rendered_text}]
@@ -1069,7 +1071,7 @@
                         :span {:exact "x" :match_mode :raw_markdown}
                         :hashes {:file_sha256 bad-utf8-sha :quote_sha256 bad-utf8-sha}}
           html-raw-cit {:source_id "s"
-                        :container {:kind :html_element :selector "p"}
+                        :container {:kind :css :value "p"}
                         :span {:exact "x" :match_mode :raw_markdown}
                         :hashes (pin-anchor base-doc {:kind :paragraph :heading_path ["guide"] :index 0}
                                             {:exact "pinned quote" :match_mode :raw_markdown})}
@@ -1157,20 +1159,20 @@
                                          :kind :web_doc
                                          :url "https://example.org/limits"}}}
         ;; Effective exclude for cit-inherited = ["nav.toc" "time.updated" ".currency-toggle"]
-        eff-container {:kind :html_element
-                       :selector "section#limits"
+        eff-container {:kind :css
+                       :value "section#limits"
                        :exclude ["nav.toc" "time.updated" ".currency-toggle"]}
         span {:exact "Context limit is 200k tokens." :match_mode :rendered_text}
         pinned-inherited (pin-anchor html-v1 eff-container span)
         ;; Effective exclude for cit-opt-out = [] (inherit_exclude: false)
-        opt-out-container {:kind :html_element
-                           :selector "section#limits"
+        opt-out-container {:kind :css
+                           :value "section#limits"
                            :inherit_exclude false}
         pinned-opt-out (pin-anchor html-v1 opt-out-container span)
         cit-inherited {:citation_id "c-inh"
                        :source_id "web-limits"
-                       :container {:kind :html_element
-                                   :selector "section#limits"
+                       :container {:kind :css
+                                   :value "section#limits"
                                    :exclude [".currency-toggle"]}
                        :span span
                        :hashes pinned-inherited}
@@ -1204,11 +1206,11 @@
           html-v2 "<!doctype html><html><body><header>H2</header><article id=\"a\"><nav class=\"toc\">T2</nav><p>Alpha.</p><p>Beta.</p></article></body></html>"
           profiles {"site" {:extends "volatile-web" :html_exclude ["nav.toc"]}}
           sources {"w" {:path "p.html" :profile "site" :witness {:witness_id "w1" :kind :web_doc :url "https://example.org"}}}
-          eff-container {:kind :html_element :selector "article#a" :exclude ["nav.toc"]}
+          eff-container {:kind :css :value "article#a" :exclude ["nav.toc"]}
           h1 (pin-anchor html-v1 eff-container {:exact "Alpha." :match_mode :rendered_text})
           h2 (pin-anchor html-v1 eff-container {:exact "Beta." :match_mode :rendered_text})
-          cit1 {:source_id "w" :container {:kind :html_element :selector "article#a"} :span {:exact "Alpha." :match_mode :rendered_text} :hashes h1}
-          cit2 {:source_id "w" :container {:kind :html_element :selector "article#a" :inherit_exclude true} :span {:exact "Beta." :match_mode :rendered_text} :hashes h2}
+          cit1 {:source_id "w" :container {:kind :css :value "article#a"} :span {:exact "Alpha." :match_mode :rendered_text} :hashes h1}
+          cit2 {:source_id "w" :container {:kind :css :value "article#a" :inherit_exclude true} :span {:exact "Beta." :match_mode :rendered_text} :hashes h2}
           rep (drift/evaluate-drift [cit1 cit2] {:sources sources :profiles profiles :source-store (constantly html-v2)})]
       (is (= 1 (get-in rep [:stats :files_parsed])))
       (is (= 1 (get-in rep [:stats :containers_evaluated])))
@@ -1253,7 +1255,7 @@
                              :rewrap (string/replace d "Lead prose." "Lead\nprose.")
                              :semantic (string/replace d "Lead prose." (str "Edited " noise "."))
                              :quote (string/replace d "Beta quote." (str "Mutated " noise ".")))
-                           {:kind :html_element :selector "article#a" :exclude [".c"]}
+                           {:kind :css :value "article#a" :exclude [".c"]}
                            {:exact "Beta quote." :match_mode :rendered_text}]))
                       pinned (pin-anchor orig container span)
                       cit {:source_id "s" :path "p" :container container :span span :hashes pinned}
@@ -1283,7 +1285,7 @@
                                          :repo "https://example.org/r.git"
                                          :rev "0123456789abcdef"
                                          :path "guide.md"}}}
-        html-cont {:kind :html_element :selector "article#a"}
+        html-cont {:kind :css :value "article#a"}
         html-span {:exact "Stable quote." :match_mode :rendered_text}
         md-cont {:kind :paragraph :heading_path ["Spec"] :index 0}
         md-span {:exact "Static prose." :match_mode :raw_markdown}
@@ -1414,7 +1416,7 @@
                                :outer (string/replace orig "H1" (str "H-" noise))
                                :semantic (string/replace orig "Lead." (str "Lead-" noise "."))
                                :quote (string/replace orig "Quote." (str "Quote-" noise ".")))
-                      cont {:kind :html_element :selector "article#a"}
+                      cont {:kind :css :value "article#a"}
                       span {:exact "Quote." :match_mode :rendered_text}
                       sources {"w" {:path "p.html"
                                     :profile "volatile-web"

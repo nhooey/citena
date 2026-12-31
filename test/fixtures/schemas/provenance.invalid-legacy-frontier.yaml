@@ -1,0 +1,17 @@
+ledgers: []
+first_party_frontier:
+  original: []
+  derived: []
+  untraced: []
+  counts:
+    original: 0
+    derived: 0
+    untraced: 0
+witnesses: {}
+nodes: []
+schema_version: 1
+author_clusters:
+  works: []
+  sources: []
+traces_to: []
+works: {}

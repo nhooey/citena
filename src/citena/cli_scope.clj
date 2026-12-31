@@ -174,7 +174,7 @@
 (defn project-border-section
   "Extracts the UTF-8 substring bounded by literal `:start` and `:end` markers
   (with optional `:prefix`, `:suffix`, and 1-based `:occurrence`) after CRLF/CR
-  normalization, matching `BorderSpan` deterministic semantics."
+  normalization, matching `RangeSelector` deterministic semantics."
   [^String text scope]
   (result/let-ok [{:keys [start end prefix suffix occurrence]}
                   (decode-and-validate-scope :citena/BorderSectionOutputScope

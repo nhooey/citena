@@ -88,6 +88,20 @@
           selectors)
     []))
 
+(defn- check-css-container
+  [path container]
+  (if (and (map? container) (= :css (:kind container)))
+    (vec (concat
+          (when (contains? container :value)
+            (let [res (html/validate-css-selector (:value container) (conj path :value))]
+              (when (result/err? res)
+                [(result/error :schema/invalid-css-selector
+                               (-> res :errors first :message)
+                               (conj path :value))])))
+          (when (contains? container :exclude)
+            (check-css-selector-list (conj path :exclude) (:exclude container)))))
+    []))
+
 (defn- check-policy-selectors
   [path policy]
   (if (map? policy)
@@ -154,7 +168,10 @@
              (< (second (:lines ex)) (first (:lines ex))))
         (conj (result/error :schema/invalid-excerpt-lines
                             "Snapshot excerpt lines [start, end] requires end >= start"
-                            (conj path :lines)))))
+                            (conj path :lines)))
+
+        has-container?
+        (into (check-css-container (conj path :container) (:container ex)))))
     []))
 
 (defn- check-snapshot-descriptor
@@ -222,6 +239,8 @@
      :overlay (when (contains? entry :hashes)
                 (check-overlay-hash-pair path (:container entry) (:hashes entry)))
      nil)
+   (when (contains? entry :container)
+     (check-css-container (conj path :container) (:container entry)))
    (when (contains? entry :output_scope)
      (check-output-scope (conj path :output_scope) (:output_scope entry)))
    (when (and check-snapshot? (contains? entry :snapshot))
@@ -286,11 +305,15 @@
                                :citena/ExperimentWitness :citena/Witness)
     (check-witness [] value)
 
+    (:citena/CssSelector :citena/Container)
+    (check-css-container [] value)
+
     :citena/Anchor
     (vec (concat (when (and (not (contains? value :span))
-                            (not (contains? value :output_scope)))
+                            (not (contains? value :output_scope))
+                            (nil? (get-in value [:container :refinedBy])))
                    [(result/error :schema/missing-span
-                                  "Anchor must specify :span or :output_scope"
+                                  "Anchor must specify :span, :container.refinedBy, or :output_scope"
                                   [:span])])
                  (check-entry-invariants [] value {:hashes-mode :always-container})))
 

@@ -136,7 +136,7 @@
 (defn- canonical-container-key
   [container]
   (if (anchor/html-container? container)
-    (dissoc container :inherit_exclude)
+    (dissoc container :inherit_exclude :type :refinedBy)
     container))
 
 (defn- store-container-level

@@ -62,7 +62,7 @@
    :blockquote :markdown
    :fenced_code :markdown
    :table :markdown
-   :html_element :html
+   :css :html
    :json_pointer :json
    :columns :cli
    :border_section :cli})

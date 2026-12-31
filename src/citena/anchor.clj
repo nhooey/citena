@@ -24,13 +24,47 @@
   #{:raw_markdown :rendered_text})
 
 (defn html-container?
-  "Returns true when `container` is a map selecting an `:html_element` container."
+  "Returns true when `container` is a map selecting a W3C `:css` (`CssSelector`) container."
   [container]
-  (and (map? container) (= :html_element (:kind container))))
+  (and (map? container) (= :css (:kind container))))
+
+(defn effective-span
+  "Returns the effective Level 3 span selector from `{:span :container}`,
+  falling back to `:container.refinedBy` when `:span` is omitted."
+  [{:keys [span container]}]
+  (or span (when (map? container) (:refinedBy container))))
+
+(defn canonicalize-span-selector
+  "Adds canonical W3C Web Annotation `:type` discriminators to a
+  `TextQuoteSelector` or `RangeSelector` map."
+  [span]
+  (when (map? span)
+    (cond
+      (contains? span :exact)
+      (assoc span :type "TextQuoteSelector")
+
+      (or (contains? span :startSelector) (contains? span :endSelector))
+      (cond-> (assoc span :type "RangeSelector")
+        (map? (:startSelector span))
+        (assoc-in [:startSelector :type] "TextQuoteSelector")
+        (map? (:endSelector span))
+        (assoc-in [:endSelector :type] "TextQuoteSelector"))
+
+      :else span)))
+
+(defn canonicalize-container-selector
+  "Adds canonical W3C Web Annotation `:type` discriminators to a `:css`
+  container map (and any nested `:refinedBy` span selector)."
+  [container]
+  (if (html-container? container)
+    (cond-> (assoc container :type "CssSelector")
+      (map? (:refinedBy container))
+      (update :refinedBy canonicalize-span-selector))
+    container))
 
 (defn validate-match-mode
   "Validates `match-mode` (`:raw_markdown` or `:rendered_text`) and enforces
-  that `:html_element` containers always use `:rendered_text`."
+  that `:css` containers always use `:rendered_text`."
   ([match-mode html-container?]
    (validate-match-mode match-mode html-container? [:span :match_mode]))
   ([match-mode html-container? error-path]
@@ -42,7 +76,7 @@
 
      (and html-container? (not= :rendered_text match-mode))
      (result/err :anchor/invalid-match-mode
-                 "html_element containers require match_mode :rendered_text (raw_markdown is forbidden)"
+                 "css containers require match_mode :rendered_text (raw_markdown is forbidden)"
                  error-path)
 
      :else
@@ -74,40 +108,97 @@
      {:prefix (subs target-text p-start start)
       :suffix (subs target-text end s-end)})))
 
-(defn- validate-span-shape
-  [{:keys [exact start end] :as span-spec}]
+(defn- validate-text-quote-bound
+  [bound path]
   (cond
-    (and (some? exact) (or (some? start) (some? end)))
+    (not (map? bound))
     (result/err :anchor/invalid-span
-                "Span selector must specify either :exact or :start/:end, not both"
+                "RangeSelector bound must be a TextQuoteSelector map"
+                path)
+
+    (and (contains? bound :type) (not= "TextQuoteSelector" (:type bound)))
+    (result/err :anchor/invalid-span
+                (str "RangeSelector bound :type must be \"TextQuoteSelector\", got " (pr-str (:type bound)))
+                (conj path :type))
+
+    (not (and (string? (:exact bound)) (pos? (count (:exact bound)))))
+    (result/err :anchor/invalid-span
+                "RangeSelector bound :exact must be a non-empty string"
+                (conj path :exact))
+
+    (and (some? (:prefix bound)) (not (string? (:prefix bound))))
+    (result/err :anchor/invalid-span
+                "RangeSelector bound :prefix must be a string"
+                (conj path :prefix))
+
+    (and (some? (:suffix bound)) (not (string? (:suffix bound))))
+    (result/err :anchor/invalid-span
+                "RangeSelector bound :suffix must be a string"
+                (conj path :suffix))
+
+    :else
+    (result/ok bound)))
+
+(defn- validate-span-shape
+  [{:keys [type exact startSelector endSelector] :as span-spec}]
+  (cond
+    (or (contains? span-spec :start) (contains? span-spec :end))
+    (result/err :anchor/invalid-span
+                "Legacy :start/:end BorderSpan is unsupported; use W3C RangeSelector :startSelector/:endSelector"
+                [:span])
+
+    (and (some? exact) (or (some? startSelector) (some? endSelector)))
+    (result/err :anchor/invalid-span
+                "Span selector must specify either :exact or :startSelector/:endSelector, not both"
                 [:span])
 
     (some? exact)
-    (if (and (string? exact) (pos? (count exact)))
+    (cond
+      (and (contains? span-spec :type) (not= "TextQuoteSelector" type))
+      (result/err :anchor/invalid-span
+                  (str "TextQuoteSelector :type must be \"TextQuoteSelector\", got " (pr-str type))
+                  [:span :type])
+
+      (and (string? exact) (pos? (count exact)))
       (result/ok span-spec)
+
+      :else
       (result/err :anchor/invalid-span "Span :exact must be a non-empty string" [:span :exact]))
 
-    (and (some? start) (some? end))
-    (if (and (string? start) (pos? (count start))
-             (string? end) (pos? (count end)))
-      (result/ok span-spec)
+    (and (some? startSelector) (some? endSelector))
+    (if (and (contains? span-spec :type) (not= "RangeSelector" type))
       (result/err :anchor/invalid-span
-                  "Span :start and :end must be non-empty strings"
-                  [:span]))
+                  (str "RangeSelector :type must be \"RangeSelector\", got " (pr-str type))
+                  [:span :type])
+      (result/let-ok [_ (validate-text-quote-bound startSelector [:span :startSelector])
+                      _ (validate-text-quote-bound endSelector [:span :endSelector])]
+        (result/ok span-spec)))
 
     :else
     (result/err :anchor/invalid-span
-                "Span selector must provide :exact or both :start and :end"
+                "Span selector must provide :exact or both :startSelector and :endSelector"
                 [:span])))
 
+(defn- find-first-matching-bound
+  [^String target-text {:keys [exact prefix suffix]} from-idx]
+  (let [elen (.length ^String exact)]
+    (loop [pos (int from-idx)]
+      (let [idx (.indexOf target-text ^String exact pos)]
+        (when-not (neg? idx)
+          (if (and (utf8/prefix-matches? target-text idx prefix)
+                   (utf8/suffix-matches? target-text (+ idx elen) suffix))
+            idx
+            (recur (inc idx))))))))
+
 (defn find-span-matches
-  "Finds all deterministic matches of `span-spec` (`:exact` or `:start` + `:end`
-  with optional `:prefix` and `:suffix`) inside `target-text`, attaching 1-based
+  "Finds all deterministic matches of `span-spec` (W3C `TextQuoteSelector`
+  `:exact` or `RangeSelector` `:startSelector` + `:endSelector`, with optional
+  `:prefix` and `:suffix`) inside `target-text`, attaching 1-based
   `:occurrence`, `:start`, `:end`, `:quote`, and surrogate-safe surrounding
   `:prefix`/`:suffix` context diagnostics to every candidate match."
   ([^String target-text span-spec]
    (find-span-matches target-text span-spec {}))
-  ([^String target-text {:keys [exact start end prefix suffix] :as span-spec}
+  ([^String target-text {:keys [exact startSelector endSelector prefix suffix] :as span-spec}
     {:keys [context-chars] :or {context-chars diagnostic-context-chars}}]
    (result/let-ok [_ (validate-span-shape span-spec)]
      (let [format-matches (fn [candidates kind-label unbordered-count]
@@ -129,22 +220,31 @@
            (format-matches (map (fn [pos] {:start pos :end (+ pos elen) :quote exact}) raw-hits)
                            "exact text"
                            (count raw-hits)))
-         (let [start-hits (utf8/find-all-indices target-text start 0)
-               slen (.length ^String start)
-               elen (.length ^String end)
-               unbordered-pairs
+         (let [^String s-exact (:exact startSelector)
+               ^String e-exact (:exact endSelector)
+               s-prefix (:prefix startSelector)
+               s-suffix (:suffix startSelector)
+               slen (.length s-exact)
+               elen (.length e-exact)
+               raw-start-hits (utf8/find-all-indices target-text s-exact 0)
+               unbordered-count (count (keep (fn [s-pos]
+                                               (let [e-pos (.indexOf target-text e-exact (int (+ s-pos slen)))]
+                                                 (when-not (neg? e-pos) e-pos)))
+                                             raw-start-hits))
+               bordered-pairs
                (into []
                      (keep (fn [s-pos]
-                             (let [e-pos (.indexOf target-text ^String end (int (+ s-pos slen)))]
-                               (when (not (neg? e-pos))
+                             (when (and (utf8/prefix-matches? target-text s-pos s-prefix)
+                                        (utf8/suffix-matches? target-text (+ s-pos slen) s-suffix))
+                               (when-let [e-pos (find-first-matching-bound target-text endSelector (+ s-pos slen))]
                                  (let [end-pos (+ e-pos elen)]
                                    {:start s-pos
                                     :end end-pos
                                     :quote (subs target-text s-pos end-pos)})))))
-                     start-hits)]
-           (format-matches unbordered-pairs
-                           "start/end borders"
-                           (count unbordered-pairs))))))))
+                     raw-start-hits)]
+           (format-matches bordered-pairs
+                           "RangeSelector bounds"
+                           unbordered-count)))))))
 
 (defn select-occurrence
   "Selects a single unambiguous match from `matches` using optional 1-based
@@ -180,8 +280,8 @@
 
 (defn resolve-span
   "Extracts a quoted substring deterministically from `target-text` using
-  border selectors (`:exact` or `:start` + `:end`, optional `:prefix`,
-  `:suffix`, and 1-based `:occurrence`)."
+  W3C selectors (`:exact` or `:startSelector` + `:endSelector`, optional
+  `:prefix`, `:suffix`, and 1-based `:occurrence`)."
   [^String target-text {:keys [occurrence] :as span-spec}]
   (result/let-ok [{:keys [kind-label unbordered-count matches]}
                   (find-span-matches target-text span-spec)]
@@ -239,7 +339,7 @@
 (defn validate-container-selector
   "Validates structural container selector invariants (supported `:kind`,
   non-empty `heading_path` for `:heading_section`, standard CSS subset for
-  `:html_element`, or RFC 6901 pointer for `:json_pointer`) without parsing the
+  `:css`, or RFC 6901 pointer for `:json_pointer`) without parsing the
   document."
   [container]
   (cond
@@ -249,8 +349,14 @@
     (not (map? container))
     (result/err :anchor/invalid-container "Container selector must be a map" [:container])
 
-    (= :html_element (:kind container))
-    (html/validate-container-spec container)
+    (= :css (:kind container))
+    (result/let-ok [_ (html/validate-container-spec container)
+                    _ (if-let [refined (:refinedBy container)]
+                        (result/let-ok [_ (validate-match-mode (:match_mode refined) true [:container :refinedBy :match_mode])
+                                        _ (result/map-error-path (validate-span-spec refined) [:container :refinedBy])]
+                          (result/ok nil))
+                        (result/ok nil))]
+      (result/ok container))
 
     (= :json_pointer (:kind container))
     (json-parser/validate-container-spec container)
@@ -270,17 +376,19 @@
 
 (defn validate-anchor-spec
   "Validates `{:output_scope :container :span}` pre-parse invariants (required
-  `:span` or `:output_scope`, valid `:match_mode`, `:html_element` requiring
-  `:rendered_text`, valid span shape, and valid container selector)."
-  [{:keys [output_scope container span]}]
-  (let [has-scope? (some? output_scope)
-        has-span? (some? span)
+  `:span`, `:container.refinedBy`, or `:output_scope`, valid `:match_mode`,
+  `:css` requiring `:rendered_text`, valid span shape, and valid container
+  selector)."
+  [{:keys [output_scope container] :as spec}]
+  (let [eff-span (effective-span spec)
+        has-scope? (some? output_scope)
+        has-span? (some? eff-span)
         is-html? (html-container? container)
         match-mode (if has-span?
-                     (when (map? span) (:match_mode span))
+                     (when (map? eff-span) (:match_mode eff-span))
                      (if is-html? :rendered_text :raw_markdown))]
-    (if (or (and (not has-scope?) (not (map? span)))
-            (and has-span? (not (map? span))))
+    (if (or (and (not has-scope?) (not (map? eff-span)))
+            (and has-span? (not (map? eff-span))))
       (result/err :anchor/invalid-span "Anchor :span must be a map" [:span])
       (result/let-ok [_ (if (or has-span? is-html?)
                           (validate-match-mode match-mode is-html?)
@@ -289,7 +397,7 @@
                           (cli-scope/validate-output-scope output_scope)
                           (result/ok nil))
                       _ (if has-span?
-                          (validate-span-spec span)
+                          (validate-span-spec eff-span)
                           (result/ok nil))
                       _ (validate-container-selector container)]
         (result/ok {:has-scope? has-scope?
@@ -338,7 +446,7 @@
     (or (nil? container-node) (empty? ignore-spans))
     (result/ok container-node)
 
-    (= :html_element (:kind container-node))
+    (= :css (:kind container-node))
     (result/map-ok
      (policy/scrub-volatile-spans (:rendered-text container-node) ignore-spans scrub-opts)
      (fn [{:keys [text rule-counts]}]
@@ -453,11 +561,12 @@
   `resolve-container-level`, returning the complete resolved anchor map with
   `hashes` (`file_sha256`, optional `container_exact_sha256` and
   `container_norm_sha256`, and `quote_sha256`)."
-  ([file-sha container-level {:keys [output_scope container span]} opts]
-   (let [has-scope? (some? output_scope)
-         has-span? (some? span)
+  ([file-sha container-level {:keys [output_scope container] :as spec} opts]
+   (let [eff-span (effective-span spec)
+         has-scope? (some? output_scope)
+         has-span? (some? eff-span)
          match-mode (if has-span?
-                      (:match_mode span)
+                      (:match_mode eff-span)
                       (if (html-container? container) :rendered_text :raw_markdown))
          {:keys [container-node scoped-text
                  container-exact-sha256 container-norm-sha256
@@ -465,7 +574,7 @@
      (result/let-ok [^String target-text (resolve-level2-target-text container-level match-mode opts)
                      {:keys [quote start end occurrence]}
                      (if has-span?
-                       (resolve-span target-text span)
+                       (resolve-span target-text eff-span)
                        (result/ok {:quote target-text
                                    :start 0
                                    :end (.length target-text)

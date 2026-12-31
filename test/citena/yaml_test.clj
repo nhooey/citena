@@ -145,8 +145,8 @@
         citation {:source_id "src-web"
                   :mode :cite
                   :path "snapshots/doc.html"
-                  :container {:kind :html_element
-                              :selector "article#api"
+                  :container {:kind :css
+                              :value "article#api"
                               :exclude [".copy-button" "time"]}
                   :span {:exact "on\nyes\n2026-04-01T12:00:00Z"
                          :match_mode :rendered_text}

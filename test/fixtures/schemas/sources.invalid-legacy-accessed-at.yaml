@@ -1,0 +1,8 @@
+schema_version: 1
+sources:
+  src-web:
+    witness:
+      witness_id: w-web
+      kind: web_doc
+      url: https://example.org/spec
+      accessed_at: "2026-04-01T12:00:00Z"

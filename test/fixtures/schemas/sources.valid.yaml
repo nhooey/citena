@@ -81,8 +81,8 @@ sources:
       url: https://example.org/spec/guide
       locators:
         - https://mirror.example.org/spec/guide
-      archive_url: https://archive.example.org/spec/guide
-      accessed_at: "2026-04-01T12:00:00Z"
+      version_url: https://archive.example.org/spec/guide
+      version_date: "2026-04-01T12:00:00Z"
   src-cli:
     path: snapshots/git-version.txt
     output_scope:
@@ -137,14 +137,16 @@ sources:
       html_exclude_extra:
         - .feedback-widget
     container:
-      kind: html_element
-      selector: main > article.docs
+      kind: css
+      type: CssSelector
+      value: main > article.docs
       exclude:
         - .copy-button
         - .last-updated
         - time
       inherit_exclude: true
     span:
+      type: TextQuoteSelector
       exact: quoted html text
       match_mode: rendered_text
     hashes:
@@ -182,7 +184,7 @@ sources:
       rev: 0123456789abcdef
       path: blobs/probe.clj
       blob_sha: fedcba9876543210
-      accessed_at: "2026-04-01T12:00:00Z"
+      version_date: "2026-04-01T12:00:00Z"
   src-gh-issue:
     path: snapshots/issue-42.json
     snapshot:
@@ -194,7 +196,7 @@ sources:
       presentation_url: https://github.com/example/repo/issues/42
       repo: example/repo
       number: 42
-      accessed_at: "2026-04-01T12:00:00Z"
+      version_date: "2026-04-01T12:00:00Z"
   src-gh-issue-comment:
     path: snapshots/issue-42-comment-2002.json
     snapshot:
@@ -207,7 +209,7 @@ sources:
       repo: example/repo
       number: 42
       comment_id: 2002
-      accessed_at: "2026-04-01T12:00:00Z"
+      version_date: "2026-04-01T12:00:00Z"
   src-mailing-list:
     path: snapshots/thread-1.json
     witness:

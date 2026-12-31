@@ -76,7 +76,7 @@
                          :title "Core Rules"
                          :children [{:id "rule-core"
                                      :kind :prose
-                                     :origin :derived
+                                     :origin :cited
                                      :verification_status :verified
                                      :citations [{:id "g1"
                                                   :source_id "pub-guide"
@@ -88,7 +88,7 @@
                                      :body "Rule: {{ref:g1}}."}
                                     {:id "rule-priv"
                                      :kind :prose
-                                     :origin :derived
+                                     :origin :cited
                                      :verification_status :verified
                                      :citations [{:source_id "priv-note"
                                                   :mode :diverge
@@ -240,7 +240,7 @@
         (is (result/ok? clusters-res))
         (is (= 1 (count (get-in clusters-res [:value :works]))))
         (is (result/ok? frontier-res))
-        (is (seq (get-in frontier-res [:value :derived])))
+        (is (seq (get-in frontier-res [:value :cited])))
         (is (result/ok? blast-res))
         (is (some #{"rule-core"} (get-in blast-res [:value :nodes])))
         (is (result/ok? pairs-res))

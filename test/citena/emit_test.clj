@@ -37,7 +37,7 @@
                          :title "Core Rules"
                          :children [{:id "r-keep"
                                      :kind :prose
-                                     :origin :derived
+                                     :origin :cited
                                      :body "Keep pure logic separate from I/O."
                                      :traces_to ["src-priv" "src-pub"]
                                      :citations [{:source_id "src-priv"
@@ -238,3 +238,30 @@
       (is (result/ok? (emit-prov/validate-report prov-report)))
       (is (sorted? (:works prov-report)))
       (is (sorted? (:witnesses prov-report))))))
+
+(deftest provenance-report-emits-typed-epistemic-edges-test
+  (let [ir-doc {:schema_version 1
+                :nodes [{:id "n-base"
+                         :kind :prose
+                         :origin :original
+                         :body "Base principle."}
+                        {:id "n-child"
+                         :kind :prose
+                         :origin :cited
+                         :body "Derived rule."
+                         :traces_to ["n-base"
+                                     {:to "n-base"
+                                      :relation :derives_from
+                                      :warrant {:kind "editorial"
+                                                :summary "Direct derivation."}}]}]}
+        assembled (:value (compose/assemble ir-doc))
+        report (emit-prov/build-report assembled)]
+    (is (result/ok? (emit-prov/validate-report report)) (pr-str (emit-prov/validate-report report)))
+    (is (= [{:from "n-child" :to "n-base"}
+            {:from "n-child"
+             :to "n-base"
+             :relation :derives_from
+             :warrant {:kind "editorial" :summary "Direct derivation."}}]
+           (:traces_to report)))
+    (is (= {:cited 1 :original 1 :uncited 0}
+           (get-in report [:first_party_frontier :counts])))))

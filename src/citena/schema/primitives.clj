@@ -52,8 +52,14 @@
 (def provider-format-values
   [:markdown :json :html :cli])
 
+(def origin-values
+  [:cited :original :uncited])
+
+(def edge-relation-values
+  [:derives_from :supports :refines :contradicts :supersedes :axiomatizes])
+
 (def provider-projection-kind-values
-  [:raw :json_pointer :html_element :heading_section :output_scope :thread_snapshot])
+  [:raw :json_pointer :css :heading_section :output_scope :thread_snapshot])
 
 (def attestation-tier-values
   [:ci_signed :ci_logged :local_reproducible :local_claimed])
@@ -126,7 +132,7 @@
   [:map {:closed true}
    [:kind kind]
    [:pointer {:optional true} rfc6901-pointer-schema]
-   [:selector {:optional true} non-empty-string]
+   [:value {:optional true} non-empty-string]
    [:exclude {:optional true} [:vector non-empty-string]]
    [:inner_format {:optional true} provider-format]])
 

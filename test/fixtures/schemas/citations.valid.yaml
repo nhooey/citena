@@ -1,9 +1,18 @@
 schema_version: 1
-origin: derived
+origin: cited
 disposition: included
 verification_status: verified
 traces_to:
   - claim-1
+  - to: claim-2
+    relation: supports
+    warrant:
+      kind: empirical_benchmark
+      summary: Measured across reference corpus.
+      verifier: citena-bench
+      artifact_sha256: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      details:
+        trials: 5
 reasons:
   - audience: maintainer
     text: Backed by a canonical structural Markdown citation.
@@ -32,8 +41,13 @@ citations:
     verification_status: partial
     path: config/app.toml
     span:
-      start: "[section]"
-      end: flag = true
+      type: RangeSelector
+      startSelector:
+        type: TextQuoteSelector
+        exact: "[section]"
+      endSelector:
+        type: TextQuoteSelector
+        exact: flag = true
       match_mode: rendered_text
     hashes:
       file_sha256: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -69,8 +83,9 @@ citations:
           end: " UTC)"
           max_chars: 40
     container:
-      kind: html_element
-      selector: article.docs > section#api
+      kind: css
+      type: CssSelector
+      value: article.docs > section#api
       exclude:
         - .copy-button
         - nav.toc
@@ -78,6 +93,7 @@ citations:
       inherit_exclude: false
       occurrence: 1
     span:
+      type: TextQuoteSelector
       exact: quoted html text
       match_mode: rendered_text
     hashes:

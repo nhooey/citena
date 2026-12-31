@@ -181,7 +181,11 @@
     (assoc m redacted-key true)))
 
 (def ^:private private-url-fields
-  [:presentation_url "presentation_url" :thread_uri "thread_uri" :url "url" :run_url "run_url"])
+  [:presentation_url "presentation_url"
+   :thread_uri "thread_uri"
+   :url "url"
+   :version_url "version_url"
+   :run_url "run_url"])
 
 (defn- redact-map-fields
   [m redact-path? path-placeholder excerpt-placeholder force-mark?]
@@ -259,8 +263,8 @@
 
 (def free-text-scrub-keys
   "Free-text map keys scrubbed of private witness paths when redacting outputs."
-  #{:text :notes :option :title :description :message :claim
-    "text" "notes" "option" "title" "description" "message" "claim"})
+  #{:text :notes :option :title :description :message :claim :summary
+    "text" "notes" "option" "title" "description" "message" "claim" "summary"})
 
 (defn scrub-string
   "Replaces every collected private path in `paths` inside string `text` with

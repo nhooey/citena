@@ -51,7 +51,7 @@
         html-quote (string/replace html-outer "200k tokens" "256k tokens")
         html-missing-sel "<!doctype html><html><body><main><p>Different page.</p></main></body></html>"
         ignore-spans [{:start "(page rendered " :end " UTC)" :max_chars 48}]
-        eff-cont {:kind :html_element :selector "article#limits" :exclude ["nav.toc" "time"]}
+        eff-cont {:kind :css :value "article#limits" :exclude ["nav.toc" "time"]}
         span {:exact "Context limit is 200k tokens" :match_mode :rendered_text}
         hashes (pin-hashes html-v1 eff-cont span {:ignore-spans ignore-spans})
         v1-sha (:file_sha256 hashes)
@@ -69,7 +69,7 @@
                                   :citations [{:source_id "web-limits"
                                                :mode :cite
                                                :verification_status :verified
-                                               :container {:kind :html_element :selector "article#limits"}
+                                               :container {:kind :css :value "article#limits"}
                                                :span span
                                                :hashes hashes}]}}]
 
@@ -185,7 +185,7 @@
           proj-with-cont {:sources {:schema_version 1
                                     :sources {"web" {:path "page.html"
                                                      :profile "volatile-web"
-                                                     :container {:kind :html_element :selector "article#a"}
+                                                     :container {:kind :css :value "article#a"}
                                                      :witness {:witness_id "w-web"
                                                                :kind :web_doc
                                                                :url "https://example.org/p"}}}}}
@@ -259,7 +259,7 @@
   (testing "mixed citation outer_churn overrides report self-consistent :outer_churn matching :should_update"
     (let [html-v1 "<html><body><header>H1</header><article id=\"a\"><p>Alpha.</p><p>Beta.</p></article></body></html>"
           html-outer "<html><body><header>H2</header><article id=\"a\"><p>Alpha.</p><p>Beta.</p></article></body></html>"
-          cont {:kind :html_element :selector "article#a"}
+          cont {:kind :css :value "article#a"}
           h1 (pin-hashes html-v1 cont {:exact "Alpha." :match_mode :rendered_text})
           h2 (pin-hashes html-v1 cont {:exact "Beta." :match_mode :rendered_text})
           ;; Volatile source with one citation overriding outer_churn: report -> :outer_churn :report, :should_update true
@@ -314,7 +314,7 @@
 (deftest snapshot-check-privacy-redaction-and-errors-test
   (let [html-v1 "<html><body><article id=\"a\"><p>Top secret launch code 9999.</p></article></body></html>"
         html-v2 "<html><body><article id=\"a\"><p>Top secret launch code 8888.</p></article></body></html>"
-        cont {:kind :html_element :selector "article#a"}
+        cont {:kind :css :value "article#a"}
         span {:exact "Top secret launch code 9999." :match_mode :rendered_text}
         hashes (pin-hashes html-v1 cont span)
         priv-proj {:sources {:schema_version 1
@@ -357,7 +357,7 @@
                              :identical html-v1
                              :outer (string/replace html-v1 "H1" (str "H-" noise))
                              :inner (string/replace html-v1 "Stable prose." (str "Edited " noise ".")))
-                      cont {:kind :html_element :selector "article#a"}
+                      cont {:kind :css :value "article#a"}
                       span {:exact "Quote." :match_mode :rendered_text}
                       hashes (pin-hashes html-v1 cont span)
                       proj {:sources {:schema_version 1

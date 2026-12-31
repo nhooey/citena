@@ -233,4 +233,28 @@
         (is (= "snapshots/public-spec.md" (:path rp)))
         (is (= "public rule" (get-in rp [:span :exact])))
         (is (= "refs/book.md" (:path rb)))
-        (is (= excerpt-placeholder (get-in rb [:span :exact])))))))
+        (is (= excerpt-placeholder (get-in rb [:span :exact]))))))
+
+  (testing "redacts Robust Links version_url on private witnesses while preserving it on public witnesses"
+    (let [priv-web {:witness {:witness_id "w-priv-web"
+                              :kind :web_doc
+                              :url "https://internal.example/spec"
+                              :version_url "https://archive.internal.example/20260401/spec"
+                              :version_date "2026-04-01"
+                              :private true}}
+          pub-web {:witness {:witness_id "w-pub-web"
+                             :kind :web_doc
+                             :url "https://example.org/spec"
+                             :version_url "https://archive.example.org/20260401/spec"
+                             :version_date "2026-04-01"
+                             :visibility :public}}
+          redacted-priv (privacy/redact-witness priv-web)
+          shown-priv (privacy/redact-witness priv-web {:show-private true})
+          redacted-pub (privacy/redact-witness pub-web)]
+      (is (= path-placeholder (get-in redacted-priv [:witness :url])))
+      (is (= path-placeholder (get-in redacted-priv [:witness :version_url])))
+      (is (= "2026-04-01" (get-in redacted-priv [:witness :version_date])))
+      (is (= "https://archive.internal.example/20260401/spec"
+             (get-in shown-priv [:witness :version_url])))
+      (is (= "https://archive.example.org/20260401/spec"
+             (get-in redacted-pub [:witness :version_url]))))))

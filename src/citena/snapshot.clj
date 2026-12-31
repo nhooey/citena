@@ -10,6 +10,7 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
+   [citena.kernel.overlay :as overlay]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
@@ -398,10 +399,7 @@
 
        :else
        (let [source-entry (get sources-map source-id)
-             raw-witness (:witness source-entry)
-             witness (if (and (map? raw-witness) (not (contains? raw-witness :witness_id)))
-                       (assoc raw-witness :witness_id source-id)
-                       raw-witness)
+             witness (overlay/normalize-source-witness source-id (:witness source-entry))
              combined-profiles (or all-profiles (policy/combine-profiles base-profiles profiles))]
          (result/let-ok [source-effective-policy
                          (policy/resolve-effective-policy
@@ -484,7 +482,7 @@
                                                :base-profiles base-profiles
                                                :max-ignore-span-chars max-ignore-span-chars}]
                              (result/let-ok [overlays (result/collect
-                                                       (map #(drift/merge-source-overlay sources-map % overlay-opts)
+                                                       (map #(overlay/merge-source-overlay sources-map % overlay-opts)
                                                             matching))]
                                (let [drift-report (drift/evaluate-drift
                                                    matching

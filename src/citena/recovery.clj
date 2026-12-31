@@ -10,6 +10,7 @@
    [citena.defaults :as defaults]
    [citena.drift :as drift]
    [citena.hash :as hash]
+   [citena.kernel.overlay :as overlay]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
@@ -298,7 +299,7 @@
 
 (defn- recover-citation
   [sources store parsers policy-opts show-private max-ignore-span-chars opts [cit item]]
-  (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
+  (let [overlay-res (overlay/merge-source-overlay (when (seq sources) sources) cit policy-opts)]
     (if (result/err? overlay-res)
       (result/ok (empty-project-proposal cit item nil (:reason item) show-private))
       (let [overlay (:value overlay-res)

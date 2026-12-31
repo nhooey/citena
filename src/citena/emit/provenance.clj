@@ -1,11 +1,11 @@
 (ns citena.emit.provenance
   "Pure deterministic `provenance.yaml` emitter backed by
-  `:citena/ProvenanceReport` in `citena.schema`, `citena.graph`, and
-  `citena.privacy`."
+  `:citena/ProvenanceReport` in `citena.schema`, `citena.epistemic.graph`,
+  `citena.epistemic.query`, and `citena.privacy`."
   (:require
    [citena.defaults :as defaults]
-   [citena.graph :as graph]
-   [citena.graph.query :as query]
+   [citena.epistemic.graph :as epistemic-graph]
+   [citena.epistemic.query :as epistemic-query]
    [citena.privacy :as privacy]
    [citena.result :as result]
    [citena.schema :as schema]
@@ -45,7 +45,7 @@
                  (let [from (:id rec)
                        node-targets (:traces_to rec)
                        cit-targets (mapcat :traces_to (:citations rec))]
-                   (keep #(query/normalize-trace-edge from %)
+                   (keep #(epistemic-query/normalize-trace-edge from %)
                          (concat node-targets cit-targets)))))
        distinct
        (sort-by (juxt :from :to
@@ -107,8 +107,8 @@
                  :witnesses witnesses
                  :nodes (mapv #(format-provenance-node % sources) records)
                  :traces_to (collect-trace-edges records)
-                 :author_clusters (graph/author-clusters graph-map redact-opts)
-                 :first_party_frontier (graph/first-party-frontier graph-map redact-opts)
+                 :author_clusters (epistemic-graph/author-clusters graph-map redact-opts)
+                 :first_party_frontier (epistemic-graph/first-party-frontier graph-map redact-opts)
                  :ledgers (format-ledger-entries resolved-ctx)}
          redacted (privacy/redact-provenance report redact-opts)]
      (if show-private

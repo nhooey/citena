@@ -344,12 +344,12 @@
     handle-pairs)
    (command-entry
     ["provenance"]
-    "Query provenance report, clusters, frontier, or blast-radius"
+    "Query provenance report, clusters, frontier, ground-closure, or blast-radius"
     (merge cli-common/common-spec
-           {:query {:ref "<report|clusters|frontier|blast-radius>"
+           {:query {:ref "<report|clusters|frontier|ground-closure|blast-radius>"
                     :default "report"
                     :desc "Provenance query kind"}
-            :target {:ref "<ID>" :desc "Target ID or path for blast-radius"}})
+            :target {:ref "<ID>" :desc "Target ID or path for blast-radius or node ID for ground-closure"}})
     handle-provenance)
    {:cmds ["schema"]
     :doc "Export or bundle offline Draft 2020-12 JSON Schemas"}

@@ -313,7 +313,7 @@
 (defn extraction-policy
   "Returns the canonical subset of effective extraction rules that influence
   Level 2 and Level 3 digests (excluding reporting-only fields such as
-  `:outer_churn`). Used by `citena.graph/overlay-citation` for inherited hash
+  `:outer_churn`). Used by `citena.kernel.overlay/overlay-citation` for inherited hash
   invalidation and by `citena.source_cache` for Level 2 container cache keys."
   [container effective-policy]
   (let [eff (effective-container container effective-policy)

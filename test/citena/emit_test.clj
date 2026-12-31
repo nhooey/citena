@@ -240,11 +240,19 @@
       (is (sorted? (:witnesses prov-report))))))
 
 (deftest provenance-report-emits-typed-epistemic-edges-test
-  (let [ir-doc {:schema_version 1
+  (let [sources {"src-base" {:witness {:witness_id "w-base"
+                                       :kind :web_doc
+                                       :url "https://example.org/base"}}}
+        ir-doc {:schema_version 1
                 :nodes [{:id "n-base"
                          :kind :prose
-                         :origin :original
+                         :origin :cited
+                         :citations [{:source_id "src-base" :mode :cite}]
                          :body "Base principle."}
+                        {:id "n-orig"
+                         :kind :prose
+                         :origin :original
+                         :body "Original preference."}
                         {:id "n-child"
                          :kind :prose
                          :origin :cited
@@ -255,7 +263,7 @@
                                       :warrant {:kind "editorial"
                                                 :summary "Direct derivation."}}]}]}
         assembled (:value (compose/assemble ir-doc))
-        report (emit-prov/build-report assembled)]
+        report (emit-prov/build-report (assoc assembled :sources sources))]
     (is (result/ok? (emit-prov/validate-report report)) (pr-str (emit-prov/validate-report report)))
     (is (= [{:from "n-child" :to "n-base"}
             {:from "n-child"
@@ -263,5 +271,5 @@
              :relation :derives_from
              :warrant {:kind "editorial" :summary "Direct derivation."}}]
            (:traces_to report)))
-    (is (= {:cited 1 :original 1 :uncited 0}
+    (is (= {:cited 2 :original 1 :uncited 0}
            (get-in report [:first_party_frontier :counts])))))

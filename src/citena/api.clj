@@ -6,17 +6,18 @@
   respects `citena.privacy` redaction unless `:show-private true`, and performs
   zero implicit filesystem, clock, or network I/O."
   (:require
-   [citena.anchor :as anchor]
    [citena.compose :as compose]
    [citena.defaults :as defaults]
-   [citena.drift :as drift]
    [citena.emit :as emit]
    [citena.emit.provenance :as emit-prov]
+   [citena.epistemic.graph :as epistemic-graph]
    [citena.frontend :as frontend]
    [citena.frontends.manifests :as manifests]
    [citena.frontends.yaml-tree :as yaml-tree]
-   [citena.graph :as graph]
    [citena.ir :as ir]
+   [citena.kernel.anchor :as kernel-anchor]
+   [citena.kernel.drift :as kernel-drift]
+   [citena.kernel.overlay :as kernel-overlay]
    [citena.ledger :as ledger]
    [citena.parser :as parser]
    [citena.pin :as pin]
@@ -26,8 +27,6 @@
    [citena.result :as result]
    [citena.routes :as routes]
    [citena.schema :as schema]
-   [citena.snapshot :as snapshot]
-   [citena.watch :as watch]
    [medley.core :as medley]))
 
 (def ^:private ir-citation-only-keys
@@ -296,9 +295,9 @@
                        (manifests/load-watch project)
                        (manifests/load-watch-lock project)])
                      :let [strict? (resolve-strict? config opts)
-                           watch (watch/merge-watch-lock watch-entries watch-lock)]
+                           watch (kernel-drift/merge-watch-lock watch-entries watch-lock)]
                      graph-map (build-project-graph project config sources-catalog manifest ir-doc)
-                     validated-graph (graph/validate-graph
+                     validated-graph (epistemic-graph/validate-graph
                                       graph-map
                                       (medley/assoc-some {:strict? strict?}
                                                          :providers (:providers opts)
@@ -382,7 +381,7 @@
                           (if (contains? opts :watch-gaps?)
                             (:watch-gaps? opts)
                             (get-in config [:drift :watch_gaps] true)))]
-    (drift/evaluate-drift
+    (kernel-drift/evaluate-drift
      (if (some? citations) citations (:all-citations proj))
      {:sources (when (seq (:sources proj)) (:sources proj))
       :profiles (:profiles proj)
@@ -487,7 +486,7 @@
                   (let [primary-key (or (:id cit) (:citation_id cit) (:source_id cit))]
                     (if (and (some? primary-key) (contains? excerpts primary-key))
                       (result/ok excerpts)
-                      (let [overlay-res (drift/merge-source-overlay (when (seq sources) sources) cit overlay-opts)]
+                      (let [overlay-res (kernel-overlay/merge-source-overlay (when (seq sources) sources) cit overlay-opts)]
                         (if (result/err? overlay-res)
                           overlay-res
                           (let [overlay (:value overlay-res)
@@ -498,7 +497,7 @@
                                     (and (nil? (:span overlay))
                                          (nil? (:output_scope overlay))))
                               (result/ok excerpts)
-                              (let [anchor-res (anchor/resolve-anchor
+                              (let [anchor-res (kernel-anchor/resolve-anchor
                                                 raw
                                                 (select-keys overlay [:output_scope :container :span])
                                                 (cond-> {:parsers parsers
@@ -646,7 +645,7 @@
                             :show-private show-private})
              flat-ir-nodes (when-let [ir-doc (:ir proj)]
                              (map :node (ir/flatten-nodes ir-doc)))
-             unused (graph/unused-witnesses
+             unused (epistemic-graph/unused-witnesses
                      (:graph proj)
                      {:show-private show-private
                       :ledgers (:ledgers proj)
@@ -715,9 +714,9 @@
              (schema/validate :citena/VerifyReport scrubbed))))))))
 
 (defn provenance
-  "Executes provenance queries (`:report`, `:clusters`, `:frontier`, or
-  `:blast-radius`) against the validated project graph, redacting private
-  witnesses unless `:show-private true`."
+  "Executes provenance queries (`:report`, `:clusters`, `:frontier`,
+  `:ground-closure`, or `:blast-radius`) against the validated epistemic graph,
+  redacting private witnesses unless `:show-private true`."
   ([project]
    (provenance project {}))
   ([project opts]
@@ -730,18 +729,31 @@
          (case query
            (:clusters :author-clusters)
            (result/ok (scrub-for-project proj
-                                         (graph/author-clusters graph-map redact-opts)
+                                         (epistemic-graph/author-clusters graph-map redact-opts)
                                          show-private))
 
            (:frontier :first-party-frontier)
            (result/ok (scrub-for-project proj
-                                         (graph/first-party-frontier graph-map redact-opts)
+                                         (epistemic-graph/first-party-frontier graph-map redact-opts)
                                          show-private))
+
+           :ground-closure
+           (if-let [target (:target opts)]
+             (if (contains? (:nodes graph-map) target)
+               (result/ok (scrub-for-project proj
+                                             (epistemic-graph/node-ground-closure graph-map target redact-opts)
+                                             show-private))
+               (result/err :api/unknown-target
+                           (str "Unknown node id for ground-closure: " target)
+                           [:target]))
+             (result/ok (scrub-for-project proj
+                                           (epistemic-graph/ground-closure graph-map redact-opts)
+                                           show-private)))
 
            :blast-radius
            (if-let [target (:target opts)]
              (result/ok (scrub-for-project proj
-                                           (graph/blast-radius graph-map target redact-opts)
+                                           (epistemic-graph/blast-radius graph-map target redact-opts)
                                            show-private))
              (result/err :api/missing-target
                          "blast-radius query requires :target"
@@ -770,7 +782,7 @@
    (with-project project opts
      (fn [proj]
        (let [show-private (resolve-show-private (:config proj) opts)
-             raw-pairs (graph/claim-source-pairs (:graph proj) {:show-private show-private})]
+             raw-pairs (epistemic-graph/claim-source-pairs (:graph proj) {:show-private show-private})]
          (result/ok (scrub-for-project proj raw-pairs show-private)))))))
 
 (defn export-schemas
@@ -843,7 +855,7 @@
      (fn [proj]
        (let [config (:config proj)
              show-private (resolve-show-private config opts)
-             res (snapshot/check-snapshot
+             res (kernel-drift/check-snapshot
                   {:sources (:sources proj)
                    :citations (:all-citations proj)
                    :profiles (:profiles proj)

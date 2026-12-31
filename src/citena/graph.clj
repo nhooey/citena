@@ -249,14 +249,6 @@
               (policy/validate-citation-policy resolved citation-policy
                                                {:max-ignore-span-chars max-ignore-span-chars}))))))))
 
-(defn resolve-citation
-  "Resolves a claim-level `citation` against `graph`'s `:sources`,
-  `:witnesses`, and `:works` maps, returning `{:ok true :value resolved}` or a
-  `citena.result` error when `source_id` is dangling or the overlaid anchor
-  violates `citena.schema/validate :citena/Anchor` invariants."
-  [graph citation]
-  (resolve-citation-with-index (index-graph graph) citation))
-
 (def ^:private graph-map-fields
   [[:works :graph/invalid-works "works must be a map"]
    [:sources :graph/invalid-sources "sources must be a map"]
@@ -641,15 +633,3 @@
    (unused-witnesses graph {}))
   ([graph opts]
    (query/unused-witnesses (index-graph graph) opts)))
-
-(defn check-public-only
-  "Validates that every witness in `graph` (`:sources` and top-level `:witnesses`)
-  is public (rejecting `local_file`, `private: true`, `copyrighted: true`, and
-  non-`public` `:visibility`), returning a `citena.result` envelope."
-  [graph]
-  (let [findings (policy/public-only-findings graph)]
-    (if (seq findings)
-      (result/errors (mapv (fn [{:keys [code message path]}]
-                             (result/error code message path))
-                           findings))
-      (result/ok graph))))

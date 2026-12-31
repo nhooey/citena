@@ -67,11 +67,6 @@
    :columns :cli
    :border_section :cli})
 
-(defn format-for-container-kind
-  "Returns the registered parser format keyword for `kind`, or nil if unknown."
-  [kind]
-  (get container-kind->format kind))
-
 (defn format-for-selector
   "Returns the registered parser format keyword for selector map `selector`
   (checking explicit `:format` first, then `:kind`), or nil if unknown."

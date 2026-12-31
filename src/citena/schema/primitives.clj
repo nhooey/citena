@@ -1,9 +1,7 @@
 (ns citena.schema.primitives
   "Shared primitive Malli schemas, canonical enum values, regexes, and
   parameterized configuration schema builders shared between `citena.defaults`
-  and `citena.schema.definitions`."
-  (:require
-   [clojure.string :as string]))
+  and `citena.schema.definitions`.")
 
 (def rfc6901-pointer-re
   "Regular expression matching an empty string or valid RFC 6901 JSON Pointer."
@@ -282,9 +280,3 @@
      [:draft {:optional true} non-empty-string]
      [:exported_schemas {:optional true} [:vector non-empty-string]]]]
    [:stores {:optional true} [:map-of map-key [:vector store-entry]]]])
-
-(defn non-blank-key?
-  "Returns true when `k` is a non-blank string or keyword."
-  [k]
-  (or (keyword? k)
-      (and (string? k) (not (string/blank? k)))))

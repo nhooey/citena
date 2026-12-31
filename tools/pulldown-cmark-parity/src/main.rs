@@ -1,4 +1,3 @@
-mod ndjson;
 mod normalize;
 mod parser;
 
@@ -7,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::ndjson::serve_ndjson;
 use crate::parser::{ContainerRecord, parse_containers};
 
 fn format_record_tsv(r: &ContainerRecord) -> String {
@@ -80,9 +78,6 @@ fn fixture_uses_crlf(dir: &Path) -> bool {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() == 1 && args[0] == "--serve-ndjson" {
-        return serve_ndjson();
-    }
     if args.len() == 2 && args[0] == "--dump" {
         let content = fs::read_to_string(&args[1]).expect("failed to read markdown file");
         for r in parse_containers(&content) {

@@ -1,6 +1,6 @@
 # ADR 0007 — Clean-break 0.x architecture and contract cleanup
 
-- **Status:** Accepted (updated: emitted artifacts standardized on YAML 1.2 — `synth.lock.yaml`, `provenance.yaml`, `drift-report.yaml` — while exported JSON Schemas remain `.schema.json`).
+- **Status:** Accepted (updated: emitted artifacts standardized on YAML 1.2 — `provenance.yaml` and `drift-report.yaml` — while exported JSON Schemas remain `.schema.json`, and the unused `citena.synth` / synthesis-lockfile subsystem was subsequently pruned).
 - **Normative spec:** [`spec/SPEC.md`](../../spec/SPEC.md).
 
 ## 1. Unified witness set, provenance/slicing separation, and `snake_case` contracts
@@ -21,7 +21,7 @@ UTF-8 byte conversion and strict decoding (`->utf8-bytes`, `decode-utf8`, `decod
 
 ## 3. YAML-only human manifests, unified loading pipeline, and 1-arg `:source-store`
 
-Human-authored manifests standardize strictly on `.yaml` (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`, `watch.yaml`, `ledger.yaml`, `ledgers/*.yaml`), keeping `.json` strictly for machine-generated artifacts (`synth.lock.json`, `provenance.json`, `drift-report.json`, exported schemas).
+Human-authored manifests standardize strictly on `.yaml` (`citena.yaml`, `sources.yaml`, `citations.yaml`, `document.yaml`, `watch.yaml`, `watch.lock.yaml`, `ledger.yaml`, `ledgers/*.yaml`), while emitted artifacts (`provenance.yaml`, `drift-report.yaml`) later standardized on YAML 1.2 as well (and the unused synthesis lockfile was pruned), keeping `.json` strictly for exported Draft 2020-12 JSON Schemas.
 `citena.shell.fs/read-project-dir` feeds one pure `citena.frontend` + `citena.api/load-project` pipeline (deleting duplicated `.yml`/`.json` probing and `:*-yaml`/`:*-json`/`:synth_lock`/`:ledger` aliases), and `:source-store` uses one reflection-free contract — a nested map `{source-id {rel-path bytes-or-str}}` or a 1-arg `(fn [{:keys [source-id path overlay]}] bytes-or-nil)` — deleting `java.lang.reflect.Method` (`fn-accepts-3-args?`) from the GraalVM `native-image` path.
 
 ## 4. Consolidated `citena snapshot` CLI and deep-module internal splits

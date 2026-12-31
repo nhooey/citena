@@ -17,10 +17,7 @@
 
 (defn- variants-for-system
   [system]
-  (cond-> ["citena-jvm"
-           "citena-jvm-tiered1"
-           "citena-custom-jdk"
-           "citena-leyden"]
+  (cond-> ["citena-jvm"]
     (not= "x86_64-darwin" system) (conj "citena-graal")))
 
 (let [system (current-system)

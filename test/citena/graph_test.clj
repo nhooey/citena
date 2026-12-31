@@ -4,7 +4,6 @@
    [citena.emit.provenance :as emit-prov]
    [citena.graph :as graph]
    [citena.result :as result]
-   [clojure.string :as string]
    [clojure.test :refer [deftest is testing]]
    [clojure.test.check.clojure-test :refer [defspec]]
    [clojure.test.check.generators :as gen]
@@ -470,26 +469,7 @@
             unused-raw (graph/unused-witnesses g {:ledgers ledgers :extra-citations extra-cits :show-private true})]
         (is (= ["unused-priv" "unused-pub"] (mapv :source_id unused)))
         (is (= path-placeholder (get-in (first unused) [:witness :path])))
-        (is (= "/secret/orphan.md" (get-in (first unused-raw) [:witness :path])))))
-
-    (testing "check-public-only rejects local_file, private, copyrighted, and non-public visibility (including non-keyword)"
-      (let [bad-g {:sources {"pub" {:witness {:witness_id "w-pub" :kind :web_doc :url "https://example.org/ok"}}
-                             "loc" {:witness {:witness_id "w-loc" :kind :local_file :path "/secret/a.md"}}
-                             "prv" {:witness {:witness_id "w-prv" :kind :web_doc :url "https://example.org/p" :private true}}
-                             "vis" {:witness {:witness_id "w-vis" :kind :web_doc :url "https://example.org/v" :visibility :private}}
-                             "vis-int" {:witness {:witness_id "w-vis-int" :kind :web_doc :url "https://example.org/vi" :visibility 42}}
-                             "cpy" {:witness {:witness_id "w-cpy" :kind :bibliographic :title "Book" :visibility :copyrighted}}}}
-            bad-res (graph/check-public-only bad-g)
-            ok-res (graph/check-public-only {:sources {"pub" (get-in bad-g [:sources "pub"])
-                                                       "explicit" {:witness {:witness_id "w-exp"
-                                                                             :kind :web_doc
-                                                                             :visibility :public
-                                                                             :url "https://example.org/exp"}}}})]
-        (is (result/err? bad-res))
-        (is (= 5 (count (:errors bad-res))))
-        (is (every? #(= :policy/non-public-witness (:code %)) (:errors bad-res)))
-        (is (not (string/includes? (pr-str (:errors bad-res)) "/secret/a.md")))
-        (is (result/ok? ok-res))))))
+        (is (= "/secret/orphan.md" (get-in (first unused-raw) [:witness :path])))))))
 
 (defspec acyclic-chain-graphs-validate-and-match-blast-radius 40
   (prop/for-all [len (gen/choose 1 8)]
@@ -601,18 +581,13 @@
                                                 :citations [{:source_id "src-catalog"
                                                              :mode :absence
                                                              :verification_status :unverified}]}}})
-            resolve-bad (graph/resolve-citation {:sources sources}
-                                                {:source_id "src-catalog"
-                                                 :mode :absence
-                                                 :verification_status :verified})
-            resolve-bad-unverified (graph/resolve-citation {:sources sources}
-                                                           {:source_id "src-catalog"
-                                                            :mode :absence
-                                                            :verification_status :unverified})
-            resolve-ok (graph/resolve-citation {:sources sources}
-                                               {:source_id "src-catalog"
-                                                :mode :absence
-                                                :verification_status :unsupported})]
+            unsupported-cit (graph/validate-graph
+                             {:sources sources
+                              :nodes {"n-ok-cit" {:id "n-ok-cit"
+                                                  :verification_status :unsupported
+                                                  :citations [{:source_id "src-catalog"
+                                                               :mode :absence
+                                                               :verification_status :unsupported}]}}})]
         (is (result/err? verified-node))
         (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors verified-node)))
         (is (result/err? verified-cit))
@@ -621,11 +596,7 @@
         (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors unverified-node)))
         (is (result/err? unverified-cit))
         (is (some #(= :graph/invalid-absence-mode (:code %)) (:errors unverified-cit)))
-        (is (result/err? resolve-bad))
-        (is (= :graph/invalid-absence-mode (-> resolve-bad :errors first :code)))
-        (is (result/err? resolve-bad-unverified))
-        (is (= :graph/invalid-absence-mode (-> resolve-bad-unverified :errors first :code)))
-        (is (result/ok? resolve-ok))))))
+        (is (result/ok? unsupported-cit))))))
 
 (deftest output-scope-overlay-propagation-test
   (let [base-scope {:kind :columns :delimiter :whitespace :columns [1 2]}
@@ -636,30 +607,34 @@
                                       :kind :local_cli
                                       :command ["tool" "info"]}
                             :hashes {:file_sha256 sha-a
-                                     :quote_sha256 sha-b}}}]
+                                     :quote_sha256 sha-b}}}
+        validate-cit (fn [cit]
+                       (graph/validate-graph
+                        {:sources sources
+                         :nodes {"n" {:id "n" :citations [cit]}}}))]
     (testing "inherits source output_scope and allows whole-projection anchor without span"
-      (let [res (graph/resolve-citation {:sources sources}
-                                        {:source_id "src-cli" :mode :cite})]
+      (let [res (validate-cit {:source_id "src-cli" :mode :cite})
+            resolved (get-in res [:value :resolved_citations "n" 0])]
         (is (result/ok? res) (pr-str res))
-        (is (= base-scope (:output_scope (:value res))))
-        (is (= base-scope (get-in res [:value :anchor :output_scope])))
-        (is (= sha-b (get-in res [:value :hashes :quote_sha256])))))
+        (is (= base-scope (:output_scope resolved)))
+        (is (= base-scope (get-in resolved [:anchor :output_scope])))
+        (is (= sha-b (get-in resolved [:hashes :quote_sha256])))))
 
     (testing "overriding output_scope invalidates inherited quote_sha256 while preserving file_sha256"
-      (let [res-missing-quote (graph/resolve-citation {:sources sources}
-                                                      {:source_id "src-cli"
-                                                       :mode :cite
-                                                       :output_scope override-scope})
-            res-with-quote (graph/resolve-citation {:sources sources}
-                                                   {:source_id "src-cli"
-                                                    :mode :cite
-                                                    :output_scope override-scope
-                                                    :hashes {:quote_sha256 sha-c}})]
+      (let [res-missing-quote (validate-cit {:source_id "src-cli"
+                                             :mode :cite
+                                             :output_scope override-scope})
+            res-with-quote (validate-cit {:source_id "src-cli"
+                                          :mode :cite
+                                          :output_scope override-scope
+                                          :hashes {:file_sha256 sha-a
+                                                   :quote_sha256 sha-c}})
+            resolved (get-in res-with-quote [:value :resolved_citations "n" 0])]
         (is (result/err? res-missing-quote))
         (is (result/ok? res-with-quote) (pr-str res-with-quote))
-        (is (= override-scope (:output_scope (:value res-with-quote))))
+        (is (= override-scope (:output_scope resolved)))
         (is (= {:file_sha256 sha-a :quote_sha256 sha-c}
-               (:hashes (:value res-with-quote))))))))
+               (:hashes resolved)))))))
 
 (deftest volatility-profiles-and-level2-boundary-validation-test
   (let [profiles {"docs-site" {:extends "volatile-web"
@@ -762,35 +737,37 @@
         (is (= ["a" "b" "c" "a"] (:cycle (first (:errors multi-cyc)))))))
 
     (testing "overlay-citation invalidates inherited Level 2/3 hashes when citation check_policy or inherit_exclude alters extraction rules, but preserves hashes on reporting-only outer_churn override"
-      (let [report-only (graph/resolve-citation
-                         {:profiles profiles :sources sources}
+      (let [validate-cit (fn [cit]
+                           (graph/validate-graph
+                            {:profiles profiles
+                             :sources sources
+                             :nodes {"n" {:id "n" :citations [cit]}}}))
+            report-only (validate-cit
                          {:source_id "web-with-default"
                           :mode :cite
                           :check_policy {:outer_churn :report}})
-            extra-no-hashes (graph/resolve-citation
-                             {:profiles profiles :sources sources}
+            extra-no-hashes (validate-cit
                              {:source_id "web-with-default"
                               :mode :cite
                               :check_policy {:html_exclude_extra [".banner"]}})
-            extra-with-hashes (graph/resolve-citation
-                               {:profiles profiles :sources sources}
+            extra-with-hashes (validate-cit
                                {:source_id "web-with-default"
                                 :mode :cite
                                 :check_policy {:html_exclude_extra [".banner"]}
-                                :hashes {:container_exact_sha256 sha-c
+                                :hashes {:file_sha256 sha-a
+                                         :container_exact_sha256 sha-c
                                          :container_norm_sha256 sha-d
                                          :quote_sha256 sha-b}})
-            opt-out-no-hashes (graph/resolve-citation
-                               {:profiles profiles :sources sources}
+            opt-out-no-hashes (validate-cit
                                {:source_id "web-with-default"
                                 :mode :cite
                                 :container {:kind :html_element
                                             :selector "article#main"
                                             :inherit_exclude false}})]
         (is (result/ok? report-only) (pr-str report-only))
-        (is (= sha-b (get-in report-only [:value :hashes :container_exact_sha256])))
+        (is (= sha-b (get-in report-only [:value :resolved_citations "n" 0 :hashes :container_exact_sha256])))
         (is (result/err? extra-no-hashes))
         (is (result/ok? extra-with-hashes) (pr-str extra-with-hashes))
-        (is (= sha-a (get-in extra-with-hashes [:value :hashes :file_sha256])))
-        (is (= sha-c (get-in extra-with-hashes [:value :hashes :container_exact_sha256])))
+        (is (= sha-a (get-in extra-with-hashes [:value :resolved_citations "n" 0 :hashes :file_sha256])))
+        (is (= sha-c (get-in extra-with-hashes [:value :resolved_citations "n" 0 :hashes :container_exact_sha256])))
         (is (result/err? opt-out-no-hashes))))))

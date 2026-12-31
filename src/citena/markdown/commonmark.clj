@@ -390,7 +390,7 @@
                                  (:byte-start next-h))
                                last-doc-end)
                      [bstart bend] (markdown/trim-container-bounds raw-bytes raw-start raw-end)
-                     sliced (markdown/slice-bytes raw-bytes bstart bend)
+                     ^bytes sliced (markdown/slice-bytes raw-bytes bstart bend)
                      slice-text (String. sliced StandardCharsets/UTF_8)]
                  {:kind :heading_section
                   :address {:kind :heading_section
@@ -451,9 +451,9 @@
                             _ (swap! counters assoc counter-key (inc idx))
                             [raw-start raw-end] (line-range->byte-bounds lines first-line last-line)
                             [bstart bend] (markdown/trim-container-bounds raw-bytes raw-start raw-end)
-                            sliced (if nested?
-                                     (reconstruct-nested-bytes lines ancestors first-line last-line)
-                                     (markdown/slice-bytes raw-bytes bstart bend))
+                            ^bytes sliced (if nested?
+                                            (reconstruct-nested-bytes lines ancestors first-line last-line)
+                                            (markdown/slice-bytes raw-bytes bstart bend))
                             slice-text (String. sliced StandardCharsets/UTF_8)
                             lang (when (instance? FencedCodeBlock child)
                                    (fenced-code-lang child))
@@ -632,6 +632,6 @@
         (mapv (fn [[s e]]
                 {:byte-start s
                  :byte-end e
-                 :text (String. (markdown/slice-bytes raw-bytes s e)
+                 :text (String. ^bytes (markdown/slice-bytes raw-bytes s e)
                                 StandardCharsets/UTF_8)})
               (collect-non-code-text-spans doc byte-table (true? include-html?))))))))

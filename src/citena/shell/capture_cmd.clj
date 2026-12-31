@@ -223,7 +223,8 @@
      (result/bind
       (validate-argv argv)
       (fn [cmd-vec]
-        (let [input-bytes (.getBytes (hash/canonical-json request-payload) StandardCharsets/UTF_8)
+        (let [^String payload-json (hash/canonical-json request-payload)
+              ^bytes input-bytes (.getBytes payload-json StandardCharsets/UTF_8)
               proc-ref (volatile! nil)
               futures-ref (volatile! [])
               finished-ok? (volatile! false)]
@@ -249,7 +250,7 @@
                                  {:bytes (byte-array 0) :exceeded? false})))
                   stdin-f (future
                             (try
-                              (with-open [stdin (proc/stdin proc)]
+                              (with-open [^java.io.OutputStream stdin (proc/stdin proc)]
                                 (.write stdin input-bytes)
                                 (.flush stdin))
                               (catch IOException _ nil)))

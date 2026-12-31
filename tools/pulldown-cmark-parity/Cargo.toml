@@ -9,9 +9,6 @@ name = "verify-pulldown-cmark-parity"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
 pulldown-cmark = { version = "0.13.6", default-features = false }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 sha2 = "0.10.9"
 unicode-normalization = "0.1.26"

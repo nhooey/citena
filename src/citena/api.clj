@@ -578,16 +578,41 @@
    (with-project project opts
      #(assemble-project % opts))))
 
+(defn- build-project-view-model
+  [proj opts resolved-ctx]
+  (let [config (:config proj)
+        show-private (resolve-show-private config opts)
+        skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
+        drift-report (eval-project-drift
+                      proj opts
+                      {:citations (when skip-drift? [])
+                       :show-private show-private})]
+    (view-model/build-view-model
+     {:config config
+      :graph (:graph proj)
+      :ir (:ir proj)
+      :assembled resolved-ctx
+      :drift-report drift-report
+      :ledgers (:ledgers resolved-ctx)
+      :all-citations (:all-citations proj)
+      :enforcement (:enforcement opts)}
+     {:show-private show-private})))
+
 (defn build
   "Composes and emits the deterministic `{relative-path -> utf8-content}` map
   using `:primary-output`, `:emit-primary?`, `:emit-rationale?`,
-  `:emit-provenance?`, and `:projectors` without writing to disk."
+  `:emit-provenance?`, optional `:emit-citations-md?` / `:citations-md-path`,
+  and `:projectors` without writing to disk."
   ([project]
    (build project {}))
   ([project opts]
    (with-project project opts
      (fn [proj]
-       (let [show-private (resolve-show-private (:config proj) opts)
+       (let [config (:config proj)
+             show-private (resolve-show-private config opts)
+             emit-citations-md? (true? (:emit-citations-md? opts))
+             cit-path (or (:citations-md-path opts)
+                          (get-in config [:emit :citations_filename]))
              emit-opts (medley/assoc-some {:primary-output (:primary-output opts)
                                            :emit-primary? (if (contains? opts :emit-primary?)
                                                             (boolean (:emit-primary? opts))
@@ -598,22 +623,29 @@
                                            :emit-provenance? (if (contains? opts :emit-provenance?)
                                                                (boolean (:emit-provenance? opts))
                                                                true)
+                                           :emit-citations-md? emit-citations-md?
                                            :projectors (or (:projectors opts) [])
                                            :show-private show-private
                                            :parsers (resolve-parsers opts)}
                                           :rationale-path (:rationale-path opts)
-                                          :provenance-path (:provenance-path opts))
+                                          :provenance-path (:provenance-path opts)
+                                          :citations-md-path cit-path)
              has-ir? (some? (:ir proj))]
          (result/let-ok [resolved-ctx (if has-ir?
                                         (assemble-project proj opts)
                                         (result/map-ok (evaluate-project-ledgers proj opts)
                                                        #(empty-project-context proj %)))
+                         vm (cond
+                              (not emit-citations-md?) (result/ok nil)
+                              (some? (:view-model opts)) (result/ok (:view-model opts))
+                              :else (build-project-view-model proj opts resolved-ctx))
                          files (emit/emit resolved-ctx
-                                          (cond-> emit-opts
+                                          (cond-> (medley/assoc-some emit-opts :view-model vm)
                                             (not has-ir?) (assoc :emit-primary? false)))]
-           (result/ok {:files files
-                       :context resolved-ctx
-                       :ledgers (:ledgers resolved-ctx)})))))))
+           (result/ok (medley/assoc-some {:files files
+                                          :context resolved-ctx
+                                          :ledgers (:ledgers resolved-ctx)}
+                                         :view-model vm))))))))
 
 (defn- ledger-has-failure?
   [ledger-res strict?]
@@ -809,28 +841,12 @@
   ([project opts]
    (with-project project opts
      (fn [proj]
-       (let [config (:config proj)
-             show-private (resolve-show-private config opts)
-             skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
-             drift-report (eval-project-drift
-                           proj opts
-                           {:citations (when skip-drift? [])
-                            :show-private show-private})]
-         (result/let-ok [resolved-ctx (if (some? (:ir proj))
-                                        (assemble-project proj opts true)
-                                        (result/map-ok (evaluate-project-ledgers proj opts)
-                                                       #(empty-project-context proj %)))
-                         vm (view-model/build-view-model
-                             {:config config
-                              :graph (:graph proj)
-                              :ir (:ir proj)
-                              :assembled resolved-ctx
-                              :drift-report drift-report
-                              :ledgers (:ledgers resolved-ctx)
-                              :all-citations (:all-citations proj)
-                              :enforcement (:enforcement opts)}
-                             {:show-private show-private})]
-           (result/ok vm)))))))
+       (result/let-ok [resolved-ctx (if (some? (:ir proj))
+                                      (assemble-project proj opts true)
+                                      (result/map-ok (evaluate-project-ledgers proj opts)
+                                                     #(empty-project-context proj %)))
+                       vm (build-project-view-model proj opts resolved-ctx)]
+         (result/ok vm))))))
 
 (defn export-schemas
   "Returns the canonical offline Draft 2020-12 JSON Schema bundle as a sorted

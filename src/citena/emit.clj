@@ -5,6 +5,7 @@
   extension seams."
   (:require
    [citena.defaults :as defaults]
+   [citena.emit.citations-md :as emit-citations]
    [citena.emit.markdown :as emit-md]
    [citena.emit.provenance :as emit-prov]
    [citena.emit.rationale :as emit-rat]
@@ -82,18 +83,25 @@
   - `:emit-primary?` — emit primary Markdown document when true (default `true`).
   - `:emit-rationale?` — emit `rationale.md` when true (default `true`).
   - `:emit-provenance?` — emit `provenance.yaml` when true (default `true`).
+  - `:emit-citations-md?` — emit GitHub-native `CITATIONS.md` from `:view-model` when true (default `false`).
   - `:rationale-path` — override default `rationale.md` path.
   - `:provenance-path` — override default `provenance.yaml` path.
+  - `:citations-md-path` — override default `CITATIONS.md` path.
+  - `:view-model` — validated `:citena/ViewModel` required when `:emit-citations-md?` is true.
   - `:projectors` — vector/seq of `(fn [resolved-ctx] {rel-path utf8-str})`.
   - `:show-private` — disable `citena.privacy` redaction when true (default `false`).
   - `:parsers` — optional format-indexed `citena.parser/ContentParser` map forwarded to `emit.markdown/render`."
   ([resolved-ctx]
    (emit resolved-ctx {}))
   ([resolved-ctx {:keys [primary-output emit-primary? emit-rationale? emit-provenance?
-                         rationale-path provenance-path projectors show-private parsers]
+                         emit-citations-md?
+                         rationale-path provenance-path citations-md-path
+                         view-model
+                         projectors show-private parsers]
                   :or {emit-primary? true
                        emit-rationale? true
                        emit-provenance? true
+                       emit-citations-md? false
                        projectors []
                        show-private false}}]
    (let [emit-cfg (defaults/section :emit)
@@ -101,6 +109,7 @@
          primary-transform (:transform primary-output)
          rat-path (or rationale-path (:rationale_filename emit-cfg))
          prov-path (or provenance-path (:provenance_filename emit-cfg))
+         cit-path (or citations-md-path (:citations_filename emit-cfg))
          transform-err (when (and (some? primary-transform) (not (ifn? primary-transform)))
                          (result/error :emit/invalid-transform
                                        ":primary-output :transform must be callable"
@@ -121,17 +130,32 @@
                             (emit-prov/validate-report prov-report))
              prov-entry (when (and emit-provenance? (result/ok? prov-val-res))
                           [prov-path (emit-prov/render-report prov-report)])
+             vm (when emit-citations-md?
+                  (or view-model (:view_model resolved-ctx)))
+             cit-res (when emit-citations-md?
+                       (if (some? vm)
+                         (emit-citations/render-result vm {:show-private show-private})
+                         (result/err :emit/missing-view-model
+                                     ":emit-citations-md? requires a validated :view-model"
+                                     [:citations-md])))
+             cit-entry (when (and emit-citations-md? (result/ok? cit-res))
+                         [cit-path (:value cit-res)])
              proj-outcome (run-projectors projectors resolved-ctx)
              built-entries (cond-> []
                              (some? primary-entry) (conj primary-entry)
                              (some? rat-entry) (conj rat-entry)
                              (some? prov-entry) (conj prov-entry)
+                             (some? cit-entry) (conj cit-entry)
                              (seq (:entries proj-outcome)) (into (:entries proj-outcome)))
+             base-errors (cond-> []
+                           prov-val-res (into (result/errors-at prov-val-res [:provenance]))
+                           (and cit-res (result/err? cit-res))
+                           (into (if (= :emit/missing-view-model (-> cit-res :errors first :code))
+                                   (:errors cit-res)
+                                   (result/errors-at cit-res [:citations-md])))
+                           (seq (:errors proj-outcome)) (into (:errors proj-outcome)))
              merged (merge-checked-outputs {:files (sorted-map)
-                                            :errors (into (if prov-val-res
-                                                            (result/errors-at prov-val-res [:provenance])
-                                                            [])
-                                                          (:errors proj-outcome))}
+                                            :errors base-errors}
                                            built-entries)]
          (if (seq (:errors merged))
            (result/errors (:errors merged))

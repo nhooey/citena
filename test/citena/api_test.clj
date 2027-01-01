@@ -248,7 +248,7 @@
         (is (result/ok? pairs-raw-res))
         (is (string/includes? (pr-str (:value pairs-raw-res)) "/tmp/secret-notes.md"))
         (is (result/ok? schemas-res))
-        (is (= 15 (count (:value schemas-res))))
+        (is (= 16 (count (:value schemas-res))))
         (is (contains? (:value schemas-res) "config.schema.json"))
         (is (contains? (:value schemas-res) "defs.schema.json"))
         (is (contains? (:value schemas-res) "policy.schema.json"))
@@ -256,6 +256,7 @@
         (is (contains? (:value schemas-res) "snapshot-check.schema.json"))
         (is (contains? (:value schemas-res) "thread-snapshot.schema.json"))
         (is (contains? (:value schemas-res) "verify-report.schema.json"))
+        (is (contains? (:value schemas-res) "view-model.schema.json"))
         (is (contains? (:value schemas-res) "watch-lock.schema.json"))))))
 
 (deftest output-scope-compose-recover-and-bundle-schema-api-test

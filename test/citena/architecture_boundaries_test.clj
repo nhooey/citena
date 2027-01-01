@@ -179,6 +179,8 @@
       (is (contains? ns-graph 'citena.kernel.drift))
       (is (contains? ns-graph 'citena.epistemic.graph))
       (is (contains? ns-graph 'citena.epistemic.query))
+      (is (contains? ns-graph 'citena.view-model))
+      (is (contains? ns-graph 'citena.shell.view-cache))
       (is (empty? unclassified)
           (str "Unclassified namespaces under src/citena/: " (pr-str unclassified))))
 

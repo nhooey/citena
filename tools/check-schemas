@@ -22,6 +22,7 @@ expected_schemas=(
   sources.schema.json
   thread-snapshot.schema.json
   verify-report.schema.json
+  view-model.schema.json
   watch.schema.json
   watch-lock.schema.json
 )

@@ -626,10 +626,11 @@
                                                           quote-match?)
                                          overlay
                                          opts)
-                                        diff (when (= status :quote_drift)
+                                        diff (when (contains? #{:quote_drift :context_drift} status)
                                                (let [expected (expected-text-for-diff overlay)
-                                                     actual (if (some? (:pinned_container_text overlay))
-                                                              (or (:text container) (:target_text resolved))
+                                                     actual (if (or (= status :context_drift)
+                                                                    (some? (:pinned_container_text overlay)))
+                                                              (or (:text container) (:target_text resolved) quote)
                                                               quote)]
                                                  (unified-diff (or path source_id) expected actual)))]
                                     [cache4

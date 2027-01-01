@@ -36,7 +36,7 @@
     :else (str k)))
 
 (def ^:private policy-layer-keys
-  [:extends :outer_churn :html_exclude :html_exclude_extra :ignore_spans])
+  [:extends :outer_churn :html_exclude :html_exclude_extra :ignore_spans :normalizer])
 
 (defn normalize-policy-layer
   "Normalizes a sparse `CheckPolicy` or `SourceProfile` map into canonical
@@ -87,10 +87,13 @@
                          with-outer)
           with-extra (if (seq (:html_exclude_extra layer))
                        (update with-replace :html_exclude #(into [] (distinct) (concat % (:html_exclude_extra layer))))
-                       with-replace)]
-      (if (contains? layer :ignore_spans)
-        (assoc with-extra :ignore_spans (vec (:ignore_spans layer)))
-        with-extra))))
+                       with-replace)
+          with-ignore (if (contains? layer :ignore_spans)
+                        (assoc with-extra :ignore_spans (vec (:ignore_spans layer)))
+                        with-extra)]
+      (if (some? (:normalizer layer))
+        (assoc with-ignore :normalizer (:normalizer layer))
+        with-ignore))))
 
 (defn- shipped-static-baseline
   []
@@ -286,9 +289,13 @@
                     _ (if (seq prof-bound-errs)
                         (result/errors prof-bound-errs)
                         (result/ok nil))
+                    src-norm (if-let [sn (:normalizer source-entry)]
+                               (result/map-error-path (schema/validate :citena/NormalizerId sn) [:normalizer])
+                               (result/ok nil))
                     src-policy (validate-optional-policy (:check_policy source-entry) [:check_policy] max-limit)
                     cit-policy (validate-optional-policy (:check_policy citation) [:check_policy] max-limit)]
       (result/ok (-> from-profile
+                     (apply-policy-layer (when (some? src-norm) {:normalizer src-norm}))
                      (apply-policy-layer src-policy)
                      (apply-policy-layer cit-policy))))))
 
@@ -317,13 +324,17 @@
   invalidation and by `citena.source_cache` for Level 2 container cache keys."
   [container effective-policy]
   (let [eff (effective-container container effective-policy)
-        ignore-spans (:ignore_spans effective-policy)]
+        ignore-spans (:ignore_spans effective-policy)
+        norm (:normalizer effective-policy)]
     (cond-> {}
       (and (map? eff) (= :css (:kind eff)))
       (assoc :html_exclude (vec (or (:exclude eff) [])))
 
       (seq ignore-spans)
-      (assoc :ignore_spans (vec ignore-spans)))))
+      (assoc :ignore_spans (vec ignore-spans))
+
+      (some? norm)
+      (assoc :normalizer norm))))
 
 (defn hash-verified-level2-boundary?
   "Returns true when a resolved citation declares a hash-verified Level 2

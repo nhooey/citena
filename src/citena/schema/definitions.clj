@@ -8,7 +8,8 @@
   [[:outer_churn {:optional true} [:ref :citena/OuterChurnPolicy]]
    [:html_exclude {:optional true} [:vector prim/non-empty-string]]
    [:html_exclude_extra {:optional true} [:vector prim/non-empty-string]]
-   [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]])
+   [:ignore_spans {:optional true} [:vector {:min 1} [:ref :citena/IgnoreSpan]]]
+   [:normalizer {:optional true} [:ref :citena/NormalizerId]]])
 
 (def ^:private span-common-entries
   [[:match_mode [:ref :citena/MatchMode]]
@@ -318,6 +319,54 @@
     :citena/Sha256 prim/sha256-digest
     :citena/VcsRev prim/vcs-rev
     :citena/Iso8601 prim/iso8601-string
+    :citena/NormalizerId prim/normalizer-id-schema
+    :citena/MediaType prim/media-type-schema
+    :citena/NormalizerEnvelopeKind (prim/keyword-enum prim/normalizer-envelope-kind-values)
+
+    :citena/NormalizerConfig
+    [:map {:closed true}
+     [:css_exclude {:optional true} [:vector prim/non-empty-string]]
+     [:css_selector {:optional true} prim/non-empty-string]
+     [:output_scope {:optional true} [:ref :citena/OutputScope]]
+     [:url {:optional true} prim/non-empty-string]
+     [:max_file_bytes {:optional true} prim/positive-int]
+     [:max_ast_nodes {:optional true} prim/positive-int]]
+
+    :citena/NormalizerRequest
+    [:map {:closed true}
+     [:protocol_version [:= 1]]
+     [:normalizer_id {:optional true} [:ref :citena/NormalizerId]]
+     [:media_type [:ref :citena/MediaType]]
+     [:raw_utf8 {:optional true} :string]
+     [:raw_bytes_base64 {:optional true} :string]
+     [:config {:optional true} [:ref :citena/NormalizerConfig]]]
+
+    :citena/NormalizerEnvelope
+    [:map {:closed true}
+     [:kind [:ref :citena/NormalizerEnvelopeKind]]
+     [:selector [:map]]
+     [:text :string]
+     [:exact_sha256 [:ref :citena/Sha256]]
+     [:norm_sha256 [:ref :citena/Sha256]]
+     [:byte_start {:optional true} prim/non-negative-int]
+     [:byte_end {:optional true} prim/non-negative-int]]
+
+    :citena/NormalizerMetadata
+    [:map {:closed true}
+     [:title {:optional true} prim/non-empty-string]
+     [:authors {:optional true} [:vector prim/non-empty-string]]
+     [:version_url {:optional true} prim/non-empty-string]
+     [:version_date {:optional true} [:ref :citena/Iso8601]]
+     [:normalizer_id [:ref :citena/NormalizerId]]
+     [:normalizer_version prim/non-empty-string]
+     [:quality_score {:optional true} [:or [:double {:min 0.0 :max 1.0}] [:int {:min 0 :max 1}]]]]
+
+    :citena/NormalizerOutput
+    [:map {:closed true}
+     [:canonical_text :string]
+     [:envelopes [:vector [:ref :citena/NormalizerEnvelope]]]
+     [:doc_hash [:ref :citena/Sha256]]
+     [:metadata [:ref :citena/NormalizerMetadata]]]
     :citena/Audience [:enum :maintainer :agent]
     :citena/Mode [:enum :transclude :cite :diverge :absence]
     :citena/Disposition [:enum :included :omitted :rejected :superseded]
@@ -594,7 +643,8 @@
      [:file_sha256 [:ref :citena/Sha256]]
      [:container_exact_sha256 {:optional true} [:ref :citena/Sha256]]
      [:container_norm_sha256 {:optional true} [:ref :citena/Sha256]]
-     [:quote_sha256 [:ref :citena/Sha256]]]
+     [:quote_sha256 [:ref :citena/Sha256]]
+     [:normalizer {:optional true} [:ref :citena/NormalizerId]]]
 
     :citena/Anchor
     (into [:map {:closed true}
@@ -631,7 +681,8 @@
      [:sha256 [:ref :citena/Sha256]]
      [:mode {:optional true} [:ref :citena/SnapshotMode]]
      [:excerpt {:optional true} [:ref :citena/SnapshotExcerpt]]
-     [:upstream_sha256 {:optional true} [:ref :citena/Sha256]]]
+     [:upstream_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:normalizer {:optional true} [:ref :citena/NormalizerId]]]
 
     :citena/SourceEntry
     (into [:map {:closed true}
@@ -639,6 +690,7 @@
           (concat anchor-overlay-entries
                   [[:hashes {:optional true} [:ref :citena/AnchorHashes]]
                    [:snapshot {:optional true} [:ref :citena/SnapshotDescriptor]]
+                   [:normalizer {:optional true} [:ref :citena/NormalizerId]]
                    [:profile {:optional true} prim/non-empty-string]
                    [:check_policy {:optional true} [:ref :citena/CheckPolicy]]
                    [:tags {:optional true} [:vector prim/non-empty-string]]
@@ -670,6 +722,7 @@
                          :quote_changed :missing_file :missing_container
                          :ambiguous_container :missing_span :ambiguous_span
                          :border_mismatch :source_missing :invalid_anchor
+                         :normalizer_mismatch
                          :no_local_snapshot :unanchored_witness :snapshot_mismatch]
 
     :citena/DriftDiff
@@ -685,7 +738,8 @@
      [:file_sha256 {:optional true} [:ref :citena/Sha256]]
      [:container_exact_sha256 {:optional true} [:ref :citena/Sha256]]
      [:container_norm_sha256 {:optional true} [:ref :citena/Sha256]]
-     [:quote_sha256 {:optional true} [:ref :citena/Sha256]]]
+     [:quote_sha256 {:optional true} [:ref :citena/Sha256]]
+     [:normalizer {:optional true} [:ref :citena/NormalizerId]]]
 
     :citena/DriftWitness
     [:map {:closed true}
@@ -1049,7 +1103,8 @@
       :policy-config [:ref :citena/PolicyConfig]
       :provider-override [:ref :citena/ProviderOverride]
       :route-rule [:ref :citena/RouteRule]
-      :store-entry [:ref :citena/StoreEntry]})
+      :store-entry [:ref :citena/StoreEntry]
+      :normalizer-id [:ref :citena/NormalizerId]})
 
     :citena/VerifyFailureCode
     [:or
@@ -1295,6 +1350,7 @@
    "drift-report" :citena/DriftReport
    "ir" :citena/IrDocument
    "ledger" :citena/Ledger
+   "normalizer" :citena/NormalizerOutput
    "policy" :citena/PolicyConfig
    "provenance" :citena/ProvenanceReport
    "routes" :citena/RouteTable

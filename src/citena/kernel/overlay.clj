@@ -57,14 +57,19 @@
                             path-changed? (dissoc :file_sha256
                                                   :container_exact_sha256
                                                   :container_norm_sha256
-                                                  :quote_sha256)
+                                                  :quote_sha256
+                                                  :normalizer)
                             (or output-scope-changed? container-changed? extraction-changed?)
                             (dissoc :container_exact_sha256
                                     :container_norm_sha256
-                                    :quote_sha256)
+                                    :quote_sha256
+                                    :normalizer)
                             span-changed? (dissoc :quote_sha256))
          merged-hashes (merge inherited-hashes (:hashes citation))
          hashes (when (seq merged-hashes) merged-hashes)
+         normalizer (or (:normalizer citation-policy)
+                        (:normalizer source-policy)
+                        (:normalizer source-entry))
          anchor (medley/assoc-some {:source_id (:source_id citation)}
                                    :path path
                                    :output_scope output-scope
@@ -77,6 +82,7 @@
                             :container container
                             :span span
                             :hashes hashes
+                            :normalizer normalizer
                             :witness witness
                             :work_id (:work_id witness)
                             :work work
@@ -126,7 +132,9 @@
                                (:span entry))
                  merged-hashes (if (contains? citation :hashes)
                                  (:hashes citation)
-                                 (:hashes entry))]
+                                 (:hashes entry))
+                 effective-normalizer (or (:normalizer effective-policy)
+                                          (:normalizer entry))]
              (result/ok
               (medley/assoc-some {:source_id source-id
                                   :disposition (:disposition citation)
@@ -135,6 +143,7 @@
                                   :pinned_container_text (:pinned_container_text citation)
                                   :effective_policy effective-policy
                                   :extraction_policy extraction-pol}
+                                 :normalizer effective-normalizer
                                  :witness witness
                                  :snapshot (:snapshot entry)
                                  :path merged-path

@@ -802,6 +802,87 @@
                    parsed (parse-html-document doc-input opts)]
      (resolve-validated-container-from-doc parsed validated))))
 
+(def ^:private iso8601-date-re
+  #"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$")
+
+(defn- first-non-blank-attr
+  [^Document doc selectors ^String attr]
+  (some (fn [^String sel]
+          (when-let [^Element el (.selectFirst doc sel)]
+            (let [v (string/trim (or (.attr el attr) ""))]
+              (when-not (string/blank? v) v))))
+        selectors))
+
+(defn extract-document-metadata
+  "Extracts deterministic optional document metadata (`:title`, `:authors`,
+  `:version_url`, `:version_date`) from a parsed `jsoup` `Document`."
+  [^Document doc]
+  (let [raw-title (string/trim (or (.title doc) ""))
+        title (if-not (string/blank? raw-title)
+                raw-title
+                (first-non-blank-attr doc ["meta[property=og:title]" "meta[name=title]"] "content"))
+        authors (->> (.select doc "meta[name=author], meta[property=article:author]")
+                     (keep (fn [^Element el]
+                             (let [v (string/trim (or (.attr el "content") ""))]
+                               (when-not (string/blank? v) v))))
+                     distinct
+                     vec)
+        version-url (or (first-non-blank-attr doc ["link[rel=memento]"] "href")
+                        (first-non-blank-attr doc ["meta[name=citation_version_url]"] "content"))
+        raw-date (first-non-blank-attr doc
+                                       ["meta[name=dcterms.modified]"
+                                        "meta[property=article:modified_time]"
+                                        "meta[property=article:published_time]"
+                                        "meta[name=date]"]
+                                       "content")
+        version-date (when (and (some? raw-date) (re-matches iso8601-date-re raw-date))
+                       raw-date)]
+    (medley/assoc-some {}
+                       :title title
+                       :authors (when (seq authors) authors)
+                       :version_url version-url
+                       :version_date version-date)))
+
+(defn extract-document-from-doc
+  "Clones `body` (or root document) of `parsed-doc`, prunes any CSS selectors
+  in `exclude-selectors` plus non-content tags and HTML comments, and returns
+  `{:rendered-text :byte-start :byte-end :exclude :metadata}` wrapped in a
+  `citena.result` envelope."
+  ([parsed-doc]
+   (extract-document-from-doc parsed-doc nil))
+  ([{:keys [^Document doc ^ints byte-table ^bytes raw-bytes]} exclude-selectors]
+   (result/bind
+    (result/collect
+     (map-indexed (fn [idx sel]
+                    (validate-css-selector sel [:config :css_exclude idx]))
+                  (or exclude-selectors [])))
+    (fn [exclude-specs]
+      (let [^Element root (or (.body doc) doc)
+            ^Element cloned (.clone root)
+            root-hit (some (fn [{:keys [selector ^Evaluator evaluator]}]
+                             (when (.is cloned evaluator)
+                               selector))
+                           exclude-specs)]
+        (if (some? root-hit)
+          (result/err :anchor/invalid-container
+                      (str "HTML exclude selector matched the document body itself: "
+                           (pr-str root-hit))
+                      [:config :css_exclude])
+          (let [matched-sets (mapv (fn [{:keys [^Evaluator evaluator]}]
+                                     (.select cloned evaluator))
+                                   exclude-specs)]
+            (doseq [els matched-sets
+                    ^Element el els]
+              (when (.hasParent el)
+                (.remove el)))
+            (.filter cloned non-content-filter)
+            (let [[b-start b-end] (element-byte-bounds root byte-table raw-bytes)]
+              (result/ok {:rendered-text (render-element-plain-text cloned)
+                          :byte-start b-start
+                          :byte-end b-end
+                          :exclude (mapv :selector exclude-specs)
+                          :metadata (extract-document-metadata doc)})))))))))
+
 (defn render-document-text-from-doc
   "Strips non-content tags and HTML comments from a cloned `body` (or root
   document) of an already-parsed `parsed-doc` map and renders stripped plain

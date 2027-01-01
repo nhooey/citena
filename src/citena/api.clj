@@ -403,6 +403,7 @@
       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
       :show-private (if (some? show-private) show-private (resolve-show-private config opts))
       :parsers (resolve-parsers opts)
+      :normalizers (:normalizers opts)
       :source-providers (:source-providers opts)
       :providers (merge (:providers config) (:providers opts))})))
 
@@ -471,7 +472,7 @@
       with-explicit)))
 
 (defn- resolve-transclude-excerpts
-  [proj store parsers base-excerpts lenient?]
+  [proj store parsers normalizers base-excerpts lenient?]
   (let [sources (:sources proj)
         max-ignore-span-chars (get-in (:config proj) [:limits :max_ignore_span_chars])
         overlay-opts {:profiles (:profiles proj)
@@ -501,10 +502,15 @@
                               (let [anchor-res (kernel-anchor/resolve-anchor
                                                 raw
                                                 (select-keys overlay [:output_scope :container :span])
-                                                (cond-> {:parsers parsers
-                                                         :max-ignore-span-chars max-ignore-span-chars}
-                                                  (seq (get-in overlay [:effective_policy :ignore_spans]))
-                                                  (assoc :ignore-spans (get-in overlay [:effective_policy :ignore_spans]))))]
+                                                (medley/assoc-some {:parsers parsers
+                                                                    :max-ignore-span-chars max-ignore-span-chars}
+                                                                   :normalizers normalizers
+                                                                   :normalizer (:normalizer overlay)
+                                                                   :path (:path overlay)
+                                                                   :witness (:witness overlay)
+                                                                   :effective-policy (:effective_policy overlay)
+                                                                   :ignore-spans (when (seq (get-in overlay [:effective_policy :ignore_spans]))
+                                                                                   (get-in overlay [:effective_policy :ignore_spans]))))]
                                 (cond
                                   (result/ok? anchor-res)
                                   (result/ok (assoc-excerpt-keys excerpts cit (:quote (:value anchor-res))))
@@ -541,7 +547,7 @@
            parsers (resolve-parsers opts)
            store (adapt-source-store (:source-store opts))
            show-private (resolve-show-private config opts)]
-       (result/let-ok [excerpts (resolve-transclude-excerpts proj store parsers (:excerpts opts) lenient-excerpts?)
+       (result/let-ok [excerpts (resolve-transclude-excerpts proj store parsers (:normalizers opts) (:excerpts opts) lenient-excerpts?)
                        :let [base-opts {:excerpts excerpts
                                         :leaf-handlers (or (:leaf-handlers opts) {})
                                         :extension-keys (:extension-keys opts)
@@ -856,6 +862,16 @@
                     (medley/assoc-some {:registry (resolve-registry opts)}
                                        :closure-mode (:closure-mode opts)))))))
 
+(defn normalize-document
+  "Normalizes raw UTF-8 `raw-input` (`String` or `byte[]`) for `media-type`
+  using the registered `Normalizer` contract `(media_type, raw_bytes, config)
+  -> {canonical_text, envelopes[], doc_hash, metadata}`, validated against
+  `:citena/NormalizerOutput`."
+  ([media-type raw-input]
+   (normalize-document media-type raw-input {}))
+  ([media-type raw-input opts]
+   (kernel-anchor/normalize-document media-type raw-input opts)))
+
 (defn inspect-source
   "Inspects offline UTF-8 `doc-input` (bytes or string) without filesystem or
   network I/O, listing addressable Markdown AST containers, matched
@@ -910,6 +926,7 @@
                                       :max-ast-nodes (get-in config [:limits :max_ast_nodes])
                                       :max-ignore-span-chars (get-in config [:limits :max_ignore_span_chars])
                                       :parsers (resolve-parsers opts)}
+                                     :normalizers (:normalizers opts)
                                      :path (:path opts)
                                      :ancestry-status (:ancestry-status opts)
                                      :previous-rev (:previous-rev opts)

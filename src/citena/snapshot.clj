@@ -448,7 +448,7 @@
                                (result/ok {:target-path nil
                                            :matching same-source-cits}))))
                          :let [snapshot-sha (get-in source-entry [:snapshot :sha256])
-                               provider-opts (select-keys opts [:providers :user-providers :project-providers :source-providers])
+                               provider-opts (select-keys opts [:providers :user-providers :project-providers :source-providers :normalizers])
                                cache-opts (merge {:parsers parsers
                                                   :max-file-bytes max-file-bytes
                                                   :max-ast-nodes max-ast-nodes

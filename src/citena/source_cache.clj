@@ -9,6 +9,7 @@
   (:require
    [citena.anchor :as anchor]
    [citena.hash :as hash]
+   [citena.normalizer :as normalizer]
    [citena.parser :as parser]
    [citena.provider :as provider]
    [citena.result :as result]
@@ -31,6 +32,7 @@
    {:sources {}
     :scopes {}
     :parsed {}
+    :normalized {}
     :containers {}
     :stats initial-stats
     :opts (or opts {})}))
@@ -133,6 +135,29 @@
   (cached-eval cache :parsed [source-id path doc-kind output-scope] :files_parsed
                #(anchor/parse-document doc-kind effective-bytes (:opts cache))))
 
+(defn normalize-doc
+  "Lazily normalizes and caches a document through a registered `Normalizer`
+  (built-in or external `cmd:*`) at most once per
+  `(source-id, path, normalizer-id, media-type, norm-config)` tuple.
+
+  Returns `[cache' result]`."
+  [cache source-id path norm-id media-type ^bytes effective-bytes norm-config]
+  (let [registry (normalizer/resolve-normalizers (:opts cache))]
+    (cached-eval cache :normalized [source-id path norm-id media-type norm-config] :files_parsed
+                 #(normalizer/normalize-with registry norm-id media-type effective-bytes norm-config))))
+
+(defn- external-or-custom-normalizer?
+  [norm-id container output-scope path opts]
+  (when (some? norm-id)
+    (let [default-id (normalizer/default-normalizer-id-for-overlay
+                      {:container container
+                       :output_scope output-scope
+                       :path path})]
+      (or (normalizer/cmd-normalizer-id? norm-id)
+          (not (normalizer/builtin-normalizer-id? norm-id))
+          (and (some? default-id) (not= norm-id default-id))
+          (contains? (:normalizers opts) norm-id)))))
+
 (defn- canonical-container-key
   [container]
   (if (anchor/html-container? container)
@@ -151,54 +176,81 @@
   digests at most once per `(source-id, path, canonical-container, output-scope,
   extraction-policy)` tuple.
 
-  For whole-file anchors (`container` and `output_scope` both nil), returns
-  immediately without parsing or incrementing `:containers_evaluated`.
+  For whole-file anchors (`container` and `output_scope` both nil) using default
+  built-in normalizers, returns immediately without parsing or incrementing
+  `:containers_evaluated`. When an explicit external/custom normalizer is active
+  in `extraction-policy`, normalizes once and caches the result.
   Returns `[cache' result]`."
   [cache source-id path ^bytes raw-bytes {:keys [output_scope container]} extraction-policy]
-  (if (and (nil? container) (nil? output_scope))
-    [cache (result/ok {:effective-bytes raw-bytes
-                       :container-node nil})]
-    (let [k [source-id path (canonical-container-key container) output_scope extraction-policy]]
-      (if (contains? (:containers cache) k)
-        [cache (get-in cache [:containers k])]
-        (let [[cache1 scope-res] (project-scope cache source-id path raw-bytes output_scope)]
-          (if (result/err? scope-res)
-            (store-container-level cache1 k scope-res)
-            (let [scoped-val (:value scope-res)
-                  base-l2-opts (cond-> (assoc (:opts cache1) :scoped scoped-val)
-                                 (seq (:ignore_spans extraction-policy))
-                                 (assoc :ignore-spans (:ignore_spans extraction-policy)))]
-              (if (some? container)
-                (let [^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes (:text scoped-val))
-                      fmt (parser/format-for-selector container)
-                      parsers (parser/resolve-parsers (:opts cache1))
-                      target-parser (get parsers fmt)
-                      cacheable-doc-kind (cond
-                                           (parser/supports-document-cache? target-parser) fmt
-                                           (= :markdown fmt) :markdown
-                                           :else nil)]
-                  (if (some? cacheable-doc-kind)
-                    (let [[cache2 parsed-res] (parse-doc cache1 source-id path cacheable-doc-kind effective-bytes output_scope)]
-                      (if (result/err? parsed-res)
-                        (store-container-level cache2 k parsed-res)
-                        (store-container-level
-                         cache2 k
-                         (anchor/resolve-container-level
-                          raw-bytes
-                          {:output_scope output_scope :container container}
-                          (assoc base-l2-opts :parsed-doc (:value parsed-res))))))
-                    (store-container-level
-                     cache1 k
-                     (anchor/resolve-container-level
-                      raw-bytes
-                      {:output_scope output_scope :container container}
-                      base-l2-opts))))
-                (store-container-level
-                 cache1 k
-                 (anchor/resolve-container-level
-                  raw-bytes
-                  {:output_scope output_scope :container nil}
-                  base-l2-opts))))))))))
+  (let [norm-id (:normalizer extraction-policy)
+        use-ext-norm? (external-or-custom-normalizer? norm-id container output_scope path (:opts cache))]
+    (if (and (nil? container) (nil? output_scope) (not use-ext-norm?))
+      [cache (result/ok {:effective-bytes raw-bytes
+                         :container-node nil})]
+      (let [k [source-id path (canonical-container-key container) output_scope extraction-policy]]
+        (if (contains? (:containers cache) k)
+          [cache (get-in cache [:containers k])]
+          (let [[cache1 scope-res] (project-scope cache source-id path raw-bytes output_scope)]
+            (if (result/err? scope-res)
+              (store-container-level cache1 k scope-res)
+              (let [scoped-val (:value scope-res)
+                    base-l2-opts (cond-> (assoc (:opts cache1) :scoped scoped-val)
+                                   (some? norm-id) (assoc :normalizer norm-id)
+                                   (seq (:ignore_spans extraction-policy))
+                                   (assoc :ignore-spans (:ignore_spans extraction-policy)))
+                    ^bytes effective-bytes (anchor/scoped->effective-bytes raw-bytes (:text scoped-val))]
+                (cond
+                  use-ext-norm?
+                  (let [media-type (normalizer/infer-media-type {:container container
+                                                                 :output_scope output_scope
+                                                                 :path path})
+                        norm-cfg (normalizer/build-normalizer-config
+                                  {:container container
+                                   :output_scope output_scope
+                                   :effective_policy {:html_exclude (:html_exclude extraction-policy)}}
+                                  (:opts cache1))
+                        [cache2 norm-res] (normalize-doc cache1 source-id path norm-id media-type effective-bytes norm-cfg)]
+                    (if (result/err? norm-res)
+                      (store-container-level cache2 k norm-res)
+                      (store-container-level
+                       cache2 k
+                       (anchor/resolve-container-level
+                        raw-bytes
+                        {:output_scope output_scope :container container}
+                        (assoc base-l2-opts :normalized-doc (:value norm-res))))))
+
+                  (some? container)
+                  (let [fmt (parser/format-for-selector container)
+                        parsers (parser/resolve-parsers (:opts cache1))
+                        target-parser (get parsers fmt)
+                        cacheable-doc-kind (cond
+                                             (parser/supports-document-cache? target-parser) fmt
+                                             (= :markdown fmt) :markdown
+                                             :else nil)]
+                    (if (some? cacheable-doc-kind)
+                      (let [[cache2 parsed-res] (parse-doc cache1 source-id path cacheable-doc-kind effective-bytes output_scope)]
+                        (if (result/err? parsed-res)
+                          (store-container-level cache2 k parsed-res)
+                          (store-container-level
+                           cache2 k
+                           (anchor/resolve-container-level
+                            raw-bytes
+                            {:output_scope output_scope :container container}
+                            (assoc base-l2-opts :parsed-doc (:value parsed-res))))))
+                      (store-container-level
+                       cache1 k
+                       (anchor/resolve-container-level
+                        raw-bytes
+                        {:output_scope output_scope :container container}
+                        base-l2-opts))))
+
+                  :else
+                  (store-container-level
+                   cache1 k
+                   (anchor/resolve-container-level
+                    raw-bytes
+                    {:output_scope output_scope :container nil}
+                    base-l2-opts)))))))))))
 
 (defn render-html-doc-text
   "Renders stripped plain text for an HTML document reusing the cached parsed

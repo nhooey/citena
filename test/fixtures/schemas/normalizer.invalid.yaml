@@ -1,0 +1,13 @@
+canonical_text: "Invalid normalizer output missing required doc_hash and using invalid normalizer_id"
+envelopes:
+  - kind: css
+    selector:
+      type: CssSelector
+      value: "main"
+    text: "text"
+    exact_sha256: "not-a-sha256"
+    norm_sha256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+metadata:
+  normalizer_id: "/usr/bin/bad-command"
+  normalizer_version: "0.1.0"
+  quality_score: 1.5

@@ -1,0 +1,21 @@
+canonical_text: "Main heading\n\nPrimary body paragraph."
+envelopes:
+  - kind: css
+    selector:
+      type: CssSelector
+      value: "main > article"
+    text: "Main heading\n\nPrimary body paragraph."
+    exact_sha256: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    norm_sha256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    byte_start: 0
+    byte_end: 39
+doc_hash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+metadata:
+  title: "Example Guide"
+  authors:
+    - "Jane Doe"
+  version_url: "https://archive.example.org/guide"
+  version_date: "2026-04-01"
+  normalizer_id: "builtin:jsoup"
+  normalizer_version: "0.1.0"
+  quality_score: 0.94

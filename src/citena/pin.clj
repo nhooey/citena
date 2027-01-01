@@ -14,6 +14,7 @@
    [citena.hash :as hash]
    [citena.html :as html]
    [citena.markdown :as markdown]
+   [citena.normalizer :as normalizer]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.result :as result]
@@ -210,7 +211,15 @@
                          raw-mm (:match_mode opts)
                          match-mode (when (some? raw-mm) (schema/decode :citena/MatchMode raw-mm))
                          html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
+                         active-normalizer (or (:normalizer opts)
+                                               (:normalizer effective-policy)
+                                               (:normalizer source-entry))
                          l2-opts (medley/assoc-some (merge {:parsers parsers} html-opts)
+                                                    :normalizers (:normalizers opts)
+                                                    :normalizer active-normalizer
+                                                    :path (or (:path opts) (:path source-entry))
+                                                    :witness (:witness source-entry)
+                                                    :effective-policy effective-policy
                                                     :ignore-spans (when (seq ignore-spans) ignore-spans)
                                                     :max-ignore-span-chars max-ignore-span-chars)]
                    _ (cond
@@ -509,7 +518,22 @@
                              html-opts (select-keys opts [:max-file-bytes :max-ast-nodes])
                              ignore-spans (:ignore_spans effective-policy)
                              max-ignore-span-chars (:max-ignore-span-chars opts)
+                             explicit-normalizer (or (:normalizer spec)
+                                                     (:normalizer opts)
+                                                     (:normalizer effective-policy)
+                                                     (:normalizer source-entry))
+                             active-normalizer (or explicit-normalizer
+                                                   (normalizer/default-normalizer-id-for-overlay
+                                                    {:container eval-container
+                                                     :output_scope output-scope
+                                                     :witness (:witness source-entry)
+                                                     :path path}))
                              resolve-opts (medley/assoc-some (merge {:parsers parsers} html-opts)
+                                                             :normalizers (:normalizers opts)
+                                                             :normalizer active-normalizer
+                                                             :path path
+                                                             :witness (:witness source-entry)
+                                                             :effective-policy effective-policy
                                                              :ignore-spans (when (seq ignore-spans) ignore-spans)
                                                              :max-ignore-span-chars max-ignore-span-chars)]
                        _ (cond
@@ -621,6 +645,7 @@
                            (medley/assoc-some {:parsers parsers
                                                :strict? true
                                                :check-mode :full}
+                                              :normalizers (:normalizers opts)
                                               :profiles catalog-profiles
                                               :base-profiles base-profiles
                                               :max-ignore-span-chars max-ignore-span-chars))]

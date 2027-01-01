@@ -116,12 +116,43 @@
 (def ^:private untrusted-capture-subkeys
   #{:cmd :command :commands :cmds :argv :plugins :bin :exec :executable :env_allowlist :allow_env :env})
 
+(def ^:private untrusted-normalizer-top-keys
+  #{:normalizer_cmds :normalizer_commands :normalizer_plugins :normalizers
+    :normalizer_cmd :normalizer_argv})
+
+(def ^:private untrusted-profile-normalizer-keys
+  #{:normalizer_cmd :normalizer_cmds :normalizer_commands :normalizer_plugins
+    :normalizer_argv :argv :cmd :command :commands :cmds})
+
+(defn- untrusted-normalizer-value?
+  [v]
+  (cond
+    (sequential? v) true
+    (map? v) true
+    (string? v) (boolean (or (string/includes? v "/")
+                             (re-find #"\s" v)))
+    :else false))
+
 (defn- untrusted-command-error
   [normalized]
   (let [cap-top-bad (first (filter #(contains? normalized %) untrusted-capture-top-keys))
         cap (get normalized :capture)
         cap-sub-bad (when (map? cap)
-                      (first (filter #(contains? cap %) untrusted-capture-subkeys)))]
+                      (first (filter #(contains? cap %) untrusted-capture-subkeys)))
+        norm-top-bad (first (filter #(contains? normalized %) untrusted-normalizer-top-keys))
+        norm (get normalized :normalizer)
+        norm-sub-bad (when (map? norm)
+                       (first (filter #(contains? norm %) untrusted-capture-subkeys)))
+        drift-profs (get-in normalized [:drift :profiles])
+        prof-norm-bad (when (map? drift-profs)
+                        (some (fn [[pid prof]]
+                                (when (map? prof)
+                                  (if-let [bad-k (first (filter #(contains? prof %) untrusted-profile-normalizer-keys))]
+                                    [pid bad-k]
+                                    (when (and (contains? prof :normalizer)
+                                               (untrusted-normalizer-value? (:normalizer prof)))
+                                      [pid :normalizer]))))
+                              drift-profs))]
     (cond
       (some? cap-top-bad)
       (result/err :capture/untrusted-command
@@ -135,6 +166,27 @@
                        (name cap-sub-bad)
                        "); configure capture commands via CLI --capture-cmd or $XDG_CONFIG_HOME/citena/config.yaml")
                   [:capture cap-sub-bad])
+
+      (some? norm-top-bad)
+      (result/err :normalizer/untrusted-command
+                  (str "Project manifests must not declare normalizer plugin commands (" (name norm-top-bad)
+                       "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [norm-top-bad])
+
+      (some? norm-sub-bad)
+      (result/err :normalizer/untrusted-command
+                  (str "Project manifests must not declare normalizer plugin commands (normalizer."
+                       (name norm-sub-bad)
+                       "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                  [:normalizer norm-sub-bad])
+
+      (some? prof-norm-bad)
+      (let [[pid bad-k] prof-norm-bad]
+        (result/err :normalizer/untrusted-command
+                    (str "Project profile " (name pid) " must not declare executable normalizer commands ("
+                         (name bad-k)
+                         "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                    [:drift :profiles pid bad-k]))
 
       :else nil)))
 

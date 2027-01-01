@@ -9,6 +9,7 @@
    [citena.anchor :as anchor]
    [citena.defaults :as defaults]
    [citena.kernel.overlay :as overlay]
+   [citena.normalizer :as normalizer]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.privacy :as privacy]
@@ -66,6 +67,20 @@
    :json/ast-too-large :invalid_anchor
    :parser/unsupported-format :invalid_anchor
    :parser/invalid-parser :invalid_anchor
+   :normalizer/no-plugin :invalid_anchor
+   :normalizer/unknown-normalizer :invalid_anchor
+   :normalizer/invalid-normalizer :invalid_anchor
+   :normalizer/unsupported-media-type :invalid_anchor
+   :normalizer/invalid-config :invalid_anchor
+   :normalizer/invalid-command :invalid_anchor
+   :normalizer/untrusted-command :invalid_anchor
+   :normalizer/command-failed :invalid_anchor
+   :normalizer/timeout :invalid_anchor
+   :normalizer/stdout-limit-exceeded :invalid_anchor
+   :normalizer/io-error :invalid_anchor
+   :normalizer/invalid-utf8 :invalid_anchor
+   :normalizer/invalid-json :invalid_anchor
+   :normalizer/invalid-output :invalid_anchor
    :scope/missing-border :missing_span
    :scope/ambiguous-border :ambiguous_span
    :scope/border-mismatch :border_mismatch
@@ -150,6 +165,7 @@
       :base-profiles base-profiles
       :all-profiles all-profiles
       :parsers (parser/resolve-parsers opts)
+      :normalizers (:normalizers opts)
       :source-providers (:source-providers opts)
       :providers (:providers opts)
       :providers-map providers-map})))
@@ -225,7 +241,43 @@
    :missing_span "Anchor span not found"
    :ambiguous_span "Anchor span matched multiple occurrences"
    :border_mismatch "Anchor span borders did not match"
+   :normalizer_mismatch "Active normalizer does not match pinned normalizer"
    :invalid_anchor "Anchor specification is invalid"})
+
+(defn- normalizer-mismatch-details
+  [overlay hashes snapshot]
+  (let [explicit-norm (normalizer/explicit-normalizer-id overlay)
+        default-norm (normalizer/default-normalizer-id-for-overlay overlay)
+        active-norm (or explicit-norm default-norm)
+        pinned-norm (:normalizer hashes)
+        snap-norm (:normalizer snapshot)]
+    (cond
+      (and (some? pinned-norm) (some? active-norm) (not= pinned-norm active-norm))
+      {:active active-norm
+       :expected pinned-norm
+       :message (str "Active normalizer " active-norm
+                     " does not match pinned hashes.normalizer " pinned-norm
+                     "; re-pin hashes after changing normalizers")}
+
+      (and (nil? pinned-norm)
+           (some? hashes)
+           (some? explicit-norm)
+           (some? default-norm)
+           (not= explicit-norm default-norm))
+      {:active active-norm
+       :expected default-norm
+       :message (str "Active normalizer " explicit-norm
+                     " differs from default canonicalizer " default-norm
+                     " for hashes without recorded normalizer; re-pin hashes after changing normalizers")}
+
+      (and (some? snap-norm) (some? active-norm) (not= snap-norm active-norm))
+      {:active active-norm
+       :expected snap-norm
+       :message (str "Active normalizer " active-norm
+                     " does not match snapshot.normalizer " snap-norm
+                     "; refresh and re-pin snapshot after changing normalizers")}
+
+      :else nil)))
 
 (defn- drifted-quote-item
   [common whole-file? hashes reason message opts
@@ -334,8 +386,31 @@
                                "Source document encoding is invalid"
                                (get-in src-entry [:error :message]))
                              opts)]
-        (let [observed-file-sha (:file-sha256 src-entry)]
-          (if (= snapshot-sha observed-file-sha)
+        (let [observed-file-sha (:file-sha256 src-entry)
+              norm-mismatch (normalizer-mismatch-details overlay nil (:snapshot overlay))
+              active-norm (or (normalizer/explicit-normalizer-id overlay)
+                              (when (some? (get-in overlay [:snapshot :normalizer]))
+                                (normalizer/default-normalizer-id-for-overlay overlay)))]
+          (cond
+            (some? norm-mismatch)
+            [cache1
+             (build-drift-item
+              (merge common
+                     {:whole-file? true
+                      :status :quote_drift
+                      :reason :normalizer_mismatch
+                      :evaluated-to :file
+                      :short-circuited? false
+                      :rewrap-only? false
+                      :message (if redact?
+                                 (get redacted-anchor-messages :normalizer_mismatch)
+                                 (:message norm-mismatch))
+                      :observed-hashes (cond-> {:file_sha256 observed-file-sha}
+                                         (some? (:active norm-mismatch))
+                                         (assoc :normalizer (:active norm-mismatch)))})
+              opts)]
+
+            (= snapshot-sha observed-file-sha)
             [cache1
              (build-drift-item
               (merge common
@@ -345,8 +420,11 @@
                       :evaluated-to :file
                       :short-circuited? false
                       :rewrap-only? false
-                      :observed-hashes {:file_sha256 observed-file-sha}})
+                      :observed-hashes (cond-> {:file_sha256 observed-file-sha}
+                                         (some? active-norm) (assoc :normalizer active-norm))})
               opts)]
+
+            :else
             [cache1
              (build-drift-item
               (merge common
@@ -359,7 +437,8 @@
                       :message (if redact?
                                  (str "Snapshot digest mismatch for " source_id)
                                  (str "Snapshot digest mismatch for " source_id (when path (str ":" path))))
-                      :observed-hashes {:file_sha256 observed-file-sha}})
+                      :observed-hashes (cond-> {:file_sha256 observed-file-sha}
+                                         (some? active-norm) (assoc :normalizer active-norm))})
               opts)])))
 
       :else
@@ -480,7 +559,15 @@
                 spec-res (anchor/validate-anchor-spec anchor-spec)
                 hash-res (when (result/ok? spec-res)
                            (validate-pinned-hashes hashes has-container?))
-                file-observed {:file_sha256 observed-file-sha}]
+                norm-mismatch (when (and (result/ok? spec-res) (result/ok? hash-res))
+                                (normalizer-mismatch-details overlay hashes snapshot))
+                explicit-norm (normalizer/explicit-normalizer-id overlay)
+                active-norm (or explicit-norm
+                                (when (or (contains? hashes :normalizer)
+                                          (contains? snapshot :normalizer))
+                                  (normalizer/default-normalizer-id-for-overlay overlay)))
+                file-observed (cond-> {:file_sha256 observed-file-sha}
+                                (some? active-norm) (assoc :normalizer active-norm))]
             (cond
               (result/err? spec-res)
               [cache1
@@ -495,6 +582,16 @@
                                        :fixed-reason :invalid_anchor
                                        :redacted-msg (get redacted-anchor-messages :invalid_anchor)
                                        :observed-hashes file-observed)]
+
+              (some? norm-mismatch)
+              [cache1
+               (drifted-quote-item common whole-file? hashes :normalizer_mismatch
+                                   (if redact?
+                                     (get redacted-anchor-messages :normalizer_mismatch)
+                                     (:message norm-mismatch))
+                                   opts
+                                   :evaluated-to :file
+                                   :observed-hashes (assoc file-observed :normalizer (:active norm-mismatch)))]
 
               :else
               (let [{:keys [match-mode]} (:value spec-res)
@@ -549,11 +646,12 @@
                                  (classify-hashes file-match? true true true)
                                  overlay
                                  opts)
-                                partial-observed (if has-container?
-                                                   {:file_sha256 observed-file-sha
-                                                    :container_exact_sha256 container-exact-sha256}
-                                                   {:file_sha256 observed-file-sha
-                                                    :quote_sha256 scoped-exact-sha256})]
+                                partial-observed (cond-> (if has-container?
+                                                           {:file_sha256 observed-file-sha
+                                                            :container_exact_sha256 container-exact-sha256}
+                                                           {:file_sha256 observed-file-sha
+                                                            :quote_sha256 scoped-exact-sha256})
+                                                   (some? active-norm) (assoc :normalizer active-norm))]
                             [(source-cache/record-stat cache2 :short_circuited_container)
                              (build-drift-item
                               (merge common
@@ -579,7 +677,10 @@
                                (err-result->drift-item common whole-file? hashes rendered-doc-res
                                                        :span redact? opts
                                                        :observed-hashes file-observed)]
-                              (let [span-opts (cond-> {:parsers (:parsers opts)}
+                              (let [span-opts (cond-> {:parsers (:parsers opts)
+                                                       :normalizers (:normalizers opts)}
+                                                (some? active-norm)
+                                                (assoc :normalizer active-norm)
                                                 (and (nil? container-node) (not has-output-scope?) (= :raw_markdown match-mode))
                                                 (assoc :decoded-text (:value decoded-res))
                                                 (some? rendered-doc-res)
@@ -776,7 +877,7 @@
   ([citation sources-map source-store opts]
    (let [resolved-opts (resolve-drift-opts opts :full)
          cache (source-cache/new-cache
-                (select-keys resolved-opts [:parsers :max-ignore-span-chars :source-providers :providers]))
+                (select-keys resolved-opts [:parsers :normalizers :max-ignore-span-chars :source-providers :providers]))
          [_ item] (evaluate-citation-with-cache cache citation sources-map source-store resolved-opts)]
      item)))
 
@@ -824,7 +925,7 @@
          sources-map (:sources opts)
          source-store (:source-store opts)
          init-cache (source-cache/new-cache
-                     (select-keys resolved-opts [:parsers :max-ignore-span-chars :source-providers :providers]))
+                     (select-keys resolved-opts [:parsers :normalizers :max-ignore-span-chars :source-providers :providers]))
          [final-cache items]
          (reduce (fn [[cache acc] citation]
                    (let [[cache' item] (evaluate-citation-with-cache

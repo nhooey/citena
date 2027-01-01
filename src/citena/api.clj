@@ -27,6 +27,7 @@
    [citena.result :as result]
    [citena.routes :as routes]
    [citena.schema :as schema]
+   [citena.view-model :as view-model]
    [medley.core :as medley]))
 
 (def ^:private ir-citation-only-keys
@@ -784,6 +785,46 @@
        (let [show-private (resolve-show-private (:config proj) opts)
              raw-pairs (epistemic-graph/claim-source-pairs (:graph proj) {:show-private show-private})]
          (result/ok (scrub-for-project proj raw-pairs show-private)))))))
+
+(defn view-model
+  "Derives a deterministic, Malli-validated `:citena/ViewModel` joining the
+  epistemic graph (`ground-closure` + `reasoning_breadcrumbs`), 4-state drift
+  report (with unified diffs), evaluated observation ledgers, optional `norma`
+  v`1.0` `effective-enforcement.yaml` badges, and deduplicated W3C/Robust-Links
+  `pin_cite_cards` with zero implicit filesystem, clock, or network I/O.
+
+  Options include `:source-store`, `:enforcement`, `:strict?`, `:skip-drift?`,
+  `:check-mode`, `:full-audit`, `:no-suppress?`, `:as-of`, `:target-hashes`,
+  `:target-release`, `:excerpts`, `:leaf-handlers`, `:extension-keys`,
+  `:known-refs`, `:node-classifier`, `:ctx`, `:include-agent-reasons?`,
+  `:show-private`, and `:parsers`."
+  ([project]
+   (view-model project {}))
+  ([project opts]
+   (with-project project opts
+     (fn [proj]
+       (let [config (:config proj)
+             show-private (resolve-show-private config opts)
+             skip-drift? (boolean (or (:skip-drift? opts) (:graph-only? opts)))
+             drift-report (eval-project-drift
+                           proj opts
+                           {:citations (when skip-drift? [])
+                            :show-private show-private})]
+         (result/let-ok [resolved-ctx (if (some? (:ir proj))
+                                        (assemble-project proj opts true)
+                                        (result/map-ok (evaluate-project-ledgers proj opts)
+                                                       #(empty-project-context proj %)))
+                         vm (view-model/build-view-model
+                             {:config config
+                              :graph (:graph proj)
+                              :ir (:ir proj)
+                              :assembled resolved-ctx
+                              :drift-report drift-report
+                              :ledgers (:ledgers resolved-ctx)
+                              :all-citations (:all-citations proj)
+                              :enforcement (:enforcement opts)}
+                             {:show-private show-private})]
+           (result/ok vm)))))))
 
 (defn export-schemas
   "Returns the canonical offline Draft 2020-12 JSON Schema bundle as a sorted

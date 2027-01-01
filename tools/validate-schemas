@@ -41,7 +41,9 @@ for schema_file in "${schema_files[@]}"; do
                    and has("citena.EdgeRelation")
                    and has("citena.EdgeWarrant")
                    and has("citena.WatchLockDocument")
-                   and has("citena.VerifyReport"))' "${schema_file}" >/dev/null; then
+                   and has("citena.VerifyReport")
+                   and has("citena.ViewModel")
+                   and has("citena.PinCiteCard"))' "${schema_file}" >/dev/null; then
       printf 'Invalid defs.schema.json catalog: %s\n' "${schema_file}" >&2
       exit 1
     fi

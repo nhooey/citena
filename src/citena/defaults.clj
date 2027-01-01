@@ -6,6 +6,7 @@
    [citena.schema.primitives :as prim]
    [citena.yaml :as yaml]
    [clojure.java.io :as io]
+   [clojure.string :as string]
    [malli.core :as m]
    [malli.error :as me]
    [malli.transform :as mt]
@@ -14,6 +15,18 @@
 (def ^:private defaults-resource "citena/defaults.yaml")
 (def ^:private providers-resource "citena/providers.yaml")
 (def ^:private routes-resource "citena/routes.yaml")
+(def ^:private version-resource "citena/VERSION")
+
+(def ^:private cached-version
+  (delay
+    (if-let [url (io/resource version-resource)]
+      (string/trim (slurp url :encoding "UTF-8"))
+      "unknown")))
+
+(defn citena-version
+  "Returns the shipped `citena` version string from `resources/citena/VERSION`."
+  []
+  @cached-version)
 
 (def ^:private profile-schema
   (prim/build-source-profile-schema

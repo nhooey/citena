@@ -283,6 +283,38 @@
       [[] #{}]
       (map-indexed vector entries)))))
 
+(defn- check-view-model
+  [vm]
+  (let [cards (if (map? (:pin_cite_cards vm)) (:pin_cite_cards vm) {})
+        card-errs
+        (into []
+              (mapcat (fn [[card-key card]]
+                        (concat
+                         (when (and (map? card)
+                                    (some? (:pin_cite_id card))
+                                    (not= card-key (:pin_cite_id card)))
+                           [(result/error :schema/pin-cite-id-mismatch
+                                          (str "pin_cite_cards key " card-key
+                                               " does not match pin_cite_id " (:pin_cite_id card))
+                                          [:pin_cite_cards card-key :pin_cite_id])])
+                         (when (and (map? card) (contains? card :hashes))
+                           (check-hash-co-presence [:pin_cite_cards card-key :hashes] (:hashes card)))
+                         (when (and (map? card) (contains? card :container))
+                           (check-css-container [:pin_cite_cards card-key :container] (:container card))))))
+              cards)
+        dangling-errs
+        (into []
+              (mapcat (fn [[idx item]]
+                        (keep-indexed (fn [pi pid]
+                                        (when-not (contains? cards pid)
+                                          (result/error :schema/dangling-pin-cite-id
+                                                        (str "Item " (:id item)
+                                                             " references unknown pin_cite_id: " pid)
+                                                        [:items idx :pin_cite_ids pi])))
+                                      (:pin_cite_ids item))))
+              (map-indexed vector (:items vm)))]
+    (into card-errs dangling-errs)))
+
 (defn invariant-errors
   "Returns a vector of structured `citena.result` error maps for any
   cross-field invariant violations on `value` under `schema-key`."
@@ -365,5 +397,8 @@
     :citena/IrDocument
     (vec (concat (check-indexed-entries [:citations] (:citations value) {:check-policy? true})
                  (check-ir-nodes-invariants (:nodes value) [:nodes])))
+
+    :citena/ViewModel
+    (check-view-model value)
 
     []))

@@ -62,6 +62,7 @@ schema:
     - snapshot-check
     - thread-snapshot
     - verify-report
+    - view-model
     - watch
     - watch-lock
 stores:

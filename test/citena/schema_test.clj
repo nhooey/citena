@@ -301,7 +301,7 @@
               "policy.schema.json" "provenance.schema.json" "routes.schema.json"
               "snapshot-check.schema.json" "sources.schema.json"
               "thread-snapshot.schema.json" "verify-report.schema.json"
-              "watch-lock.schema.json" "watch.schema.json"]
+              "view-model.schema.json" "watch-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
       (doseq [[filename content] exported]
         (let [parsed (json/parse-string content)]
@@ -323,7 +323,8 @@
                               "citena.AnchorHashes" "citena.AncestryStatus"
                               "citena.BareArchiveDirStore" "citena.StructuredStoreEntry"
                               "citena.ThreadComment" "citena.ThreadSnapshot"
-                              "citena.VerifyReport"]]
+                              "citena.VerifyReport" "citena.ViewModel"
+                              "citena.PinCiteCard"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
@@ -333,7 +334,7 @@
             all-fixture-names (sort (map #(.getName ^java.io.File %) (.listFiles fixtures-dir)))]
         (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
                       "provenance" "routes" "snapshot-check" "sources"
-                      "thread-snapshot" "verify-report" "watch"]]
+                      "thread-snapshot" "verify-report" "view-model" "watch"]]
           (let [schema-str (get exported (str base ".schema.json"))
                 valid-str (yaml-fixture->json (str base ".valid.yaml"))
                 invalid-prefix (str base ".invalid")

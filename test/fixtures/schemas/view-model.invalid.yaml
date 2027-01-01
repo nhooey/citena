@@ -1,0 +1,22 @@
+schema_version: 1
+summary:
+  total: 0
+  origin:
+    cited: 0
+    original: 0
+    uncited: 0
+  drift:
+    fresh: 0
+    ambient_update: 0
+    context_drift: 0
+    quote_drift: 0
+    unanchored: 0
+  enforcement:
+    blocking: 0
+    advisory: 0
+    prompt_only: 0
+sections: []
+items: []
+pin_cite_cards: {}
+ledgers: []
+unexpected_extra_field: true

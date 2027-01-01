@@ -16,24 +16,16 @@
    [citena.cli.format :as cli-fmt]
    [citena.cli.pin :as cli-pin]
    [citena.cli.snapshot :as cli-snapshot]
+   [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
-   [clojure.java.io :as io]
    [clojure.string :as string]
    [medley.core :as medley]))
-
-(def ^:private version-resource "citena/VERSION")
-
-(def ^:private cached-version
-  (delay
-    (if-let [url (io/resource version-resource)]
-      (string/trim (slurp url :encoding "UTF-8"))
-      "unknown")))
 
 (defn citena-version
   "Returns the shipped `citena` version string from `resources/citena/VERSION`."
   []
-  @cached-version)
+  (defaults/citena-version))
 
 (def ^:dynamic *working-dir*
   "Working directory used for default `./citena/` project discovery when

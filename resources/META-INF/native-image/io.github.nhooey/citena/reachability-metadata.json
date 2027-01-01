@@ -4,6 +4,12 @@
       "glob": "citena/**"
     },
     {
+      "glob": "citena/viewer/index.html"
+    },
+    {
+      "glob": "citena/viewer/single-file.html"
+    },
+    {
       "glob": "citena/viewer/viewer.js"
     },
     {

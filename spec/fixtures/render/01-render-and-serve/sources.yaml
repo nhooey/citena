@@ -1,0 +1,35 @@
+schema_version: 1
+works:
+  wk-rfc:
+    work_id: wk-rfc
+    title: HTTP Semantics
+    authors:
+      - IETF
+    year: 2022
+    url: https://example.org/rfc9110
+sources:
+  rfc:
+    path: rfc.html
+    witness:
+      witness_id: w-rfc
+      kind: web_doc
+      work_id: wk-rfc
+      url: https://example.org/rfc9110
+      version_url: https://archive.example.org/rfc9110
+      version_date: "2026-04-01"
+    container:
+      kind: css
+      type: CssSelector
+      value: article main
+    span:
+      type: TextQuoteSelector
+      exact: GET is safe.
+      prefix: "Section 9.2.1: "
+      suffix: " Clients may retry"
+      match_mode: rendered_text
+    hashes:
+      file_sha256: sha256:84cb52c605fcb49971261f63f806bfd82370238926f330b151933f410621ea05
+      container_exact_sha256: sha256:36918bd01b356000297cf954631b4082bd9af1fe779e8ddc9381b3cf86c24de0
+      container_norm_sha256: sha256:36918bd01b356000297cf954631b4082bd9af1fe779e8ddc9381b3cf86c24de0
+      normalizer: builtin:jsoup
+      quote_sha256: sha256:0016235ba4cca2755a860e85e94f1edcfd2d533a0ac79aaca410b6782f23430d

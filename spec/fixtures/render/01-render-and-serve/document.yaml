@@ -1,0 +1,35 @@
+schema_version: 1
+id: render-conformance
+title: Render Conformance Guide
+description: Fixture exercising citena render and local HttpServer serve across JVM and GraalVM.
+nodes:
+  - id: sec-http
+    kind: section
+    title: HTTP Semantics
+    children:
+      - id: claim-retry
+        kind: prose
+        title: Retry idempotent GET requests
+        verification_status: verified
+        citations:
+          - source_id: rfc
+            mode: cite
+        body: Only retry safe and idempotent GET requests.
+  - id: sec-style
+    kind: section
+    title: House Style
+    children:
+      - id: pref-explicit
+        kind: prose
+        title: Prefer explicit keys
+        origin: original
+        verification_status: unsupported
+        reasons:
+          - audience: maintainer
+            text: Intentional first-party style preference.
+        body: Prefer explicit keyword maps over positional tuples.
+      - id: legacy-uncited
+        kind: prose
+        title: Avoid deep nesting
+        verification_status: unverified
+        body: Keep branching shallow.

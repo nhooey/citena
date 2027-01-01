@@ -13,20 +13,34 @@ fi
 java -cp "${jvm_jar}" clojure.main -e '
   (require (quote [clojure.java.io :as io]))
   (let [js-res (io/resource "citena/viewer/viewer.js")
-        css-res (io/resource "citena/viewer/viewer.css")]
-    (when-not (and js-res css-res)
+        css-res (io/resource "citena/viewer/viewer.css")
+        idx-res (io/resource "citena/viewer/index.html")
+        sf-res (io/resource "citena/viewer/single-file.html")]
+    (when-not (and js-res css-res idx-res sf-res)
       (binding [*out* *err*]
-        (println "Missing viewer resources in citena-jvm:" {:js js-res :css css-res}))
+        (println "Missing viewer resources in citena-jvm:"
+                 {:js js-res :css css-res :index idx-res :single-file sf-res}))
       (System/exit 1))
     (let [js-len (count (slurp js-res :encoding "UTF-8"))
-          css-len (count (slurp css-res :encoding "UTF-8"))]
-      (when-not (and (> js-len 1000) (> css-len 200))
+          css-len (count (slurp css-res :encoding "UTF-8"))
+          idx-len (count (slurp idx-res :encoding "UTF-8"))
+          sf-len (count (slurp sf-res :encoding "UTF-8"))]
+      (when-not (and (> js-len 1000) (> css-len 200) (> idx-len 100) (> sf-len 100))
         (binding [*out* *err*]
-          (println "Unexpected viewer asset sizes in citena-jvm:" {:js js-len :css css-len}))
+          (println "Unexpected viewer asset sizes in citena-jvm:"
+                   {:js js-len :css css-len :index idx-len :single-file sf-len}))
         (System/exit 1))))
 '
 
 if [ -n "${citenaGraalBin:-}" ]; then
+  if ! grep -a -q 'citena/viewer/index.html' "${citenaGraalBin}"; then
+    printf 'Expected embedded citena/viewer/index.html resource in citena-graal binary\n' >&2
+    exit 1
+  fi
+  if ! grep -a -q 'citena/viewer/single-file.html' "${citenaGraalBin}"; then
+    printf 'Expected embedded citena/viewer/single-file.html resource in citena-graal binary\n' >&2
+    exit 1
+  fi
   if ! grep -a -q 'citena/viewer/viewer.js' "${citenaGraalBin}"; then
     printf 'Expected embedded citena/viewer/viewer.js resource in citena-graal binary\n' >&2
     exit 1

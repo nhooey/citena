@@ -15,6 +15,7 @@
    [citena.cli.common :as cli-common]
    [citena.cli.format :as cli-fmt]
    [citena.cli.pin :as cli-pin]
+   [citena.cli.render :as cli-render]
    [citena.cli.snapshot :as cli-snapshot]
    [citena.defaults :as defaults]
    [citena.result :as result]
@@ -351,6 +352,17 @@
                     :desc "Provenance query kind"}
             :target {:ref "<ID>" :desc "Target ID or path for blast-radius or node ID for ground-closure"}})
     handle-provenance)
+   (command-entry
+    ["render"]
+    "Render view-model.json, GitHub-native Markdown citations, or static HTML viewer"
+    cli-render/render-spec
+    #(cli-render/handle-render *working-dir* %1 %2)
+    :err-resp-fn cli-render/render-error-response)
+   (command-entry
+    ["serve"]
+    "Serve the interactive ClojureScript provenance viewer over local loopback HTTP"
+    cli-render/serve-spec
+    #(cli-render/handle-serve *working-dir* %1 %2))
    {:cmds ["schema"]
     :doc "Export or bundle offline Draft 2020-12 JSON Schemas"}
    (command-entry

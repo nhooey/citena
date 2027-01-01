@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Go Toolchain Management and Test Flags — Go Release Guide</title>
+  <meta name="author" content="Go Release Engineering">
+  <meta name="dcterms.modified" content="2026-08-14">
+</head>
+<body>
+  <header class="Site-header">
+    <a class="Header-logo" href="/">Go Documentation</a>
+    <nav class="Header-nav" aria-label="Primary">
+      <a href="/doc/">Docs</a>
+      <a href="/pkg/">Packages</a>
+      <a href="/blog/">Blog</a>
+      <a href="/dl/">Download Go 1.24</a>
+    </nav>
+    <div class="Header-search">Search packages and release notes</div>
+  </header>
+  <div class="Site-banner" role="region" aria-label="Announcement">
+    <p>Go 1.24.2 security release is now available for download.</p>
+    <script>window.__analytics = { page: "toolchain", rev: 1 };</script>
+  </div>
+  <div class="Layout-grid">
+    <aside class="DocNav" aria-label="Sidebar">
+      <h2>Release Guides</h2>
+      <ul>
+        <li><a href="/doc/go1.24">Go 1.24 Notes</a></li>
+        <li><a href="/doc/toolchain">Toolchain Management</a></li>
+        <li><a href="/doc/modules">Modules Reference</a></li>
+      </ul>
+    </aside>
+    <main id="main-content">
+      <nav class="Breadcrumb" aria-label="Breadcrumb">
+        <a href="/doc/">Documentation</a> / <span>Toolchain Management</span>
+      </nav>
+      <div class="PageMeta">Last updated: 2026-08-14 · Revision 41</div>
+      <div class="Article-shell">
+        <article class="Article">
+          <h1>Go Toolchain Management and Deterministic Test Execution</h1>
+          <p>The Go command selects a toolchain version using the go and toolchain lines in go.mod together with the GOTOOLCHAIN environment variable. Reproducible build pipelines pin explicit toolchain versions so local workstations and continuous integration workers compile with identical standard libraries and linker behavior.</p>
+          <p>When running in hermetically sandboxed environments with no outbound network access, the build system MUST set GOTOOLCHAIN=local so the go command never attempts to download an alternate toolchain archive automatically.</p>
+          <p>Continuous integration suites that verify concurrent packages should invoke go test -race -count=1 ./... to disable cached test results and run the dynamic data race detector across every package in the module.</p>
+          <h2>Toolchain Environment Settings</h2>
+          <p>The table below summarizes the supported GOTOOLCHAIN modes and whether automatic network downloads are permitted during module evaluation.</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Setting</th>
+                <th>Behavior</th>
+                <th>Network Access</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>GOTOOLCHAIN=local</td>
+                <td>Always uses the bundled local toolchain</td>
+                <td>Disabled (offline only)</td>
+              </tr>
+              <tr>
+                <td>GOTOOLCHAIN=auto</td>
+                <td>Upgrades when go.mod requires a newer version</td>
+                <td>Allowed</td>
+              </tr>
+              <tr>
+                <td>GOTOOLCHAIN=path</td>
+                <td>Searches PATH before rejecting missing versions</td>
+                <td>Disabled</td>
+              </tr>
+            </tbody>
+          </table>
+          <h2>Verification Command Example</h2>
+          <p>The example below pins local toolchain resolution and verifies package behavior with deterministic race detection enabled.</p>
+          <pre><code class="language-go">package verify
+
+import "testing"
+
+func TestDeterministicMode(t *testing.T) {
+	t.Setenv("GOTOOLCHAIN", "local")
+	if got := resolveToolchainMode(); got != "local" {
+		t.Fatalf("expected local mode, got %q", got)
+	}
+}
+</code></pre>
+        </article>
+      </div>
+      <aside class="FeedbackBanner">
+        <p>Was this release guide helpful? Report documentation issues on the tracker.</p>
+      </aside>
+    </main>
+  </div>
+  <footer class="Site-footer">
+    <p>Copyright 2026 Go Documentation Contributors. All rights reserved.</p>
+    <a href="/privacy">Privacy Policy</a>
+  </footer>
+</body>
+</html>

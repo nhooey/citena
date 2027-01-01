@@ -1,0 +1,35 @@
+schema_version: 1
+sources:
+  web-normalizer-benchmark-report:
+    path: benchmark-report.json
+    normalizer: builtin:jcs-json
+    snapshot:
+      path: benchmark-report.json
+      sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      mode: verbatim
+      normalizer: builtin:jcs-json
+    witness:
+      witness_id: w-web-normalizer-benchmark
+      kind: experiment
+      experiment_id: web-normalizer-benchmark-v1
+      title: Offline noisy engineering web-doc normalizer benchmark
+      observed_at: "2027-01-01T00:00:00Z"
+      visibility: public
+      license: MIT
+      command:
+        - clojure
+        - -M
+        - tools/bench-web-normalizers.clj
+        - --check
+      protocol: offline-five-family-web-normalizer-benchmark-v1
+      artifact_hashes:
+        citena/snapshots/benchmark-report.json: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+        corpus/manifest.yaml: sha256:e3876c816a1c537a91b1192042e60efd2ea94e876dad5999b83ebdaa8e8a7972
+      attestation:
+        tier: local_claimed
+        observed_at: "2027-01-01T00:00:00Z"
+        command:
+          - clojure
+          - -M
+          - tools/bench-web-normalizers.clj
+          - --check

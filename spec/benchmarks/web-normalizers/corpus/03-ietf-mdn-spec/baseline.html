@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HTTP Conditional Requests and Cache Validators — Web Specification Reference</title>
+  <meta name="author" content="HTTP Semantics Working Group">
+  <meta name="dcterms.modified" content="2026-06-22">
+</head>
+<body>
+  <header class="mdn-top-nav">
+    <a class="mdn-logo" href="/">Web Specs Reference</a>
+    <nav class="mdn-main-menu" aria-label="Primary">
+      <a href="/http/">HTTP</a>
+      <a href="/web-api/">Web APIs</a>
+      <a href="/rfc/">RFC Index</a>
+      <a href="/tools/">Standards Tracker</a>
+    </nav>
+  </header>
+  <div class="mdn-promo-banner" role="region" aria-label="Survey">
+    <p>Help prioritize the 2026 Web Interoperability focus areas.</p>
+    <script>window.__telemetry = { spec: "rfc9110-conditional", rev: 1 };</script>
+  </div>
+  <div class="mdn-page-shell">
+    <aside class="mdn-sidebar" aria-label="Related Topics">
+      <h2>HTTP Semantics</h2>
+      <ul>
+        <li><a href="/http/headers/etag">ETag</a></li>
+        <li><a href="/http/headers/if-none-match">If-None-Match</a></li>
+        <li><a href="/http/headers/cache-control">Cache-Control</a></li>
+      </ul>
+    </aside>
+    <main class="main-page-content">
+      <nav class="mdn-breadcrumbs" aria-label="Breadcrumb">
+        <a href="/http/">HTTP</a> &gt; <a href="/http/conditional">Conditional Requests</a>
+      </nav>
+      <aside class="mdn-toc" aria-label="In this article">
+        <h3>In this article</h3>
+        <ul>
+          <li><a href="#validators">Strong and Weak Validators</a></li>
+          <li><a href="#directives">Header Directives</a></li>
+          <li><a href="#wire">Wire Example</a></li>
+        </ul>
+      </aside>
+      <article class="spec-article">
+        <h1 id="validators">HTTP Conditional Requests and Cache Validators</h1>
+        <p>Conditional HTTP requests allow clients and caches to validate stored representations without transferring unchanged response payloads. Origin servers emit ETag validators and Last-Modified timestamps so subsequent probes can short-circuit with 304 Not Modified responses.</p>
+        <p>When a request includes an If-None-Match header field on a GET or HEAD method, the origin server MUST evaluate the entity tags using the weak comparison function before deciding whether to return 304 Not Modified.</p>
+        <p>Command-line diagnostics verifying conditional validation should run curl --etag-compare etag.txt --fail-with-body https://example.org/spec.html so non-2xx responses preserve diagnostic bodies while failing non-zero.</p>
+        <h2 id="directives">Conditional Header Directives</h2>
+        <p>The reference table below defines the comparison function and failure status code required for each standard conditional request header.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Header Field</th>
+              <th>Comparison</th>
+              <th>Precondition Failure</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>If-Match</td>
+              <td>Strong comparison</td>
+              <td>412 Precondition Failed</td>
+            </tr>
+            <tr>
+              <td>If-None-Match</td>
+              <td>Weak comparison</td>
+              <td>304 Not Modified</td>
+            </tr>
+            <tr>
+              <td>If-Unmodified-Since</td>
+              <td>Timestamp equality</td>
+              <td>412 Precondition Failed</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2 id="wire">Wire Exchange Example</h2>
+        <p>A conforming client sends the previously observed ETag in If-None-Match and receives a bodyless 304 response when the validator still matches.</p>
+        <pre><code class="language-http">GET /docs/rfc9110.html HTTP/1.1
+Host: specs.example.org
+If-None-Match: "sha256-9a0b1c2d"
+
+HTTP/1.1 304 Not Modified
+ETag: "sha256-9a0b1c2d"
+Cache-Control: max-age=300, must-revalidate
+</code></pre>
+      </article>
+      <div class="mdn-metadata">Last modified: 2026-06-22 · View source on spec tracker</div>
+    </main>
+  </div>
+  <footer class="mdn-footer">
+    <p>Copyright 2026 Web Specification Contributors. Licensed under CC-BY-4.0.</p>
+  </footer>
+</body>
+</html>

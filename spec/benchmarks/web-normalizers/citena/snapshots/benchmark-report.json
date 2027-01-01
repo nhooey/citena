@@ -1,0 +1,1619 @@
+{
+  "claim_count" : 20,
+  "conclusion" : {
+    "css_excluded_jsoup_doc_churn_rate" : 0.0,
+    "default_html_normalizer" : "builtin:jsoup",
+    "keep_builtin_jsoup_default" : true,
+    "rationale" : "builtin:jsoup with explicit CSS exclude profiles achieves 20/20 fresh noise-only anchors (0% false-positive outer churn), 20/20 semantic-drift recall, and 100% code/table preservation in-process inside citena-graal. Unscoped builtin:jsoup incurs 5/5 document-level outer-churn false positives, while opt-in cmd:rs-trafilatura reduces unscoped outer churn to 1/5 documents without per-site CSS rules while keeping 100% semantic-drift recall and 100% code/table preservation.",
+    "rs_trafilatura_doc_churn_rate" : 0.2,
+    "unscoped_jsoup_doc_churn_rate" : 1.0
+  },
+  "corpus_digest" : "sha256:84dec71248fcfa2a7f1081db8aaf94144983000961e6cbafbf1c8ca8fdb6f306",
+  "corpus_id" : "web-normalizer-benchmark-v1",
+  "families" : [ {
+    "claim_count" : 4,
+    "code_probe_count" : 3,
+    "family" : "go.dev style/release pages",
+    "id" : "go-dev",
+    "license" : "MIT",
+    "table_probe_count" : 5,
+    "title" : "Go Toolchain Management and Test Flags"
+  }, {
+    "claim_count" : 4,
+    "code_probe_count" : 3,
+    "family" : "clojure.org reference guides",
+    "id" : "clojure-org",
+    "license" : "MIT",
+    "table_probe_count" : 5,
+    "title" : "Deps and CLI Alias Composition"
+  }, {
+    "claim_count" : 4,
+    "code_probe_count" : 3,
+    "family" : "IETF RFC / MDN web specifications",
+    "id" : "ietf-mdn-spec",
+    "license" : "MIT",
+    "table_probe_count" : 5,
+    "title" : "HTTP Conditional Requests and Cache Validators"
+  }, {
+    "claim_count" : 4,
+    "code_probe_count" : 3,
+    "family" : "coding-agent vendor harness docs",
+    "id" : "vendor-harness-docs",
+    "license" : "MIT",
+    "table_probe_count" : 4,
+    "title" : "Sandbox Policy and PreToolUse Hook Contract"
+  }, {
+    "claim_count" : 4,
+    "code_probe_count" : 2,
+    "family" : "GitHub discussion/PR HTML views",
+    "id" : "github-discussion-pr",
+    "license" : "MIT",
+    "table_probe_count" : 5,
+    "title" : "PR #418: Enforce Fail-Closed Normalizer Subprocess Allowlists"
+  } ],
+  "family_count" : 5,
+  "license" : "MIT",
+  "schema_version" : 1,
+  "strategies" : {
+    "jsoup_css_excluded" : {
+      "anchor_survival_noise" : {
+        "passed" : 20,
+        "rate" : 1.0,
+        "total" : 20
+      },
+      "code_block_preservation" : {
+        "passed" : 14,
+        "rate" : 1.0,
+        "total" : 14
+      },
+      "false_positive_outer_churn" : {
+        "claims" : {
+          "passed" : 0,
+          "rate" : 0.0,
+          "total" : 20
+        },
+        "documents" : {
+          "passed" : 0,
+          "rate" : 0.0,
+          "total" : 5
+        }
+      },
+      "id" : "jsoup_css_excluded",
+      "label" : "builtin:jsoup (CSS-scoped + exclude)",
+      "normalizer_id" : "builtin:jsoup",
+      "per_family" : {
+        "clojure-org" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "clj-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "clj-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "clj-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "clj-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "clojure.org reference guides",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "github-discussion-pr" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "gh-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "gh-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "gh-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "gh-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 2,
+            "rate" : 1.0,
+            "total" : 2
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "GitHub discussion/PR HTML views",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "go-dev" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "go-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "go-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "go-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "go-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "go.dev style/release pages",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "ietf-mdn-spec" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "spec-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "spec-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "spec-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "spec-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "IETF RFC / MDN web specifications",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "vendor-harness-docs" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "harness-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "harness-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "harness-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "harness-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "coding-agent vendor harness docs",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          }
+        }
+      },
+      "profile_mode" : "css_excluded",
+      "requires_css_rules" : true,
+      "semantic_drift_recall" : {
+        "by_category" : {
+          "api_table" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "cli_flag" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "code_example" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "prose_normative" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "overall" : {
+          "passed" : 20,
+          "rate" : 1.0,
+          "total" : 20
+        }
+      },
+      "strict_fresh_noise" : {
+        "passed" : 20,
+        "rate" : 1.0,
+        "total" : 20
+      },
+      "table_preservation" : {
+        "passed" : 24,
+        "rate" : 1.0,
+        "total" : 24
+      }
+    },
+    "jsoup_unscoped" : {
+      "anchor_survival_noise" : {
+        "passed" : 20,
+        "rate" : 1.0,
+        "total" : 20
+      },
+      "code_block_preservation" : {
+        "passed" : 14,
+        "rate" : 1.0,
+        "total" : 14
+      },
+      "false_positive_outer_churn" : {
+        "claims" : {
+          "passed" : 20,
+          "rate" : 1.0,
+          "total" : 20
+        },
+        "documents" : {
+          "passed" : 5,
+          "rate" : 1.0,
+          "total" : 5
+        }
+      },
+      "id" : "jsoup_unscoped",
+      "label" : "builtin:jsoup (unscoped body)",
+      "normalizer_id" : "builtin:jsoup",
+      "per_family" : {
+        "clojure-org" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "clj-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "clj-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "clj-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "clj-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "clojure.org reference guides",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "github-discussion-pr" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "gh-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "gh-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "gh-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "gh-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 2,
+            "rate" : 1.0,
+            "total" : 2
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "GitHub discussion/PR HTML views",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "go-dev" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "go-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "go-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "go-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "go-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "go.dev style/release pages",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "ietf-mdn-spec" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "spec-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "spec-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "spec-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "spec-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "IETF RFC / MDN web specifications",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "vendor-harness-docs" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "css" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "harness-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "harness-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "harness-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "harness-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "coding-agent vendor harness docs",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          }
+        }
+      },
+      "profile_mode" : "unscoped",
+      "requires_css_rules" : false,
+      "semantic_drift_recall" : {
+        "by_category" : {
+          "api_table" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "cli_flag" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "code_example" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "prose_normative" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "overall" : {
+          "passed" : 20,
+          "rate" : 1.0,
+          "total" : 20
+        }
+      },
+      "strict_fresh_noise" : {
+        "passed" : 0,
+        "rate" : 0.0,
+        "total" : 20
+      },
+      "table_preservation" : {
+        "passed" : 24,
+        "rate" : 1.0,
+        "total" : 24
+      }
+    },
+    "rs_trafilatura" : {
+      "anchor_survival_noise" : {
+        "passed" : 20,
+        "rate" : 1.0,
+        "total" : 20
+      },
+      "code_block_preservation" : {
+        "passed" : 14,
+        "rate" : 1.0,
+        "total" : 14
+      },
+      "false_positive_outer_churn" : {
+        "claims" : {
+          "passed" : 4,
+          "rate" : 0.2,
+          "total" : 20
+        },
+        "documents" : {
+          "passed" : 1,
+          "rate" : 0.2,
+          "total" : 5
+        }
+      },
+      "id" : "rs_trafilatura",
+      "label" : "cmd:rs-trafilatura (automatic boilerplate extraction)",
+      "normalizer_id" : "cmd:rs-trafilatura",
+      "per_family" : {
+        "clojure-org" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "document", "fenced_code", "heading_section", "paragraph", "table" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "clj-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "clj-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "clj-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "clj-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "clojure.org reference guides",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "github-discussion-pr" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "document", "fenced_code", "heading_section", "paragraph", "table" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "gh-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "gh-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "gh-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "gh-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 2,
+            "rate" : 1.0,
+            "total" : 2
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "GitHub discussion/PR HTML views",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "go-dev" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "document", "fenced_code", "heading_section", "paragraph", "table" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "go-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "go-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "go-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "go-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "go.dev style/release pages",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "ietf-mdn-spec" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "document", "fenced_code", "heading_section", "paragraph", "table" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "spec-prose-normative",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "spec-cli-flag",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "spec-api-table",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "spec-code-example",
+            "noise_false_positive_churn" : true,
+            "noise_fresh_or_suppressed" : false,
+            "noise_quote_survived" : true,
+            "noise_reason" : "semantic_edit",
+            "noise_status" : "context_drift",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : false,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "family_label" : "IETF RFC / MDN web specifications",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : true,
+          "noise_snapshot_verdict" : "kernel_changed",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "vendor-harness-docs" : {
+          "anchor_survival_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "baseline_envelope_kinds" : [ "document", "fenced_code", "heading_section", "paragraph", "table" ],
+          "claims" : [ {
+            "baseline_pinned" : true,
+            "category" : "prose_normative",
+            "claim_id" : "harness-prose-normative",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "cli_flag",
+            "claim_id" : "harness-cli-flag",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "api_table",
+            "claim_id" : "harness-api-table",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          }, {
+            "baseline_pinned" : true,
+            "category" : "code_example",
+            "claim_id" : "harness-code-example",
+            "noise_false_positive_churn" : false,
+            "noise_fresh_or_suppressed" : true,
+            "noise_quote_survived" : true,
+            "noise_reason" : "outer_churn_suppressed",
+            "noise_status" : "fresh",
+            "semantic_detected" : true,
+            "semantic_reason" : "missing_span",
+            "semantic_status" : "quote_drift"
+          } ],
+          "code_block_preservation" : {
+            "passed" : 3,
+            "rate" : 1.0,
+            "total" : 3
+          },
+          "doc_hash_identical_on_noise" : true,
+          "false_positive_outer_churn_claims" : {
+            "passed" : 0,
+            "rate" : 0.0,
+            "total" : 4
+          },
+          "family_label" : "coding-agent vendor harness docs",
+          "missing_code_probes" : [ ],
+          "missing_table_probes" : [ ],
+          "noise_snapshot_false_positive" : false,
+          "noise_snapshot_verdict" : "outer_churn_only",
+          "semantic_drift_recall" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "semantic_snapshot_detected" : true,
+          "semantic_snapshot_verdict" : "kernel_changed",
+          "strict_fresh_noise" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          },
+          "table_preservation" : {
+            "passed" : 4,
+            "rate" : 1.0,
+            "total" : 4
+          }
+        }
+      },
+      "profile_mode" : "automatic",
+      "requires_css_rules" : false,
+      "semantic_drift_recall" : {
+        "by_category" : {
+          "api_table" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "cli_flag" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "code_example" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          },
+          "prose_normative" : {
+            "passed" : 5,
+            "rate" : 1.0,
+            "total" : 5
+          }
+        },
+        "overall" : {
+          "passed" : 20,
+          "rate" : 1.0,
+          "total" : 20
+        }
+      },
+      "strict_fresh_noise" : {
+        "passed" : 16,
+        "rate" : 0.8,
+        "total" : 20
+      },
+      "table_preservation" : {
+        "passed" : 24,
+        "rate" : 1.0,
+        "total" : 24
+      }
+    }
+  }
+}

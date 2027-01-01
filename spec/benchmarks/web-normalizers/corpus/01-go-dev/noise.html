@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Go Toolchain Management and Test Flags — Go Release Guide</title>
+  <meta name="author" content="Go Release Engineering">
+  <meta name="dcterms.modified" content="2026-08-14">
+</head>
+<body>
+  <header class="Site-header">
+    <a class="Header-logo" href="/">Go Documentation Hub</a>
+    <nav class="Header-nav" aria-label="Primary">
+      <a href="/doc/">Docs</a>
+      <a href="/pkg/">Standard Library</a>
+      <a href="/blog/">Release Blog</a>
+      <a href="/survey/">Developer Survey 2027</a>
+      <a href="/dl/">Download Go 1.25</a>
+    </nav>
+    <div class="Header-search">Search docs, stdlib, and proposals</div>
+  </header>
+  <div class="Site-banner" role="region" aria-label="Announcement">
+    <p>Take the 2027 Go Developer Survey before Friday and read the Go 1.25 roadmap.</p>
+    <script>window.__analytics = { page: "toolchain", rev: 2, bannerId: "survey-2027" };</script>
+    <noscript><span>Analytics pixel disabled</span></noscript>
+  </div>
+  <div class="Layout-grid Layout-grid--wide">
+    <aside class="DocNav" aria-label="Sidebar">
+      <h2>Release Guides &amp; Archive</h2>
+      <ul>
+        <li><a href="/doc/go1.25">Go 1.25 Draft Notes</a></li>
+        <li><a href="/doc/go1.24">Go 1.24 Notes</a></li>
+        <li><a href="/doc/toolchain">Toolchain Management</a></li>
+        <li><a href="/doc/modules">Modules Reference</a></li>
+        <li><a href="/doc/security">Vulnerability Database</a></li>
+      </ul>
+    </aside>
+    <main id="main-content">
+      <nav class="Breadcrumb" aria-label="Breadcrumb">
+        <a href="/">Home</a> / <a href="/doc/">Documentation</a> / <span>Toolchain Management</span>
+      </nav>
+      <div class="PageMeta">Last updated: 2027-01-02 · Revision 58 · Build 9f3c1a</div>
+      <div class="Article-shell">
+        <div class="Article-wrapper">
+          <div class="Article-inner">
+            <article class="Article">
+              <h1>Go Toolchain Management and Deterministic Test Execution</h1>
+              <div class="Prose-group">
+                <p>The Go command selects a toolchain version using the go and toolchain lines in go.mod together with the GOTOOLCHAIN environment variable. Reproducible build pipelines pin explicit toolchain versions so local workstations and continuous integration workers compile with identical standard libraries and linker behavior.</p>
+                <p>When running in hermetically sandboxed environments with no outbound network access, the build system MUST set GOTOOLCHAIN=local so the go command never attempts to download an alternate toolchain archive automatically.</p>
+                <p>Continuous integration suites that verify concurrent packages should invoke go test -race -count=1 ./... to disable cached test results and run the dynamic data race detector across every package in the module.</p>
+              </div>
+              <section class="Doc-section">
+                <h2>Toolchain Environment Settings</h2>
+                <p>The table below summarizes the supported GOTOOLCHAIN modes and whether automatic network downloads are permitted during module evaluation.</p>
+                <div class="Table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Setting</th>
+                        <th>Behavior</th>
+                        <th>Network Access</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>GOTOOLCHAIN=local</td>
+                        <td>Always uses the bundled local toolchain</td>
+                        <td>Disabled (offline only)</td>
+                      </tr>
+                      <tr>
+                        <td>GOTOOLCHAIN=auto</td>
+                        <td>Upgrades when go.mod requires a newer version</td>
+                        <td>Allowed</td>
+                      </tr>
+                      <tr>
+                        <td>GOTOOLCHAIN=path</td>
+                        <td>Searches PATH before rejecting missing versions</td>
+                        <td>Disabled</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section class="Doc-section">
+                <h2>Verification Command Example</h2>
+                <p>The example below pins local toolchain resolution and verifies package behavior with deterministic race detection enabled.</p>
+                <div class="Code-frame">
+                  <pre><code class="language-go">package verify
+
+import "testing"
+
+func TestDeterministicMode(t *testing.T) {
+	t.Setenv("GOTOOLCHAIN", "local")
+	if got := resolveToolchainMode(); got != "local" {
+		t.Fatalf("expected local mode, got %q", got)
+	}
+}
+</code></pre>
+                </div>
+              </section>
+            </article>
+          </div>
+        </div>
+      </div>
+      <aside class="FeedbackBanner">
+        <p>Rate this page (1-5) or open a documentation pull request.</p>
+      </aside>
+    </main>
+  </div>
+  <footer class="Site-footer">
+    <p>Copyright 2027 Go Documentation Contributors. All rights reserved.</p>
+    <a href="/privacy">Privacy Notice</a> | <a href="/terms">Terms of Service</a>
+  </footer>
+</body>
+</html>

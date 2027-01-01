@@ -1,0 +1,191 @@
+schema_version: 1
+corpus_id: web-normalizer-benchmark-v1
+license: MIT
+description: Self-contained offline engineering documentation benchmark corpus comparing builtin:jsoup (unscoped and CSS-excluded) against cmd:rs-trafilatura across five documentation families with paired noise-only and semantic-mutation revisions.
+families:
+  - id: go-dev
+    family: go.dev style/release pages
+    title: Go Toolchain Management and Test Flags
+    license: MIT
+    url: https://example.org/benchmarks/go-dev/toolchain
+    baseline: 01-go-dev/baseline.html
+    noise: 01-go-dev/noise.html
+    semantic: 01-go-dev/semantic.html
+    css_scoped:
+      value: main#main-content
+      exclude:
+        - nav.Breadcrumb
+        - .PageMeta
+        - aside.FeedbackBanner
+    claims:
+      - id: go-prose-normative
+        category: prose_normative
+        exact: the build system MUST set GOTOOLCHAIN=local so the go command never attempts to download an alternate toolchain archive automatically.
+      - id: go-cli-flag
+        category: cli_flag
+        exact: go test -race -count=1 ./...
+      - id: go-api-table
+        category: api_table
+        exact: Disabled (offline only)
+      - id: go-code-example
+        category: code_example
+        exact: t.Setenv("GOTOOLCHAIN", "local")
+    code_probes:
+      - package verify
+      - t.Setenv("GOTOOLCHAIN", "local")
+      - resolveToolchainMode()
+    table_probes:
+      - GOTOOLCHAIN=local
+      - Always uses the bundled local toolchain
+      - Disabled (offline only)
+      - GOTOOLCHAIN=auto
+      - GOTOOLCHAIN=path
+
+  - id: clojure-org
+    family: clojure.org reference guides
+    title: Deps and CLI Alias Composition
+    license: MIT
+    url: https://example.org/benchmarks/clojure-org/deps-and-cli
+    baseline: 02-clojure-org/baseline.html
+    noise: 02-clojure-org/noise.html
+    semantic: 02-clojure-org/semantic.html
+    css_scoped:
+      value: main.clj-main
+      exclude:
+        - nav.clj-toc
+        - .clj-meta
+        - .clj-edit-footer
+    claims:
+      - id: clj-prose-normative
+        category: prose_normative
+        exact: manifests MUST pin both :git/url and a full 40-character :git/sha commit hash rather than a mutable branch name.
+      - id: clj-cli-flag
+        category: cli_flag
+        exact: clojure -M:test:dev -m kaocha.runner
+      - id: clj-api-table
+        category: api_table
+        exact: Merges coordinates over base :deps
+      - id: clj-code-example
+        category: code_example
+        exact: ':main-opts ["-m" "kaocha.runner"]'
+    code_probes:
+      - ':paths ["src" "resources"]'
+      - org.clojure/clojure
+      - ':main-opts ["-m" "kaocha.runner"]'
+    table_probes:
+      - ":extra-paths"
+      - ":extra-deps"
+      - Merges coordinates over base :deps
+      - ":main-opts"
+      - Concatenates CLI arguments in alias order
+
+  - id: ietf-mdn-spec
+    family: IETF RFC / MDN web specifications
+    title: HTTP Conditional Requests and Cache Validators
+    license: MIT
+    url: https://example.org/benchmarks/ietf-mdn-spec/conditional-requests
+    baseline: 03-ietf-mdn-spec/baseline.html
+    noise: 03-ietf-mdn-spec/noise.html
+    semantic: 03-ietf-mdn-spec/semantic.html
+    css_scoped:
+      value: main.main-page-content
+      exclude:
+        - nav.mdn-breadcrumbs
+        - aside.mdn-toc
+        - .mdn-metadata
+    claims:
+      - id: spec-prose-normative
+        category: prose_normative
+        exact: the origin server MUST evaluate the entity tags using the weak comparison function before deciding whether to return 304 Not Modified.
+      - id: spec-cli-flag
+        category: cli_flag
+        exact: curl --etag-compare etag.txt --fail-with-body https://example.org/spec.html
+      - id: spec-api-table
+        category: api_table
+        exact: Weak comparison
+      - id: spec-code-example
+        category: code_example
+        exact: "Cache-Control: max-age=300, must-revalidate"
+    code_probes:
+      - GET /docs/rfc9110.html HTTP/1.1
+      - 'If-None-Match: "sha256-9a0b1c2d"'
+      - "Cache-Control: max-age=300, must-revalidate"
+    table_probes:
+      - If-Match
+      - Strong comparison
+      - If-None-Match
+      - Weak comparison
+      - 412 Precondition Failed
+
+  - id: vendor-harness-docs
+    family: coding-agent vendor harness docs
+    title: Sandbox Policy and PreToolUse Hook Contract
+    license: MIT
+    url: https://example.org/benchmarks/vendor-harness-docs/hooks
+    baseline: 04-vendor-harness-docs/baseline.html
+    noise: 04-vendor-harness-docs/noise.html
+    semantic: 04-vendor-harness-docs/semantic.html
+    css_scoped:
+      value: main.docs-main
+      exclude:
+        - nav.docs-breadcrumb
+        - aside.docs-on-this-page
+        - nav.docs-pagination
+    claims:
+      - id: harness-prose-normative
+        category: prose_normative
+        exact: Untrusted workspace manifests MUST NOT register executable hook binaries automatically without explicit user approval in host configuration.
+      - id: harness-cli-flag
+        category: cli_flag
+        exact: agent-cli --sandbox=strict --non-interactive
+      - id: harness-api-table
+        category: api_table
+        exact: Block tool invocation fail-closed
+      - id: harness-code-example
+        category: code_example
+        exact: '"argv": ["/usr/local/bin/policy-guard", "--mode", "strict"],'
+    code_probes:
+      - '"event": "PreToolUse",'
+      - '"matcher": "run_command",'
+      - '"argv": ["/usr/local/bin/policy-guard", "--mode", "strict"],'
+    table_probes:
+      - Allow tool invocation
+      - Block tool invocation fail-closed
+      - Stderr returned to agent
+      - Non-blocking hook error
+
+  - id: github-discussion-pr
+    family: GitHub discussion/PR HTML views
+    title: "PR #418: Enforce Fail-Closed Normalizer Subprocess Allowlists"
+    license: MIT
+    url: https://example.org/benchmarks/github-discussion-pr/pr-418
+    baseline: 05-github-discussion-pr/baseline.html
+    noise: 05-github-discussion-pr/noise.html
+    semantic: 05-github-discussion-pr/semantic.html
+    css_scoped:
+      value: main.Layout-main
+      exclude:
+        - .gh-header-meta
+        - .ReactionBar
+    claims:
+      - id: gh-prose-normative
+        category: prose_normative
+        exact: Repository verification commands MUST reject any project manifest that attempts to supply raw executable command arrays directly, exiting with status code 2 and diagnostic code normalizer/untrusted-command.
+      - id: gh-cli-flag
+        category: cli_flag
+        exact: execute citena verify --project ./citena --strict --public-only
+      - id: gh-api-table
+        category: api_table
+        exact: Fail closed immediately
+      - id: gh-code-example
+        category: code_example
+        exact: citena drift --project ./citena --full-audit --format json
+    code_probes:
+      - citena verify --project ./citena --strict --public-only
+      - citena drift --project ./citena --full-audit --format json
+    table_probes:
+      - Untrusted manifest command
+      - Fail closed immediately
+      - Semantic quote mutation
+      - Block merge on quote_drift
+      - Suppressed outer chrome churn

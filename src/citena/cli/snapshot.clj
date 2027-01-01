@@ -85,6 +85,7 @@
                               (sources/validate-relative-path (:path opts))
                               (result/ok nil))
                    {:keys [project source-store]} (cli-common/load-project-for-cli working-dir opts false)
+                   normalizers (cli-common/resolve-cli-normalizers opts)
                    cand-bytes (sources/read-candidate-bytes
                                (:candidate opts)
                                {:allowed-store-roots (:allow-store-root opts)
@@ -94,7 +95,8 @@
       cand-bytes
       (-> {:source-id (:source-id opts)
            :kernel-only? (boolean (:kernel-only opts))
-           :source-store source-store}
+           :source-store source-store
+           :normalizers normalizers}
           (cli-common/assoc-cli-show-private opts)
           (medley/assoc-some :path rel-path))))
    (fn [report]
@@ -148,6 +150,7 @@
    fmt
    (result/let-ok [{:keys [project raw-project project-dir source-store]}
                    (cli-common/load-project-for-cli working-dir opts false)
+                   normalizers (cli-common/resolve-cli-normalizers opts)
                    snaps-root (resolve-snapshots-root-dir project-dir raw-project)
                    {:keys [user-routes user-providers user-stores user-config-path]}
                    (cli-common/read-user-routes-and-providers-for-cli opts)
@@ -205,7 +208,8 @@
                                            (:upstream_bytes acq)
                                            (-> {:source-id sid
                                                 :kernel-only? kernel-only?
-                                                :source-store source-store}
+                                                :source-store source-store
+                                                :normalizers normalizers}
                                                (cli-common/assoc-cli-show-private opts)
                                                (medley/assoc-some :ancestry-status (:ancestry_status acq)
                                                                   :previous-rev (:previous_rev acq)

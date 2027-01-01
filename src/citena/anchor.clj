@@ -11,6 +11,7 @@
    [citena.html :as html]
    [citena.json-parser :as json-parser]
    [citena.markdown :as markdown]
+   [citena.normalizer :as normalizer]
    [citena.parser :as parser]
    [citena.policy :as policy]
    [citena.result :as result]
@@ -290,13 +291,16 @@
 (defn resolve-level2-target-text
   "Resolves the target text string for `match-mode` (`:raw_markdown` or
   `:rendered_text`) from a Level 2 map returned by `resolve-container-level`."
-  [{:keys [effective-bytes container-node scoped-text]} match-mode
+  [{:keys [effective-bytes container-node scoped-text normalized-text]} match-mode
    {:keys [decoded-text rendered-doc-text] :as opts}]
   (cond
     (some? container-node)
     (result/ok (if (= :rendered_text match-mode)
                  (:rendered-text container-node)
                  (:text container-node)))
+
+    (some? normalized-text)
+    (result/ok normalized-text)
 
     (and (some? scoped-text) (= :raw_markdown match-mode))
     (result/ok scoped-text)
@@ -472,13 +476,28 @@
               :ignore-span-counts raw-counts
               :rendered-ignore-span-counts rendered-counts)))))
 
+(defn- external-or-custom-normalizer?
+  [norm-id container output-scope opts]
+  (when (some? norm-id)
+    (let [default-id (normalizer/default-normalizer-id-for-overlay
+                      {:container container
+                       :output_scope output-scope
+                       :witness (:witness opts)
+                       :path (:path opts)
+                       :format (:format opts)})]
+      (or (normalizer/cmd-normalizer-id? norm-id)
+          (not (normalizer/builtin-normalizer-id? norm-id))
+          (and (some? default-id) (not= norm-id default-id))
+          (contains? (:normalizers opts) norm-id)))))
+
 (defn resolve-container-level
   "Resolves Level 2 projection (`:output_scope`) and/or container
-  (`:container`) against `raw-bytes` through `citena.parser`, reusing
-  pre-projected `:scoped` and/or pre-parsed `:parsed-doc` from `opts` when
-  provided, and applying bounded `:ignore-spans` scrubbing to the extracted
-  Level 2 text kernel prior to computing `container_exact_sha256`,
-  `container_norm_sha256`, and Level 3 spans.
+  (`:container`) against `raw-bytes` through `citena.parser` or a selected
+  `citena.normalizer` plugin, reusing pre-projected `:scoped`, pre-parsed
+  `:parsed-doc`, or pre-normalized `:normalized-doc` from `opts` when provided,
+  and applying bounded `:ignore-spans` scrubbing to the extracted Level 2 text
+  kernel prior to computing `container_exact_sha256`, `container_norm_sha256`,
+  and Level 3 spans.
 
   Returns `{:ok true :value {:scoped-text ... :effective-bytes ...
   :container-node ... :container-exact-sha256 ... :container-norm-sha256 ...
@@ -486,10 +505,13 @@
   ([^bytes raw-bytes spec]
    (resolve-container-level raw-bytes spec {}))
   ([^bytes raw-bytes {:keys [output_scope container]}
-    {:keys [parsed-doc scoped ignore-spans max-ignore-span-chars] :as opts}]
+    {:keys [parsed-doc scoped normalized-doc ignore-spans max-ignore-span-chars] :as opts}]
    (let [parsers (parser/resolve-parsers opts)
          has-scope? (some? output_scope)
          fmt (parser/format-for-selector container)
+         norm-id (:normalizer opts)
+         use-normalizer? (or (some? normalized-doc)
+                             (external-or-custom-normalizer? norm-id container output_scope opts))
          scrub-opts (when (some? max-ignore-span-chars)
                       {:max-ignore-span-chars max-ignore-span-chars})]
      (result/let-ok [scoped-val (cond
@@ -500,7 +522,33 @@
                                          #(parser/extract-container % raw-bytes output_scope opts)))
                      :let [^String raw-scoped-text (:text scoped-val)
                            ^bytes effective-bytes (scoped->effective-bytes raw-bytes raw-scoped-text)]
+                     norm-out (if use-normalizer?
+                                (if (some? normalized-doc)
+                                  (result/ok normalized-doc)
+                                  (let [media-type (or (:media-type opts)
+                                                       (normalizer/infer-media-type
+                                                        {:container container
+                                                         :output_scope output_scope
+                                                         :witness (:witness opts)
+                                                         :path (:path opts)
+                                                         :format (:format opts)}))
+                                        norm-cfg (normalizer/build-normalizer-config
+                                                  {:container container
+                                                   :output_scope output_scope
+                                                   :witness (:witness opts)
+                                                   :effective_policy (:effective-policy opts)}
+                                                  opts)]
+                                    (normalizer/normalize-with
+                                     (normalizer/resolve-normalizers opts)
+                                     norm-id
+                                     media-type
+                                     effective-bytes
+                                     norm-cfg)))
+                                (result/ok nil))
                      raw-container-node (cond
+                                          (and (some? container) (some? norm-out))
+                                          (normalizer/resolve-envelope-for-container norm-out container)
+
                                           (and (some? container)
                                                (= fmt (:kind parsed-doc))
                                                (some? (:parsed parsed-doc))
@@ -532,6 +580,8 @@
                      :container-norm-sha256 (hash/container-norm-sha256
                                              (:kind container-node)
                                              (:text container-node))}
+              (some? norm-id)
+              (assoc :normalizer norm-id)
               has-scope?
               (assoc :scoped-text raw-scoped-text
                      :scoped-exact-sha256 (hash/sha256-string raw-scoped-text))
@@ -542,16 +592,19 @@
          (result/map-ok
           (policy/scrub-volatile-spans raw-scoped-text ignore-spans scrub-opts)
           (fn [{:keys [text rule-counts]}]
-            {:effective-bytes (.getBytes ^String text StandardCharsets/UTF_8)
-             :container-node nil
-             :scoped-text text
-             :scoped-exact-sha256 (hash/sha256-string text)
-             :ignore-span-counts rule-counts}))
+            (cond-> {:effective-bytes (.getBytes ^String text StandardCharsets/UTF_8)
+                     :container-node nil
+                     :scoped-text text
+                     :scoped-exact-sha256 (hash/sha256-string text)
+                     :ignore-span-counts rule-counts}
+              (some? norm-id) (assoc :normalizer norm-id))))
 
          :else
          (result/ok
           (cond-> {:effective-bytes effective-bytes
                    :container-node nil}
+            (some? norm-id) (assoc :normalizer norm-id)
+            (some? norm-out) (assoc :normalized-text (:canonical_text norm-out))
             has-scope?
             (assoc :scoped-text raw-scoped-text
                    :scoped-exact-sha256 (hash/sha256-string raw-scoped-text)))))))))
@@ -580,11 +633,14 @@
                                    :end (.length target-text)
                                    :occurrence 1}))]
        (let [quote-sha (hash/sha256-string quote)
+             active-normalizer (or (:normalizer opts) (:normalizer container-level))
              hashes (cond-> {:file_sha256 file-sha
                              :quote_sha256 quote-sha}
                       (some? container-node)
                       (assoc :container_exact_sha256 container-exact-sha256
-                             :container_norm_sha256 container-norm-sha256))
+                             :container_norm_sha256 container-norm-sha256)
+                      (some? active-normalizer)
+                      (assoc :normalizer active-normalizer))
              counts (cond
                       (and (some? container-node) (= :rendered_text match-mode)
                            (seq (:rendered-ignore-span-counts container-node)))

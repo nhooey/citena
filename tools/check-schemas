@@ -15,6 +15,7 @@ expected_schemas=(
   drift-report.schema.json
   ir.schema.json
   ledger.schema.json
+  normalizer.schema.json
   policy.schema.json
   provenance.schema.json
   routes.schema.json

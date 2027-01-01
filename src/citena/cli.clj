@@ -47,6 +47,7 @@
    fmt
    (result/let-ok [{:keys [project raw-project source-store source-inventory]}
                    (cli-common/load-project-for-cli *working-dir* opts true)
+                   normalizers (cli-common/resolve-cli-normalizers opts)
                    :let [show-suppressed? (cli-common/resolve-cli-show-suppressed opts raw-project)]
                    v (api/verify project
                                  (-> {:strict? (cli-common/resolve-cli-strict opts raw-project)
@@ -55,7 +56,8 @@
                                       :show-suppressed? show-suppressed?
                                       :no-suppress? (boolean (:no-suppress opts))
                                       :source-store source-store
-                                      :source-inventory source-inventory}
+                                      :source-inventory source-inventory
+                                      :normalizers normalizers}
                                      (cli-common/assoc-cli-show-private opts)
                                      (medley/assoc-some
                                       :full-audit (when (:full-audit opts) true)
@@ -73,8 +75,10 @@
    fmt
    (result/let-ok [{:keys [project source-store]}
                    (cli-common/load-project-for-cli *working-dir* opts false)
+                   normalizers (cli-common/resolve-cli-normalizers opts)
                    build-val (api/build project
-                                        (-> {:source-store source-store}
+                                        (-> {:source-store source-store
+                                             :normalizers normalizers}
                                             (cli-common/assoc-cli-show-private opts)
                                             (medley/assoc-some
                                              :strict? (when (contains? opts :strict) (boolean (:strict opts)))
@@ -93,6 +97,7 @@
    fmt
    (result/let-ok [{:keys [project raw-project source-store source-inventory]}
                    (cli-common/load-project-for-cli *working-dir* opts true)
+                   normalizers (cli-common/resolve-cli-normalizers opts)
                    :let [strict? (cli-common/resolve-cli-strict opts raw-project)
                          show-suppressed? (cli-common/resolve-cli-show-suppressed opts raw-project)]
                    report (api/drift project
@@ -100,7 +105,8 @@
                                           :show-suppressed? show-suppressed?
                                           :no-suppress? (boolean (:no-suppress opts))
                                           :source-store source-store
-                                          :source-inventory source-inventory}
+                                          :source-inventory source-inventory
+                                          :normalizers normalizers}
                                          (cli-common/assoc-cli-show-private opts)
                                          (medley/assoc-some
                                           :full-audit (when (:full-audit opts) true))))]
@@ -118,9 +124,11 @@
   (cli-common/result->cli-response
    fmt
    (result/let-ok [{:keys [project source-store]}
-                   (cli-common/load-project-for-cli *working-dir* opts false)]
+                   (cli-common/load-project-for-cli *working-dir* opts false)
+                   normalizers (cli-common/resolve-cli-normalizers opts)]
      (api/recover project
-                  (-> {:source-store source-store}
+                  (-> {:source-store source-store
+                       :normalizers normalizers}
                       (cli-common/assoc-cli-show-private opts))))
    (fn [v]
      {:exit cli-common/exit-ok

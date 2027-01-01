@@ -8,6 +8,7 @@
   (:require
    [citena.anchor :as anchor]
    [citena.hash :as hash]
+   [citena.normalizer :as normalizer]
    [citena.parser :as parser]
    [citena.source-cache :as source-cache]
    [citena.utf8 :as utf8]))
@@ -50,6 +51,35 @@
   "Resolves the effective document parser registry from `opts`."
   [opts]
   (parser/resolve-parsers opts))
+
+(defn default-normalizers
+  "Returns the built-in in-process `Normalizer` registry."
+  ([]
+   (normalizer/default-normalizers))
+  ([opts]
+   (normalizer/default-normalizers opts)))
+
+(defn resolve-normalizers
+  "Resolves the effective `Normalizer` registry from `opts`."
+  ([]
+   (normalizer/resolve-normalizers))
+  ([opts]
+   (normalizer/resolve-normalizers opts)))
+
+(defn lookup-normalizer
+  "Looks up a `Normalizer` by symbolic ID or media type, failing closed with
+  `:normalizer/no-plugin` for unconfigured `cmd:*` plugins."
+  [normalizers id-or-media-type]
+  (normalizer/lookup-normalizer normalizers id-or-media-type))
+
+(defn normalize-document
+  "Normalizes raw UTF-8 bytes for `media-type` via the registered normalizer
+  contract `(media_type, raw_bytes, config) -> {canonical_text, envelopes[],
+  doc_hash, metadata}`."
+  ([media-type raw-bytes]
+   (normalizer/normalize-document media-type raw-bytes))
+  ([media-type raw-bytes opts]
+   (normalizer/normalize-document media-type raw-bytes opts)))
 
 (defn effective-span
   "Returns the effective Level 3 span selector from `{:span :container}`."

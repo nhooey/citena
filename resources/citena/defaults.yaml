@@ -34,6 +34,15 @@ limits:
   max_ignore_span_chars: 128
   max_recovery_candidates: 5
   max_yaml_code_points: 3145728
+normalizer:
+  default_by_media_type:
+    application/json: builtin:jcs-json
+    application/xhtml+xml: builtin:jsoup
+    text/html: builtin:jsoup
+    text/markdown: builtin:commonmark
+    text/x-cli-output: builtin:cli-scope
+  max_stdout_bytes: 16777216
+  timeout_seconds: 60
 policy:
   forbid_unused_witnesses: false
   min_attestation: null
@@ -56,6 +65,7 @@ schema:
     - ledger
     - drift-report
     - ir
+    - normalizer
     - policy
     - provenance
     - routes

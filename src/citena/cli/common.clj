@@ -7,6 +7,7 @@
    [citena.defaults :as defaults]
    [citena.result :as result]
    [citena.shell.fs :as fs]
+   [citena.shell.normalizer-cmd :as normalizer-cmd]
    [citena.shell.proc :as proc]
    [clojure.string :as string]
    [medley.core :as medley]))
@@ -138,6 +139,22 @@
    :store {:ref "<NS=SPEC>" :coerce [:string] :desc "Prepend store/locator spec for namespace (repeatable)"}
    :git-store {:ref "<SPEC>" :coerce [:string] :desc "Shorthand for --store git=<SPEC> (repeatable)"}})
 
+(def normalizer-plugin-spec
+  {:normalizer-cmd {:ref "<ID=CMD>" :coerce [:string] :desc "Allowlisted external normalizer plugin command (repeatable)"}})
+
+(defn resolve-cli-normalizers
+  "Builds the trusted external `cmd:*` normalizer registry from CLI
+  `--normalizer-cmd`, Nix wrapper env vars, and user-owned config (`--user-config`
+  or `$XDG_CONFIG_HOME/citena/config.yaml`) without spawning any subprocesses."
+  [opts]
+  (result/let-ok [cli-pairs (result/collect
+                             (map normalizer-cmd/parse-cli-normalizer-cmd-spec
+                                  (or (:normalizer-cmd opts) [])))]
+    (normalizer-cmd/build-normalizer-registry
+     (medley/assoc-some {:normalizer-cmds (into {} cli-pairs)
+                         :env-allowlist (vec (or (:env-allow opts) []))}
+                        :user-config-path (:user-config opts)))))
+
 (defn parse-cli-stores
   "Parses repeatable `--store <ns>=<spec>` and `--git-store <spec>` CLI flags
   into a `{ns-str [specs...]}` map wrapped in a `citena.result` envelope."
@@ -154,7 +171,9 @@
 
 (def project-base-spec
   (merge project-config-spec
+         user-config-spec
          source-mount-spec
+         normalizer-plugin-spec
          privacy-spec
          {:document {:ref "<file>" :desc "Override Hybrid B or IR document path"}
           :sources {:ref "<file>" :desc "Override sources.yaml path"}

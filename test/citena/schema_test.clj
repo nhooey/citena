@@ -298,8 +298,8 @@
     (testing "exports canonical schema names with Draft 2020-12 and zero remote $id"
       (is (= ["citations.schema.json" "config.schema.json" "defs.schema.json"
               "drift-report.schema.json" "ir.schema.json" "ledger.schema.json"
-              "policy.schema.json" "provenance.schema.json" "routes.schema.json"
-              "snapshot-check.schema.json" "sources.schema.json"
+              "normalizer.schema.json" "policy.schema.json" "provenance.schema.json"
+              "routes.schema.json" "snapshot-check.schema.json" "sources.schema.json"
               "thread-snapshot.schema.json" "verify-report.schema.json"
               "view-model.schema.json" "watch-lock.schema.json" "watch.schema.json"]
              (vec (keys exported))))
@@ -324,7 +324,9 @@
                               "citena.BareArchiveDirStore" "citena.StructuredStoreEntry"
                               "citena.ThreadComment" "citena.ThreadSnapshot"
                               "citena.VerifyReport" "citena.ViewModel"
-                              "citena.PinCiteCard"]]
+                              "citena.PinCiteCard"
+                              "citena.NormalizerRequest" "citena.NormalizerEnvelope"
+                              "citena.NormalizerMetadata" "citena.NormalizerOutput"]]
           (is (contains? defs-map expected-def) expected-def))
         (is (= {"key_column" ["row_key"] "row_key" ["key_column"]}
                (get-in defs-map ["citena.ColumnsOutputScope" "dependentRequired"])))))
@@ -332,8 +334,8 @@
     (testing "validates standalone valid and invalid YAML fixtures via Draft 2020-12 validator"
       (let [fixtures-dir (io/file "test/fixtures/schemas")
             all-fixture-names (sort (map #(.getName ^java.io.File %) (.listFiles fixtures-dir)))]
-        (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "policy"
-                      "provenance" "routes" "snapshot-check" "sources"
+        (doseq [base ["citations" "config" "drift-report" "ir" "ledger" "normalizer"
+                      "policy" "provenance" "routes" "snapshot-check" "sources"
                       "thread-snapshot" "verify-report" "view-model" "watch"]]
           (let [schema-str (get exported (str base ".schema.json"))
                 valid-str (yaml-fixture->json (str base ".valid.yaml"))

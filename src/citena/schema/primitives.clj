@@ -42,6 +42,27 @@
   [:re {:error/message "must be an ISO-8601 date or timestamp string"}
    #"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$"])
 
+(def normalizer-id-re
+  "Regular expression matching symbolic normalizer identifiers (`builtin:<name>`
+  or `cmd:<name>`)."
+  #"^(?:builtin|cmd):[a-z0-9][a-z0-9._-]*$")
+
+(def normalizer-id-schema
+  [:re {:error/message "must be a symbolic normalizer ID of the form builtin:<name> or cmd:<name>"}
+   normalizer-id-re])
+
+(def media-type-re
+  "Regular expression matching RFC 9110 media type tokens (`type/subtype`)."
+  #"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
+
+(def media-type-schema
+  [:re {:error/message "must be a canonical media type (type/subtype)"}
+   media-type-re])
+
+(def normalizer-envelope-kind-values
+  [:document :heading_section :paragraph :list_item :blockquote :fenced_code :table
+   :css :json_pointer :columns :border_section])
+
 (def visibility-values
   [:public :private :copyrighted])
 
@@ -116,13 +137,15 @@
 
 (defn build-source-profile-schema
   "Builds the closed Malli schema for a volatility profile entry."
-  [{:keys [outer-churn ignore-span]}]
+  [{:keys [outer-churn ignore-span normalizer-id]
+    :or {normalizer-id normalizer-id-schema}}]
   [:map {:closed true}
    [:extends {:optional true} non-empty-string]
    [:outer_churn {:optional true} outer-churn]
    [:html_exclude {:optional true} [:vector non-empty-string]]
    [:html_exclude_extra {:optional true} [:vector non-empty-string]]
-   [:ignore_spans {:optional true} [:vector {:min 1} ignore-span]]])
+   [:ignore_spans {:optional true} [:vector {:min 1} ignore-span]]
+   [:normalizer {:optional true} normalizer-id]])
 
 (defn build-provider-projection-schema
   "Builds the closed Malli schema for a provider projection entry, enforcing
@@ -233,8 +256,9 @@
   definitions for Draft 2020-12 JSON Schema export) share a single source of
   truth."
   [{:keys [map-key match-mode check-mode drift-status profile policy-config
-           provider-override route-rule store-entry]
-    :or {store-entry store-entry-schema}}]
+           provider-override route-rule store-entry normalizer-id]
+    :or {store-entry store-entry-schema
+         normalizer-id normalizer-id-schema}}]
   [:map {:closed true}
    [:anchor {:optional true}
     [:map {:closed true}
@@ -268,6 +292,11 @@
      [:max_ignore_span_chars {:optional true} positive-int]
      [:max_recovery_candidates {:optional true} positive-int]
      [:max_yaml_code_points {:optional true} positive-int]]]
+   [:normalizer {:optional true}
+    [:map {:closed true}
+     [:default_by_media_type {:optional true} [:map-of map-key normalizer-id]]
+     [:max_stdout_bytes {:optional true} positive-int]
+     [:timeout_seconds {:optional true} positive-int]]]
    [:policy {:optional true} policy-config]
    [:privacy {:optional true}
     [:map {:closed true}

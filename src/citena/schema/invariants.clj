@@ -4,7 +4,142 @@
   (:require
    [citena.html :as html]
    [citena.path :as path]
-   [citena.result :as result]))
+   [citena.result :as result]
+   [clojure.string :as string]))
+
+(def untrusted-normalizer-top-keys
+  "Manifest top-level keys forbidden in project `citena.yaml` and `sources.yaml`
+  because executable normalizer `argv` must come strictly from trusted CLI
+  flags, Nix wrappers, or user-owned `$XDG_CONFIG_HOME/citena/config.yaml`."
+  #{:normalizer_cmds :normalizer_commands :normalizer_plugins :normalizers
+    :normalizer_cmd :normalizer_argv})
+
+(def untrusted-normalizer-subkeys
+  "Nested keys forbidden under `normalizer:` in project manifests."
+  #{:cmd :command :commands :cmds :argv :plugins :bin :exec :executable
+    :env_allowlist :allow_env :env})
+
+(def ^:private untrusted-entry-normalizer-keys
+  #{:normalizer_cmd :normalizer_cmds :normalizer_commands :normalizer_plugins
+    :normalizer_argv :argv :cmd :command :commands :cmds})
+
+(defn- key-name-kw
+  [k]
+  (cond
+    (keyword? k) k
+    (string? k) (keyword k)
+    :else nil))
+
+(defn- get-any-key
+  [m kw]
+  (cond
+    (contains? m kw) [true (get m kw)]
+    (contains? m (name kw)) [true (get m (name kw))]
+    :else [false nil]))
+
+(defn- untrusted-normalizer-value?
+  [v]
+  (cond
+    (sequential? v) true
+    (map? v) true
+    (string? v) (boolean (or (string/includes? v "/")
+                             (re-find #"\s" v)))
+    :else false))
+
+(defn- check-untrusted-entry-normalizer
+  [path entry]
+  (if-not (map? entry)
+    []
+    (let [bad-key (some (fn [k]
+                          (let [kw (key-name-kw k)]
+                            (when (contains? untrusted-entry-normalizer-keys kw)
+                              kw)))
+                        (keys entry))
+          [has-norm? norm-val] (get-any-key entry :normalizer)
+          [has-cp? cp-val] (get-any-key entry :check_policy)]
+      (vec
+       (concat
+        (when bad-key
+          [(result/error :normalizer/untrusted-command
+                         (str "Project manifests must not declare executable normalizer commands ("
+                              (name bad-key)
+                              "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                         (conj path bad-key))])
+        (when (and has-norm? (untrusted-normalizer-value? norm-val))
+          [(result/error :normalizer/untrusted-command
+                         "Project manifest normalizer field must be a symbolic ID (builtin:<name> or cmd:<name>), never an executable path or argv; configure commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml"
+                         (conj path :normalizer))])
+        (when (and has-cp? (map? cp-val))
+          (check-untrusted-entry-normalizer (conj path :check_policy) cp-val)))))))
+
+(defn untrusted-normalizer-errors
+  "Inspects raw or decoded project manifest data for forbidden executable
+  normalizer command declarations before generic closed-map validation so
+  project manifests fail closed with `:normalizer/untrusted-command`."
+  [schema-key value]
+  (if-not (map? value)
+    []
+    (case schema-key
+      :citena/SourcesCatalog
+      (let [top-errs
+            (into []
+                  (keep (fn [k]
+                          (let [kw (key-name-kw k)]
+                            (when (contains? untrusted-normalizer-top-keys kw)
+                              (result/error :normalizer/untrusted-command
+                                            (str "Project sources.yaml must not declare executable normalizer commands ("
+                                                 (name kw)
+                                                 "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                                            [kw])))))
+                  (keys value))
+            [_ profs] (get-any-key value :profiles)
+            [_ srcs] (get-any-key value :sources)
+            prof-errs (when (map? profs)
+                        (mapcat (fn [[pid prof]]
+                                  (check-untrusted-entry-normalizer [:profiles pid] prof))
+                                profs))
+            src-errs (when (map? srcs)
+                       (mapcat (fn [[sid entry]]
+                                 (check-untrusted-entry-normalizer [:sources sid] entry))
+                               srcs))]
+        (vec (concat top-errs prof-errs src-errs)))
+
+      (:citena/SourceEntry :citena/SourceProfile :citena/CheckPolicy)
+      (check-untrusted-entry-normalizer [] value)
+
+      :citena/Config
+      (let [top-errs
+            (into []
+                  (keep (fn [k]
+                          (let [kw (key-name-kw k)]
+                            (when (contains? untrusted-normalizer-top-keys kw)
+                              (result/error :normalizer/untrusted-command
+                                            (str "Project manifests must not declare executable normalizer commands ("
+                                                 (name kw)
+                                                 "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                                            [kw])))))
+                  (keys value))
+            [_ norm-sec] (get-any-key value :normalizer)
+            sub-errs (when (map? norm-sec)
+                       (into []
+                             (keep (fn [k]
+                                     (let [kw (key-name-kw k)]
+                                       (when (contains? untrusted-normalizer-subkeys kw)
+                                         (result/error :normalizer/untrusted-command
+                                                       (str "Project manifests must not declare executable normalizer commands (normalizer."
+                                                            (name kw)
+                                                            "); configure normalizer commands via CLI --normalizer-cmd, Nix wrappers, or $XDG_CONFIG_HOME/citena/config.yaml")
+                                                       [:normalizer kw])))))
+                             (keys norm-sec)))
+            [_ drift-sec] (get-any-key value :drift)
+            [_ drift-profs] (when (map? drift-sec) (get-any-key drift-sec :profiles))
+            prof-errs (when (map? drift-profs)
+                        (mapcat (fn [[pid prof]]
+                                  (check-untrusted-entry-normalizer [:drift :profiles pid] prof))
+                                drift-profs))]
+        (vec (concat top-errs sub-errs prof-errs)))
+
+      [])))
 
 (defn- check-hash-co-presence
   [path hashes]
@@ -315,6 +450,56 @@
               (map-indexed vector (:items vm)))]
     (into card-errs dangling-errs)))
 
+(defn- check-normalizer-config
+  [path cfg]
+  (if-not (map? cfg)
+    []
+    (vec (concat
+          (when (contains? cfg :css_exclude)
+            (check-css-selector-list (conj path :css_exclude) (:css_exclude cfg)))
+          (when (contains? cfg :css_selector)
+            (let [res (html/validate-css-selector (:css_selector cfg) (conj path :css_selector))]
+              (when (result/err? res)
+                [(result/error :schema/invalid-css-selector
+                               (-> res :errors first :message)
+                               (conj path :css_selector))])))
+          (when (contains? cfg :output_scope)
+            (check-output-scope (conj path :output_scope) (:output_scope cfg)))))))
+
+(defn- check-normalizer-request
+  [path req]
+  (if-not (map? req)
+    []
+    (let [has-utf8? (contains? req :raw_utf8)
+          has-b64? (contains? req :raw_bytes_base64)]
+      (vec (concat
+            (when (= has-utf8? has-b64?)
+              [(result/error :schema/invalid-normalizer-request
+                             "NormalizerRequest must specify exactly one of raw_utf8 or raw_bytes_base64"
+                             path)])
+            (when (contains? req :config)
+              (check-normalizer-config (conj path :config) (:config req))))))))
+
+(defn- check-normalizer-envelope
+  [path env]
+  (if (and (map? env)
+           (contains? env :byte_start)
+           (contains? env :byte_end)
+           (< (long (:byte_end env)) (long (:byte_start env))))
+    [(result/error :schema/invalid-byte-bounds
+                   "NormalizerEnvelope byte_end must be >= byte_start"
+                   (conj path :byte_end))]
+    []))
+
+(defn- check-normalizer-output
+  [path out]
+  (if-not (map? out)
+    []
+    (into []
+          (mapcat (fn [[idx env]]
+                    (check-normalizer-envelope (conj path :envelopes idx) env)))
+          (map-indexed vector (:envelopes out)))))
+
 (defn invariant-errors
   "Returns a vector of structured `citena.result` error maps for any
   cross-field invariant violations on `value` under `schema-key`."
@@ -400,5 +585,17 @@
 
     :citena/ViewModel
     (check-view-model value)
+
+    :citena/NormalizerConfig
+    (check-normalizer-config [] value)
+
+    :citena/NormalizerRequest
+    (check-normalizer-request [] value)
+
+    :citena/NormalizerEnvelope
+    (check-normalizer-envelope [] value)
+
+    :citena/NormalizerOutput
+    (check-normalizer-output [] value)
 
     []))

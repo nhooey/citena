@@ -18,6 +18,7 @@
          cli-common/user-config-spec
          cli-common/source-mount-spec
          cli-common/capture-plugin-spec
+         cli-common/normalizer-plugin-spec
          {:file {:ref "<path>" :coerce :string :desc "Direct offline UTF-8 source file path"}
           :url {:ref "<url>" :coerce :string :desc "Out-of-band URL to route and capture before offline pinning (requires --out)"}
           :out {:ref "<dir>" :coerce :string :desc "Target directory for vendored canonical snapshot (used with --url)"}
@@ -52,6 +53,7 @@
           :suffix {:ref "<text>" :coerce :string :desc "Optional right border context"}
           :occurrence {:ref "<N>" :coerce :long :desc "1-based span occurrence"}
           :match-mode {:ref "<raw_markdown|rendered_text>" :coerce :string :desc "Span match mode"}
+          :normalizer {:ref "<ID>" :coerce :string :desc "Symbolic normalizer ID (builtin:<name> or cmd:<name>)"}
           :mode {:ref "<cite|transclude|diverge|absence>" :coerce :string :default "cite" :desc "Citation mode"}
           :auto-borders {:coerce :boolean :desc "Derive minimal surrogate-safe prefix/suffix borders (requires --occurrence)"}
           :list-containers {:coerce :boolean :desc "List addressable containers or matched HTML occurrences"}
@@ -351,10 +353,12 @@
                        (load-pin-policy-inputs opts)
                        {:keys [bytes source-id path capture]}
                        (load-pin-source-bytes opts inspect-only? sources-catalog run-capture-fn)
+                       normalizers (cli-common/resolve-cli-normalizers opts)
                        [output-scope container]
                        (result/collect [(build-pin-output-scope opts)
                                         (build-pin-container opts)])
-                       :let [policy-opts (medley/assoc-some {}
+                       :let [policy-opts (medley/assoc-some {:normalizers normalizers}
+                                                            :normalizer (:normalizer opts)
                                                             :sources-catalog sources-catalog
                                                             :source-id source-id
                                                             :base-profiles base-profiles

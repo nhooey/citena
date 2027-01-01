@@ -156,15 +156,19 @@
   ([schema-or-key value]
    (validate schema-or-key value {}))
   ([schema-or-key value {:keys [registry] :or {registry schema-defs/core-definitions}}]
-   (let [compiled (schema-for schema-or-key registry)]
-     (if-let [explanation (m/explain compiled value)]
-       (result/errors (explain->errors explanation))
-       (let [inv-errs (if (keyword? schema-or-key)
-                        (schema-inv/invariant-errors schema-or-key value)
-                        [])]
-         (if (seq inv-errs)
-           (result/errors inv-errs)
-           (result/ok value)))))))
+   (let [untrusted-errs (when (keyword? schema-or-key)
+                          (schema-inv/untrusted-normalizer-errors schema-or-key value))]
+     (if (seq untrusted-errs)
+       (result/errors untrusted-errs)
+       (let [compiled (schema-for schema-or-key registry)]
+         (if-let [explanation (m/explain compiled value)]
+           (result/errors (explain->errors explanation))
+           (let [inv-errs (if (keyword? schema-or-key)
+                            (schema-inv/invariant-errors schema-or-key value)
+                            [])]
+             (if (seq inv-errs)
+               (result/errors inv-errs)
+               (result/ok value)))))))))
 
 (defn export-json-schemas
   "Exports canonical offline Draft 2020-12 JSON Schemas as a sorted map of

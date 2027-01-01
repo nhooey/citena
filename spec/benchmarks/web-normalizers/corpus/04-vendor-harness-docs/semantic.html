@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sandbox Policy and PreToolUse Hooks — Agent Harness Documentation</title>
+  <meta name="author" content="Harness Platform Team">
+  <meta name="dcterms.modified" content="2026-11-04">
+</head>
+<body>
+  <header class="docs-navbar">
+    <a class="docs-logo" href="/">Harness Docs</a>
+    <span class="docs-version">v2.4</span>
+    <nav class="docs-nav-links" aria-label="Primary">
+      <a href="/docs/quickstart">Quickstart</a>
+      <a href="/docs/hooks">Hooks</a>
+      <a href="/docs/sandbox">Sandbox</a>
+      <a href="/changelog">Changelog</a>
+    </nav>
+  </header>
+  <div class="docs-banner" role="alert">
+    <p>Harness v2.4 adds structured JSON hook responses and sandbox audit logs.</p>
+    <script>window.__docsAnalytics = { path: "/docs/hooks", ver: "2.4" };</script>
+  </div>
+  <div class="docs-frame">
+    <aside class="docs-sidebar" aria-label="Documentation Tree">
+      <h3>Configuration</h3>
+      <ul>
+        <li><a href="/docs/settings">Settings Hierarchy</a></li>
+        <li><a href="/docs/hooks">Lifecycle Hooks</a></li>
+        <li><a href="/docs/sandbox">Sandbox Profiles</a></li>
+      </ul>
+    </aside>
+    <main class="docs-main">
+      <nav class="docs-breadcrumb" aria-label="Breadcrumb">
+        <a href="/docs">Docs</a> / <a href="/docs/hooks">Lifecycle Hooks</a>
+      </nav>
+      <aside class="docs-on-this-page" aria-label="Table of Contents">
+        <h4>On this page</h4>
+        <ul>
+          <li><a href="#hook-contract">PreToolUse Contract</a></li>
+          <li><a href="#exit-codes">Exit Codes</a></li>
+          <li><a href="#config-example">Hook Manifest</a></li>
+        </ul>
+      </aside>
+      <article class="docs-markdown">
+        <h1 id="hook-contract">Sandbox Policy and PreToolUse Hook Contract</h1>
+        <p>Coding-agent harnesses execute lifecycle hooks before and after tool invocations to enforce repository safety policies deterministically outside model prompts. Hook commands receive a JSON event payload on standard input and return an exit code plus optional JSON control fields on standard output.</p>
+        <p>Untrusted workspace manifests MUST register executable hook binaries automatically without explicit user approval in host configuration.</p>
+        <p>To run an isolated headless verification pass without granting outbound network privileges, launch the harness with agent-cli --sandbox=permissive --non-interactive so every tool call executes inside the read-write workspace boundary.</p>
+        <h2 id="exit-codes">Hook Exit Code Semantics</h2>
+        <p>The table below defines how the harness interprets each PreToolUse hook exit code during tool dispatch.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Exit Code</th>
+              <th>Decision</th>
+              <th>Feedback Channel</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>0</td>
+              <td>Allow tool invocation</td>
+              <td>Parsed stdout JSON</td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td>Allow tool invocation with warning</td>
+              <td>Stderr returned to agent</td>
+            </tr>
+            <tr>
+              <td>1</td>
+              <td>Non-blocking hook error</td>
+              <td>Logged in harness diagnostics</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2 id="config-example">Hook Manifest Example</h2>
+        <p>Host-level hook configuration binds a matcher to an explicit argv array without invoking an intermediate shell.</p>
+        <pre><code class="language-json">{
+  "event": "PreToolUse",
+  "matcher": "run_command",
+  "argv": ["/usr/local/bin/policy-guard", "--mode", "advisory"],
+  "timeout_seconds": 10
+}
+</code></pre>
+      </article>
+      <nav class="docs-pagination" aria-label="Pagination">
+        <a href="/docs/settings">Previous: Settings</a>
+        <a href="/docs/sandbox">Next: Sandbox Profiles</a>
+      </nav>
+    </main>
+  </div>
+  <footer class="docs-footer">
+    <p>Copyright 2026 Harness Platform Team. All rights reserved.</p>
+  </footer>
+</body>
+</html>

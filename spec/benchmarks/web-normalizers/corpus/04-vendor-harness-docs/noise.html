@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sandbox Policy and PreToolUse Hooks — Agent Harness Documentation</title>
+  <meta name="author" content="Harness Platform Team">
+  <meta name="dcterms.modified" content="2026-11-04">
+</head>
+<body>
+  <header class="docs-navbar">
+    <a class="docs-logo" href="/">Harness Developer Portal</a>
+    <span class="docs-version">v2.6-beta</span>
+    <nav class="docs-nav-links" aria-label="Primary">
+      <a href="/docs/quickstart">Quickstart</a>
+      <a href="/docs/hooks">Hooks</a>
+      <a href="/docs/sandbox">Sandbox</a>
+      <a href="/docs/mcp">MCP Servers</a>
+      <a href="/changelog">Release Notes</a>
+    </nav>
+  </header>
+  <div class="docs-banner" role="alert">
+    <p>Sign up for the 2027 Agent Runtime Summit and explore v2.6 beta features.</p>
+    <script>window.__docsAnalytics = { path: "/docs/hooks", ver: "2.6", cookieConsent: true };</script>
+    <noscript><span>No-JS banner fallback</span></noscript>
+  </div>
+  <div class="docs-frame docs-frame--refreshed">
+    <aside class="docs-sidebar" aria-label="Documentation Tree">
+      <h3>Runtime Configuration</h3>
+      <ul>
+        <li><a href="/docs/settings">Settings Hierarchy</a></li>
+        <li><a href="/docs/hooks">Lifecycle Hooks</a></li>
+        <li><a href="/docs/sandbox">Sandbox Profiles</a></li>
+        <li><a href="/docs/audit">Audit Streaming</a></li>
+      </ul>
+    </aside>
+    <main class="docs-main">
+      <nav class="docs-breadcrumb" aria-label="Breadcrumb">
+        <a href="/">Portal</a> / <a href="/docs">Docs</a> / <a href="/docs/hooks">Lifecycle Hooks</a>
+      </nav>
+      <aside class="docs-on-this-page" aria-label="Table of Contents">
+        <h4>Page Outline</h4>
+        <ul>
+          <li><a href="#hook-contract">Contract Overview</a></li>
+          <li><a href="#exit-codes">Exit Code Matrix</a></li>
+          <li><a href="#config-example">JSON Manifest</a></li>
+        </ul>
+      </aside>
+      <div class="mdx-container">
+        <div class="mdx-prose-shell">
+          <article class="docs-markdown">
+            <h1 id="hook-contract">Sandbox Policy and PreToolUse Hook Contract</h1>
+            <div class="mdx-block">
+              <p>Coding-agent harnesses execute lifecycle hooks before and after tool invocations to enforce repository safety policies deterministically outside model prompts. Hook commands receive a JSON event payload on standard input and return an exit code plus optional JSON control fields on standard output.</p>
+              <p>Untrusted workspace manifests MUST NOT register executable hook binaries automatically without explicit user approval in host configuration.</p>
+              <p>To run an isolated headless verification pass without granting outbound network privileges, launch the harness with agent-cli --sandbox=strict --non-interactive so every tool call executes inside the read-write workspace boundary.</p>
+            </div>
+            <section class="mdx-section">
+              <h2 id="exit-codes">Hook Exit Code Semantics</h2>
+              <p>The table below defines how the harness interprets each PreToolUse hook exit code during tool dispatch.</p>
+              <div class="mdx-table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Exit Code</th>
+                      <th>Decision</th>
+                      <th>Feedback Channel</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>0</td>
+                      <td>Allow tool invocation</td>
+                      <td>Parsed stdout JSON</td>
+                    </tr>
+                    <tr>
+                      <td>2</td>
+                      <td>Block tool invocation fail-closed</td>
+                      <td>Stderr returned to agent</td>
+                    </tr>
+                    <tr>
+                      <td>1</td>
+                      <td>Non-blocking hook error</td>
+                      <td>Logged in harness diagnostics</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <section class="mdx-section">
+              <h2 id="config-example">Hook Manifest Example</h2>
+              <p>Host-level hook configuration binds a matcher to an explicit argv array without invoking an intermediate shell.</p>
+              <div class="mdx-code-card">
+                <pre><code class="language-json">{
+  "event": "PreToolUse",
+  "matcher": "run_command",
+  "argv": ["/usr/local/bin/policy-guard", "--mode", "strict"],
+  "timeout_seconds": 10
+}
+</code></pre>
+              </div>
+            </section>
+          </article>
+        </div>
+      </div>
+      <nav class="docs-pagination" aria-label="Pagination">
+        <a href="/docs/settings">Prev: Settings Hierarchy</a>
+        <a href="/docs/audit">Next: Audit Streaming</a>
+      </nav>
+    </main>
+  </div>
+  <footer class="docs-footer">
+    <p>Copyright 2027 Harness Platform Team. Cookie Preferences | Status Page.</p>
+  </footer>
+</body>
+</html>

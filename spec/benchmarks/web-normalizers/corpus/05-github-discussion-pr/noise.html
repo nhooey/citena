@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PR #418: Enforce Fail-Closed Normalizer Subprocess Allowlists · example/provenance-core</title>
+  <meta name="author" content="maintainer-alice">
+  <meta name="dcterms.modified" content="2026-12-15">
+</head>
+<body>
+  <header class="AppHeader">
+    <div class="AppHeader-context">example / provenance-core · Public</div>
+    <nav class="UnderlineNav" aria-label="Repository">
+      <a href="/example/provenance-core">Code</a>
+      <a href="/example/provenance-core/issues">Issues 31</a>
+      <a href="/example/provenance-core/pulls">Pull requests 14</a>
+      <a href="/example/provenance-core/discussions">Discussions 19</a>
+      <a href="/example/provenance-core/actions">Actions</a>
+      <a href="/example/provenance-core/security">Security</a>
+    </nav>
+  </header>
+  <div class="flash-banner" role="region" aria-label="Notification">
+    <p>New merge queue insights are available for organization repositories.</p>
+    <script>window.__ghTrack = { pr: 418, tab: "conversation", rev: 2, darkTheme: true };</script>
+    <noscript><span>Enable JavaScript for live timeline updates</span></noscript>
+  </div>
+  <div class="Layout Layout--sidebar-wide">
+    <main class="Layout-main">
+      <div class="gh-header-meta">
+        <span class="StateBadge">Merged</span>
+        <span class="AuthorMeta">maintainer-alice merged 1 commit into main 18 days ago · Checked 14 checks</span>
+      </div>
+      <div class="TimelineItem">
+        <div class="TimelineItem-wrapper">
+          <div class="CommentBody-frame">
+            <article class="discussion-thread">
+              <h1>PR #418: Enforce Fail-Closed Normalizer Subprocess Allowlists</h1>
+              <div class="markdown-body">
+                <p>This pull request separates in-process HTML normalization from external boilerplate extractors so repository manifests cannot trigger arbitrary command execution during offline verification. All external normalizer adapters communicate over a closed stdin and stdout JSON wire contract.</p>
+                <p>Repository verification commands MUST reject any project manifest that attempts to supply raw executable command arrays directly, exiting with status code 2 and diagnostic code normalizer/untrusted-command.</p>
+                <p>Reviewers reproducing the offline verification suite should execute citena verify --project ./citena --strict --public-only to confirm zero non-public witnesses and zero strict drift failures.</p>
+              </div>
+              <section class="markdown-section">
+                <h2>Verification Gate Matrix</h2>
+                <p>The decision table recorded in this review summarizes the mandatory CI exit codes enforced before merge.</p>
+                <div class="markdown-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Scenario</th>
+                        <th>Expected Exit Code</th>
+                        <th>Policy Gate</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>Untrusted manifest command</td>
+                        <td>2</td>
+                        <td>Fail closed immediately</td>
+                      </tr>
+                      <tr>
+                        <td>Semantic quote mutation</td>
+                        <td>1</td>
+                        <td>Block merge on quote_drift</td>
+                      </tr>
+                      <tr>
+                        <td>Suppressed outer chrome churn</td>
+                        <td>0</td>
+                        <td>Pass as fresh</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section class="markdown-section">
+                <h2>Maintainer Verification Snippet</h2>
+                <p>Run the following offline check sequence before requesting final review sign-off.</p>
+                <div class="highlight-bash">
+                  <pre><code class="language-bash">citena verify --project ./citena --strict --public-only
+citena drift --project ./citena --full-audit --format json
+</code></pre>
+                </div>
+              </section>
+            </article>
+          </div>
+        </div>
+      </div>
+      <div class="ReactionBar">Reactions: +1 (9) · Rocket (5) · Heart (3)</div>
+    </main>
+    <aside class="Layout-sidebar" aria-label="Pull Request Metadata">
+      <div class="SidebarSection">
+        <h3>Reviewers</h3>
+        <p>reviewer-bob (Approved), reviewer-carol (Commented)</p>
+      </div>
+      <div class="SidebarSection">
+        <h3>Labels</h3>
+        <span>security</span> <span>normalizers</span> <span>verified</span>
+      </div>
+      <div class="SidebarSection">
+        <h3>Participants</h3>
+        <p>5 participants</p>
+      </div>
+    </aside>
+  </div>
+  <footer class="gh-footer">
+    <p>Copyright 2027 Code Forge Inc. Terms · Privacy · Security · Status · Docs</p>
+  </footer>
+</body>
+</html>

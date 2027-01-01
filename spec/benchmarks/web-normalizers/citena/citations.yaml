@@ -1,0 +1,174 @@
+schema_version: 1
+origin: cited
+citations:
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /conclusion/default_html_normalizer
+    span:
+      type: TextQuoteSelector
+      exact: '"builtin:jsoup"'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:381f4a042384c637a3870a5a381e5159d4ff32ec7980175a6df0ad7b8f1c41cd
+      container_norm_sha256: sha256:381f4a042384c637a3870a5a381e5159d4ff32ec7980175a6df0ad7b8f1c41cd
+      quote_sha256: sha256:381f4a042384c637a3870a5a381e5159d4ff32ec7980175a6df0ad7b8f1c41cd
+      normalizer: builtin:jcs-json
+    notes: Phase-1 default text/html normalizer recommendation backed by offline benchmark evidence.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /conclusion/rationale
+    span:
+      type: TextQuoteSelector
+      exact: builtin:jsoup with explicit CSS exclude profiles achieves 20/20 fresh noise-only anchors (0% false-positive outer churn)
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:af23d93a049b1e45fa58922b9fd1f3990aa3d641f253791d09765e5fa1559cdc
+      container_norm_sha256: sha256:af23d93a049b1e45fa58922b9fd1f3990aa3d641f253791d09765e5fa1559cdc
+      quote_sha256: sha256:d3e724ca650cbc9cad310fd01d0160d5cdddd2eb46cb1e0bb1d7e41e1a82e5ea
+      normalizer: builtin:jcs-json
+    notes: Explicit CSS-excluded builtin:jsoup achieves zero false-positive outer churn across all five engineering doc families.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/jsoup_css_excluded/false_positive_outer_churn/documents
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":0,"rate":0,"total":5}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:a7ce957cd5e31df0db9927319e34aacc413010b522e42d08295c4dc4a79c4b41
+      container_norm_sha256: sha256:a7ce957cd5e31df0db9927319e34aacc413010b522e42d08295c4dc4a79c4b41
+      quote_sha256: sha256:a7ce957cd5e31df0db9927319e34aacc413010b522e42d08295c4dc4a79c4b41
+      normalizer: builtin:jcs-json
+    notes: CSS-excluded builtin:jsoup triggers 0/5 document-level outer-churn false positives on noise-only revisions.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/jsoup_css_excluded/semantic_drift_recall/overall
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":20,"rate":1,"total":20}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      container_norm_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      quote_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      normalizer: builtin:jcs-json
+    notes: CSS-excluded builtin:jsoup achieves 20/20 (100%) semantic-drift recall across prose, CLI flag, table, and code mutations.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/jsoup_unscoped/false_positive_outer_churn/documents
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":5,"rate":1,"total":5}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:5aa7aff8cfeb0ff2c7be77a0f97c6219f81401e33edd2c45ebcaf6a2f471d47b
+      container_norm_sha256: sha256:5aa7aff8cfeb0ff2c7be77a0f97c6219f81401e33edd2c45ebcaf6a2f471d47b
+      quote_sha256: sha256:5aa7aff8cfeb0ff2c7be77a0f97c6219f81401e33edd2c45ebcaf6a2f471d47b
+      normalizer: builtin:jcs-json
+    notes: Unscoped builtin:jsoup incurs 5/5 (100%) document-level outer-churn false positives on noise-only chrome edits.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/rs_trafilatura/false_positive_outer_churn/documents
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":1,"rate":0.2,"total":5}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:01e0836f1b0dc91e431ccf5e9cfb9e60fbd894f6469f372425b58db292cc92d9
+      container_norm_sha256: sha256:01e0836f1b0dc91e431ccf5e9cfb9e60fbd894f6469f372425b58db292cc92d9
+      quote_sha256: sha256:01e0836f1b0dc91e431ccf5e9cfb9e60fbd894f6469f372425b58db292cc92d9
+      normalizer: builtin:jcs-json
+    notes: Automatic cmd:rs-trafilatura reduces unscoped document-level outer churn from 5/5 to 1/5 without per-site CSS rules.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/rs_trafilatura/semantic_drift_recall/overall
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":20,"rate":1,"total":20}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      container_norm_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      quote_sha256: sha256:d363a1ebb19b90ba6e67fa74b804a6dde70c21fd07b5fff8659076286cec5559
+      normalizer: builtin:jcs-json
+    notes: Automatic cmd:rs-trafilatura achieves 20/20 (100%) semantic-drift recall across all five families and mutation classes.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/rs_trafilatura/code_block_preservation
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":14,"rate":1,"total":14}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:a830a62decce8ff7874b8fa8042f10276fdcc47ae9b98f95c9c6ba35f764c13c
+      container_norm_sha256: sha256:a830a62decce8ff7874b8fa8042f10276fdcc47ae9b98f95c9c6ba35f764c13c
+      quote_sha256: sha256:a830a62decce8ff7874b8fa8042f10276fdcc47ae9b98f95c9c6ba35f764c13c
+      normalizer: builtin:jcs-json
+    notes: Automatic cmd:rs-trafilatura preserves 14/14 (100%) fenced code block probes across the five corpus families.
+  - source_id: web-normalizer-benchmark-report
+    path: benchmark-report.json
+    mode: cite
+    origin: cited
+    verification_status: verified
+    container:
+      kind: json_pointer
+      pointer: /strategies/rs_trafilatura/table_preservation
+    span:
+      type: TextQuoteSelector
+      exact: '{"passed":24,"rate":1,"total":24}'
+      match_mode: raw_markdown
+    hashes:
+      file_sha256: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      container_exact_sha256: sha256:8cb30dbbfccda2e3e2b37435f70a4556063f38e948121fb43bb590f6ad074029
+      container_norm_sha256: sha256:8cb30dbbfccda2e3e2b37435f70a4556063f38e948121fb43bb590f6ad074029
+      quote_sha256: sha256:8cb30dbbfccda2e3e2b37435f70a4556063f38e948121fb43bb590f6ad074029
+      normalizer: builtin:jcs-json
+    notes: Automatic cmd:rs-trafilatura preserves 24/24 (100%) HTML-to-Markdown table cell probes across the five corpus families.

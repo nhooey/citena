@@ -1,0 +1,52 @@
+schema_version: 1
+ledger_id: web-normalizer-benchmark
+description: Offline experiment observations comparing builtin:jsoup (unscoped and CSS-excluded) against cmd:rs-trafilatura across five noisy engineering documentation families.
+entries:
+  - id: obs-default-text-html-normalizer
+    subject: text/html-default-normalizer
+    observed_at: "2027-01-01T00:00:00Z"
+    outcome: confirmed
+    witness_ids:
+      - w-web-normalizer-benchmark
+    artifact_hashes:
+      citena/snapshots/benchmark-report.json: sha256:93bf60835b252b444f0feb307642256cd3a05c47a5fd4dcc479f20d9534ef7c8
+      corpus/manifest.yaml: sha256:e3876c816a1c537a91b1192042e60efd2ea94e876dad5999b83ebdaa8e8a7972
+    reasons:
+      - audience: maintainer
+        text: Keep builtin:jsoup as the Phase-1 default text/html normalizer because CSS-excluded builtin:jsoup achieves 0/5 document outer-churn false positives, 20/20 semantic-drift recall, 100% code and table preservation, and sub-millisecond in-process latency inside citena-graal without a subprocess dependency.
+      - audience: maintainer
+        text: Recommend opt-in cmd:rs-trafilatura when authors lack per-site CSS exclude lists because it cuts unscoped document outer churn from 5/5 (100%) to 1/5 (20%) while preserving 20/20 semantic-drift recall and 100% code and table fidelity.
+    details:
+      corpus_id: web-normalizer-benchmark-v1
+      corpus_digest: sha256:84dec71248fcfa2a7f1081db8aaf94144983000961e6cbafbf1c8ca8fdb6f306
+      default_html_normalizer: builtin:jsoup
+      families: 5
+      claims: 20
+      strategies:
+        jsoup_css_excluded:
+          anchor_survival_rate: 1.0
+          strict_fresh_noise_rate: 1.0
+          false_positive_doc_churn_rate: 0.0
+          semantic_drift_recall_rate: 1.0
+          code_block_preservation_rate: 1.0
+          table_preservation_rate: 1.0
+          reference_median_ms: 0.83
+          reference_p95_ms: 0.96
+        jsoup_unscoped:
+          anchor_survival_rate: 1.0
+          strict_fresh_noise_rate: 0.0
+          false_positive_doc_churn_rate: 1.0
+          semantic_drift_recall_rate: 1.0
+          code_block_preservation_rate: 1.0
+          table_preservation_rate: 1.0
+          reference_median_ms: 0.80
+          reference_p95_ms: 1.02
+        rs_trafilatura:
+          anchor_survival_rate: 1.0
+          strict_fresh_noise_rate: 0.8
+          false_positive_doc_churn_rate: 0.2
+          semantic_drift_recall_rate: 1.0
+          code_block_preservation_rate: 1.0
+          table_preservation_rate: 1.0
+          reference_median_ms: 13.13
+          reference_p95_ms: 14.25

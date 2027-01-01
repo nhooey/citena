@@ -5,4 +5,6 @@ extra:
   - data-hygiene
   - functional-programmer
   - malli
+  - rust-hygiene-functional-style
+  - rust-skills
   - spec-to-code-compliance

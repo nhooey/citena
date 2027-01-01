@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work="${TMPDIR}/work"
+cp -rL "${src}" "${work}"
+chmod -R u+w "${work}"
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}/.m2" "${HOME}/.gitlibs" "${HOME}/.clojure"
+cp -rL "${depsCache}/.m2/repository" "${HOME}/.m2/repository"
+chmod -R u+w "${HOME}/.m2/repository"
+ln -s "${depsCache}/.gitlibs/libs" "${HOME}/.gitlibs/libs"
+ln -s "${depsCache}/.gitlibs/_repos" "${HOME}/.gitlibs/_repos"
+ln -s "${depsCache}/.clojure/deps.edn" "${HOME}/.clojure/deps.edn"
+ln -s "${depsCache}/.clojure/tools" "${HOME}/.clojure/tools"
+
+export CLJ_CONFIG="${HOME}/.clojure"
+export CLJ_CACHE="${TMPDIR}/cp_cache"
+export GITLIBS="${HOME}/.gitlibs"
+export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+export CITENA_NORMALIZER_RS_TRAFILATURA
+
+cd "${work}"
+
+clj-kondo --config-dir "${work}/.clj-kondo" --cache false --lint "${work}/tools/bench-web-normalizers.clj"
+
+clojure -M "${work}/tools/bench-web-normalizers.clj" --check
+
+"${citenaBin}" verify \
+  --project "${work}/spec/benchmarks/web-normalizers/citena" \
+  --strict \
+  --public-only
+
+check-jsonschema --schemafile "${schemasPackage}/sources.schema.json" \
+  "${work}/spec/benchmarks/web-normalizers/citena/sources.yaml"
+check-jsonschema --schemafile "${schemasPackage}/citations.schema.json" \
+  "${work}/spec/benchmarks/web-normalizers/citena/citations.yaml"
+check-jsonschema --schemafile "${schemasPackage}/ledger.schema.json" \
+  "${work}/spec/benchmarks/web-normalizers/citena/ledger.yaml"
+
+touch "${out}"

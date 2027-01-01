@@ -269,6 +269,22 @@
             pinnedNodejs
           ];
         } (builtins.readFile ../tools/check-viewer-tests);
+
+        web-normalizer-benchmark = pkgs.runCommand "citena-web-normalizer-benchmark" {
+          inherit depsCache;
+          citenaBin = "${self.packages.${system}.citena}/bin/citena";
+          CITENA_NORMALIZER_RS_TRAFILATURA = "${
+            self.packages.${system}.citena-normalizer-rs-trafilatura
+          }/bin/citena-normalizer-rs-trafilatura";
+          schemasPackage = self.packages.${system}.schemas;
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+            pkgs.check-jsonschema
+            pkgs.clj-kondo
+          ];
+        } (builtins.readFile ../tools/check-web-normalizer-benchmark);
       }
       // lib.optionalAttrs supportsGraal {
         conformance-graal = mkConformanceCheck {

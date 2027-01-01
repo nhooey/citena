@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Deps and CLI Reference — Clojure Reference Guide</title>
+  <meta name="author" content="Clojure Documentation Contributors">
+  <meta name="dcterms.modified" content="2026-09-10">
+</head>
+<body>
+  <header class="clj-header">
+    <a class="clj-brand" href="/">Clojure Docs</a>
+    <nav class="clj-topnav" aria-label="Primary">
+      <a href="/guides/getting_started">Getting Started</a>
+      <a href="/reference/reader">Reference</a>
+      <a href="/news/news">News</a>
+      <a href="/community/resources">Community</a>
+      <a href="/releases/downloads">Clojure 1.12.8</a>
+    </nav>
+  </header>
+  <div class="clj-announcement" role="status">
+    <p>State of Clojure 2027 community survey is open through March.</p>
+    <script>window.__metrics = { guide: "deps_and_cli", v: 2, campaign: "survey-2027" };</script>
+    <noscript><span>Telemetry disabled</span></noscript>
+  </div>
+  <div class="clj-layout clj-layout--sticky">
+    <aside class="clj-sidebar" aria-label="Reference Navigation">
+      <h3>Reference Index</h3>
+      <ul>
+        <li><a href="/reference/reader">The Reader</a></li>
+        <li><a href="/reference/deps_and_cli">Deps and CLI</a></li>
+        <li><a href="/reference/transducers">Transducers</a></li>
+        <li><a href="/reference/spec">clojure.spec</a></li>
+      </ul>
+    </aside>
+    <main class="clj-main">
+      <nav class="clj-toc" aria-label="On this page">
+        <ul>
+          <li><a href="#aliases">Overview</a></li>
+          <li><a href="#keys">Keys Table</a></li>
+          <li><a href="#example">Code Listing</a></li>
+        </ul>
+      </nav>
+      <div class="clj-meta">Generated on 2027-01-02 · Commit 88ae10 · Edit this page</div>
+      <div class="clj-shell">
+        <div class="clj-inner">
+          <article class="clj-content">
+            <h1 id="aliases">Deps and CLI Alias Composition</h1>
+            <div class="clj-intro">
+              <p>The Clojure CLI merges root, user, and project deps.edn maps to construct a reproducible classpath before starting the JVM. Aliases customize classpath paths, extra dependencies, JVM flags, and execution entry points without mutating the base library coordinates consumed by downstream dependents.</p>
+              <p>When declaring downstream git dependencies for reproducible builds, manifests MUST pin both :git/url and a full 40-character :git/sha commit hash rather than a mutable branch name.</p>
+              <p>To execute the project test runner with development tooling while suppressing conflicting main options, invoke clojure -M:test:dev -m kaocha.runner so alias main-opts are composed left to right.</p>
+            </div>
+            <section class="clj-sec">
+              <h2 id="keys">Alias Configuration Keys</h2>
+              <p>The following table records how each alias key affects classpath construction and execution flags under the -M execution option.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Alias Key</th>
+                      <th>Scope</th>
+                      <th>Merge Semantics</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>:extra-paths</td>
+                      <td>Classpath</td>
+                      <td>Appends directories to base :paths</td>
+                    </tr>
+                    <tr>
+                      <td>:extra-deps</td>
+                      <td>Dependencies</td>
+                      <td>Merges coordinates over base :deps</td>
+                    </tr>
+                    <tr>
+                      <td>:main-opts</td>
+                      <td>Execution</td>
+                      <td>Concatenates CLI arguments in alias order</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <section class="clj-sec">
+              <h2 id="example">Minimal deps.edn Example</h2>
+              <p>The snippet below keeps test dependencies isolated inside the :test alias so library consumers never download test frameworks transitively.</p>
+              <div class="code-wrap">
+                <pre><code class="language-clojure">{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.8"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :main-opts ["-m" "kaocha.runner"]}}}
+</code></pre>
+              </div>
+            </section>
+          </article>
+        </div>
+      </div>
+      <div class="clj-edit-footer">Found a typo? Open a pull request on the docs repository.</div>
+    </main>
+  </div>
+  <footer class="clj-footer">
+    <p>Copyright 2027 Clojure Reference Contributors. Licensed under EPL-1.0.</p>
+  </footer>
+</body>
+</html>

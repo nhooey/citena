@@ -280,6 +280,7 @@
      [:watch_gaps {:optional true} :boolean]]]
    [:emit {:optional true}
     [:map {:closed true}
+     [:citations_filename {:optional true} non-empty-string]
      [:drift_report_filename {:optional true} non-empty-string]
      [:primary_filename {:optional true} non-empty-string]
      [:provenance_filename {:optional true} non-empty-string]

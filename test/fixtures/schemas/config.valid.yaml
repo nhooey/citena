@@ -21,6 +21,7 @@ drift:
   strict: true
   watch_gaps: true
 emit:
+  citations_filename: CITATIONS.md
   drift_report_filename: drift-report.yaml
   primary_filename: output.md
   provenance_filename: provenance.yaml

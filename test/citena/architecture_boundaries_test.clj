@@ -181,12 +181,23 @@
       (is (contains? ns-graph 'citena.epistemic.graph))
       (is (contains? ns-graph 'citena.epistemic.query))
       (is (contains? ns-graph 'citena.view-model))
+      (is (contains? ns-graph 'citena.emit.citations-md))
       (is (contains? ns-graph 'citena.shell.view-cache))
       (is (contains? ns-graph 'citena.shell.normalizer-cmd))
       (is (= :kernel (classify-namespace 'citena.normalizer)))
+      (is (= :emitter (classify-namespace 'citena.emit.citations-md)))
       (is (= :shell (classify-namespace 'citena.shell.normalizer-cmd)))
       (is (empty? unclassified)
           (str "Unclassified namespaces under src/citena/: " (pr-str unclassified))))
+
+    (testing "citena.emit.citations-md is a pure view-model emitter with zero epistemic, composition, or shell imports"
+      (let [deps (set (get ns-graph 'citena.emit.citations-md))
+            forbidden-layers #{:epistemic :composition :shell :cli :api}
+            bad-deps (filterv #(contains? forbidden-layers (classify-namespace %)) deps)]
+        (is (empty? bad-deps)
+            (str "citena.emit.citations-md must consume only :citena/ViewModel data structures, found imports: "
+                 (pr-str bad-deps)))
+        (is (not-any? #(string/starts-with? (name %) "citena.kernel.") deps))))
 
     (testing "src/citena/ namespace dependency graph is strictly acyclic"
       (is (empty? cycles)

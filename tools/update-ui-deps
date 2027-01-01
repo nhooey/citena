@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ui_dir="${script_dir}/../ui"
+
+cd "${ui_dir}"
+deps-lock "$@"
+npm install --package-lock-only --ignore-scripts

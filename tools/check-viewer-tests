@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work="${TMPDIR}/work"
+cp -rL "${src}" "${work}"
+chmod -R u+w "${work}"
+ln -s "${uiNodeModules}/node_modules" "${work}/node_modules"
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}/.m2" "${HOME}/.gitlibs" "${HOME}/.clojure"
+cp -rL "${uiDepsCache}/.m2/repository" "${HOME}/.m2/repository"
+chmod -R u+w "${HOME}/.m2/repository"
+ln -s "${uiDepsCache}/.gitlibs/libs" "${HOME}/.gitlibs/libs"
+ln -s "${uiDepsCache}/.gitlibs/_repos" "${HOME}/.gitlibs/_repos"
+ln -s "${uiDepsCache}/.clojure/deps.edn" "${HOME}/.clojure/deps.edn"
+ln -s "${uiDepsCache}/.clojure/tools" "${HOME}/.clojure/tools"
+
+export CLJ_CONFIG="${HOME}/.clojure"
+export CLJ_CACHE="${TMPDIR}/cp_cache"
+export GITLIBS="${HOME}/.gitlibs"
+export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+export CITENA_VIEW_MODEL_FIXTURE="${viewerFixture}"
+
+cd "${work}"
+compile_log="${TMPDIR}/viewer-test-compile.log"
+clojure -M:test -m shadow.cljs.devtools.cli compile test 2>&1 | tee "${compile_log}"
+
+if grep -q -- '------ WARNING #' "${compile_log}"; then
+  printf 'Shadow-CLJS / UIx linter emitted compiler warnings during test compile\n' >&2
+  exit 1
+fi
+
+test_log="${TMPDIR}/viewer-tests.log"
+node "${work}/target/test/viewer-tests.js" | tee "${test_log}"
+
+if grep -q 'Ran 0 tests' "${test_log}"; then
+  printf 'viewer-tests ran zero tests; check shadow-cljs :test classpath and :ns-regexp\n' >&2
+  exit 1
+fi
+
+touch "${out}"

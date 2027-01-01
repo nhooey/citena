@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+work="${TMPDIR}/work"
+cp -rL "${src}" "${work}"
+chmod -R u+w "${work}"
+mkdir -p "${work}/test"
+ln -s "${uiNodeModules}/node_modules" "${work}/node_modules"
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}/.m2" "${HOME}/.gitlibs" "${HOME}/.clojure"
+cp -rL "${uiDepsCache}/.m2/repository" "${HOME}/.m2/repository"
+chmod -R u+w "${HOME}/.m2/repository"
+ln -s "${uiDepsCache}/.gitlibs/libs" "${HOME}/.gitlibs/libs"
+ln -s "${uiDepsCache}/.gitlibs/_repos" "${HOME}/.gitlibs/_repos"
+ln -s "${uiDepsCache}/.clojure/deps.edn" "${HOME}/.clojure/deps.edn"
+ln -s "${uiDepsCache}/.clojure/tools" "${HOME}/.clojure/tools"
+
+export CLJ_CONFIG="${HOME}/.clojure"
+export CLJ_CACHE="${TMPDIR}/cp_cache"
+export GITLIBS="${HOME}/.gitlibs"
+export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+
+cd "${work}"
+build_log="${TMPDIR}/viewer-build.log"
+clojure -M -m shadow.cljs.devtools.cli release viewer 2>&1 | tee "${build_log}"
+
+if grep -q -- '------ WARNING #' "${build_log}"; then
+  printf 'Shadow-CLJS / UIx linter emitted compiler warnings during release build\n' >&2
+  exit 1
+fi
+
+tailwindcss \
+  --input "${work}/styles/viewer.css" \
+  --output "${work}/target/viewer/viewer.css" \
+  --minify
+
+if [ ! -s "${work}/target/viewer/viewer.js" ]; then
+  printf 'Expected non-empty compiled viewer bundle at target/viewer/viewer.js\n' >&2
+  exit 1
+fi
+
+if [ ! -s "${work}/target/viewer/viewer.css" ]; then
+  printf 'Expected non-empty compiled Tailwind stylesheet at target/viewer/viewer.css\n' >&2
+  exit 1
+fi
+
+if grep -q '/nix/store' "${work}/target/viewer/viewer.js" "${work}/target/viewer/viewer.css"; then
+  printf 'Found forbidden /nix/store path inside compiled viewer assets\n' >&2
+  exit 1
+fi
+
+mkdir -p "${out}"
+cp "${work}/target/viewer/viewer.js" "${out}/viewer.js"
+cp "${work}/target/viewer/viewer.css" "${out}/viewer.css"

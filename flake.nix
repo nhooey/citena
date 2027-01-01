@@ -55,7 +55,19 @@
           toolchain = import ./nix/toolchain.nix { inherit pkgs; };
           citenaVersion = lib.strings.trim (builtins.readFile ./resources/citena/VERSION);
 
-          citenaSrc = lib.fileset.toSource {
+          viewer = import ./nix/viewer.nix {
+            inherit
+              pkgs
+              lib
+              clj-nix
+              toolchain
+              ;
+            version = citenaVersion;
+          };
+
+          inherit (viewer) citena-viewer-assets;
+
+          citenaBaseSrc = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./deps.edn
@@ -66,8 +78,14 @@
             ];
           };
 
+          citenaSrc = viewer.stageViewerAssets {
+            name = "citena-src-${citenaVersion}";
+            baseSrc = citenaBaseSrc;
+          };
+
           baseCljModule = {
             jdk = toolchain.pinnedJdk;
+            lockfile = ./deps-lock.json;
             projectSrc = citenaSrc;
             name = "io.github.nhooey/citena";
             version = citenaVersion;
@@ -128,6 +146,7 @@
             inherit
               citena-capture-adapters
               citena-jvm
+              citena-viewer-assets
               ;
             citena = defaultCitena;
             default = defaultCitena;

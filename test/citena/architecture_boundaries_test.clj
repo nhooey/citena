@@ -182,22 +182,29 @@
       (is (contains? ns-graph 'citena.epistemic.query))
       (is (contains? ns-graph 'citena.view-model))
       (is (contains? ns-graph 'citena.emit.citations-md))
+      (is (contains? ns-graph 'citena.emit.html))
       (is (contains? ns-graph 'citena.shell.view-cache))
+      (is (contains? ns-graph 'citena.shell.http-server))
       (is (contains? ns-graph 'citena.shell.normalizer-cmd))
+      (is (contains? ns-graph 'citena.cli.render))
       (is (= :kernel (classify-namespace 'citena.normalizer)))
       (is (= :emitter (classify-namespace 'citena.emit.citations-md)))
+      (is (= :emitter (classify-namespace 'citena.emit.html)))
+      (is (= :shell (classify-namespace 'citena.shell.http-server)))
       (is (= :shell (classify-namespace 'citena.shell.normalizer-cmd)))
+      (is (= :cli (classify-namespace 'citena.cli.render)))
       (is (empty? unclassified)
           (str "Unclassified namespaces under src/citena/: " (pr-str unclassified))))
 
-    (testing "citena.emit.citations-md is a pure view-model emitter with zero epistemic, composition, or shell imports"
-      (let [deps (set (get ns-graph 'citena.emit.citations-md))
-            forbidden-layers #{:epistemic :composition :shell :cli :api}
-            bad-deps (filterv #(contains? forbidden-layers (classify-namespace %)) deps)]
-        (is (empty? bad-deps)
-            (str "citena.emit.citations-md must consume only :citena/ViewModel data structures, found imports: "
-                 (pr-str bad-deps)))
-        (is (not-any? #(string/starts-with? (name %) "citena.kernel.") deps))))
+    (testing "citena.emit.citations-md and citena.emit.html are pure view-model emitters with zero epistemic, composition, or shell imports"
+      (doseq [emitter-ns ['citena.emit.citations-md 'citena.emit.html]]
+        (let [deps (set (get ns-graph emitter-ns))
+              forbidden-layers #{:epistemic :composition :shell :cli :api}
+              bad-deps (filterv #(contains? forbidden-layers (classify-namespace %)) deps)]
+          (is (empty? bad-deps)
+              (str emitter-ns " must consume only :citena/ViewModel data structures, found imports: "
+                   (pr-str bad-deps)))
+          (is (not-any? #(string/starts-with? (name %) "citena.kernel.") deps)))))
 
     (testing "src/citena/ namespace dependency graph is strictly acyclic"
       (is (empty? cycles)

@@ -1,0 +1,33 @@
+schema_version: "1.0"
+targets:
+  repo:
+    in_loop:
+      - rule_id: http/retry-idempotent
+        stage: post-edit
+        tool: clj-kondo
+        mode: error
+        kind: fail
+        wiring_status: verified
+        fail_policy: fail_closed
+        enforcement_strength: deterministic
+        capability_gaps: []
+        bypass_surfaces: []
+    local_vcs: []
+    nix_check: []
+    forge_gate: []
+    periodic: []
+rule_summary:
+  http/retry-idempotent:
+    highest_strength: deterministic
+    enforced_buckets:
+      - in_loop
+    advisory_buckets: []
+    wiring_status: verified
+    fail_policy: fail_closed
+    has_non_bypassable_anchor: true
+    capability_gaps: []
+    bypass_surfaces: []
+    traces_to:
+      - claim-retry
+capability_gaps: []
+bypass_surfaces: []

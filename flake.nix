@@ -118,6 +118,7 @@
                     enable = true;
                     extraNativeImageBuildArgs = [
                       "--initialize-at-build-time"
+                      "--initialize-at-run-time=sun.net.httpserver,com.sun.net.httpserver"
                       "-H:+ReportExceptionStackTraces"
                     ];
                   };

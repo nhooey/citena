@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "document": {
+    "id": "xss-escape-check",
+    "title": "Security <Title> & \"Quotes\" 'Test'"
+  },
+  "summary": {
+    "total": 1,
+    "origin": {
+      "cited": 1,
+      "original": 0,
+      "uncited": 0
+    },
+    "drift": {
+      "fresh": 1,
+      "ambient_update": 0,
+      "context_drift": 0,
+      "quote_drift": 0,
+      "unanchored": 0
+    },
+    "enforcement": {
+      "blocking": 0,
+      "advisory": 0,
+      "prompt_only": 1
+    }
+  },
+  "sections": [],
+  "items": [
+    {
+      "id": "claim-xss",
+      "kind": "prose",
+      "title": "Escape </script><script>alert('xss')</script> safely",
+      "summary": "Quote containing </script><script>alert(1)</script> and <!-- comment --> and {{VIEWER_JS}}",
+      "body": "Body with </script><script>alert(2)</script> and <!-- marker -->.",
+      "disposition": "included",
+      "verification_status": "verified",
+      "origin": "cited",
+      "ground_witness_ids": [
+        "w-xss"
+      ],
+      "ground_source_ids": [
+        "src-xss"
+      ],
+      "ground_work_ids": [],
+      "pin_cite_ids": [
+        "src-xss"
+      ],
+      "reasoning_breadcrumbs": [],
+      "maintainer_reasons": [],
+      "agent_reasons": [],
+      "diverge_notes": [],
+      "rejected_alternatives": [],
+      "drift_badge": {
+        "status": "fresh",
+        "failed": false
+      },
+      "enforcement_badge": {
+        "mode": "prompt_only",
+        "rule_ids": [],
+        "stages": [],
+        "tools": []
+      }
+    }
+  ],
+  "pin_cite_cards": {
+    "src-xss": {
+      "pin_cite_id": "src-xss",
+      "source_id": "src-xss",
+      "witness_id": "w-xss",
+      "kind": "web_doc",
+      "title": "Adversarial HTML Excerpt",
+      "path": "xss.html",
+      "span": {
+        "type": "TextQuoteSelector",
+        "exact": "</script><script>alert(1)</script>",
+        "prefix": "<!-- ",
+        "suffix": " --> {{VIEWER_JS}}",
+        "match_mode": "rendered_text"
+      },
+      "excerpt": "</script><script>alert(1)</script>",
+      "url": "https://example.org/xss",
+      "version_url": "https://archive.example.org/xss",
+      "version_date": "2026-04-01"
+    }
+  },
+  "ledgers": []
+}

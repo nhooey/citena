@@ -1,0 +1,21 @@
+kind: render
+mode: both
+expected_exit: 0
+source_id: rfc
+sources_dir: sources
+enforcement: effective-enforcement.yaml
+expected_total: 3
+expected_origin:
+  cited: 1
+  original: 1
+  uncited: 1
+expected_enforcement:
+  blocking: 1
+  advisory: 0
+  prompt_only: 2
+md_contains:
+  - "## Cited engineering advice"
+  - "## Personal preferences"
+  - "## Uncited rules"
+  - "https://archive.example.org/rfc9110"
+  - "http/retry-idempotent"

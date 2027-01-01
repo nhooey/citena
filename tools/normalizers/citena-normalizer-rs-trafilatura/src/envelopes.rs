@@ -547,10 +547,11 @@ pub fn extract_envelopes(canonical_text: &str) -> Vec<NormalizerEnvelope> {
 mod tests {
     use super::*;
 
+    const SAMPLE_ENVELOPES_MD: &str = include_str!("../tests/fixtures/sample-envelopes.md");
+
     #[test]
     fn extracts_document_headings_code_table_and_paragraphs() {
-        let md = "# Overview\n\nFirst paragraph line.\n\n## Details\n\n```rust\nfn main() {}\n```\n\n| ColA | ColB |\n| --- | --- |\n| 1 | 2 |\n\n- Alpha\n- Beta\n";
-        let envs = extract_envelopes(md);
+        let envs = extract_envelopes(SAMPLE_ENVELOPES_MD);
         let kinds: Vec<&str> = envs.iter().map(|e| e.kind.as_str()).collect();
         assert_eq!(
             kinds,
@@ -567,7 +568,7 @@ mod tests {
         );
         for env in &envs {
             assert!(env.byte_start <= env.byte_end);
-            assert_eq!(env.text, &md[env.byte_start..env.byte_end]);
+            assert_eq!(env.text, &SAMPLE_ENVELOPES_MD[env.byte_start..env.byte_end]);
             assert_eq!(env.exact_sha256, sha256_str(&env.text));
             assert_eq!(env.norm_sha256, norm_sha256_for_kind(&env.kind, &env.text));
         }

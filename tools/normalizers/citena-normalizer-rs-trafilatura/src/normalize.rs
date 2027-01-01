@@ -347,30 +347,9 @@ pub fn process_request_bytes(stdin_bytes: &[u8]) -> Result<String, Diagnostic> {
 mod tests {
     use super::*;
 
-    const SAMPLE_HTML: &str = r#"<!doctype html>
-<html>
-<head>
-  <title>Kernel Architecture Guide</title>
-  <meta name="author" content="Alice Engineer">
-  <meta property="article:published_time" content="2026-04-01T12:00:00Z">
-</head>
-<body>
-  <header><nav><a href="/">Home</a> | <a href="/docs">Docs</a></nav></header>
-  <main>
-    <article>
-      <h1>Kernel Architecture</h1>
-      <p>Keep the verification kernel small, offline, and strictly deterministic across every run so cryptographic digests remain reproducible across hosts.</p>
-      <p>External boilerplate extractors run out-of-process over a closed stdin and stdout JSON protocol with scrubbed environments and strict byte limits.</p>
-      <table>
-        <thead><tr><th>Boundary</th><th>Guarantee</th></tr></thead>
-        <tbody><tr><td>Kernel</td><td>Deterministic SHA-256</td></tr></tbody>
-      </table>
-    </article>
-  </main>
-  <footer>Copyright 2026 Example Corp</footer>
-</body>
-</html>
-"#;
+    const SAMPLE_HTML: &str = include_str!("../tests/fixtures/sample.html");
+    const EMPTY_BOILERPLATE_HTML: &str = include_str!("../tests/fixtures/empty-boilerplate.html");
+    const UNICODE_NOTE_HTML: &str = include_str!("../tests/fixtures/unicode-note.html");
 
     #[test]
     fn normalizes_html_and_is_crlf_and_repeat_invariant() {
@@ -440,11 +419,7 @@ mod tests {
 
     #[test]
     fn fails_closed_on_empty_extraction() {
-        for empty_html in [
-            "",
-            "   \r\n  ",
-            "<!doctype html><html><body><script>var x=1;</script><style>body{}</style><!-- comment --></body></html>",
-        ] {
+        for empty_html in ["", "   \r\n  ", EMPTY_BOILERPLATE_HTML] {
             let req = NormalizerRequest {
                 protocol_version: 1,
                 normalizer_id: Some(NORMALIZER_ID.to_string()),
@@ -467,12 +442,12 @@ mod tests {
     #[test]
     fn normalizes_nfd_to_nfc_and_preserves_emoji() {
         // "cafe\u{0301}" (NFD) should normalize to "caf\u{00e9}" (NFC), and emoji 🚀 stays intact.
-        let html = "<!doctype html><html><head><title>Unicode</title></head><body><article><h1>Unicode Note</h1><p>This cafe\u{0301} specification preserves supplementary plane symbols like \u{1F680} and Japanese text \u{65E5}\u{672C}\u{8A9E} deterministically across hosts and normalizers without corruption.</p></article></body></html>";
+        assert!(UNICODE_NOTE_HTML.contains("cafe\u{0301}"));
         let req = NormalizerRequest {
             protocol_version: 1,
             normalizer_id: Some(NORMALIZER_ID.to_string()),
             media_type: "text/html".to_string(),
-            raw_utf8: Some(html.to_string()),
+            raw_utf8: Some(UNICODE_NOTE_HTML.to_string()),
             raw_bytes_base64: None,
             config: None,
         };

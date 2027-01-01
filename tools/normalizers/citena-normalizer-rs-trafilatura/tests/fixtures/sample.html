@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+  <title>Kernel Architecture Guide</title>
+  <meta name="author" content="Alice Engineer">
+  <meta property="article:published_time" content="2026-04-01T12:00:00Z">
+</head>
+<body>
+  <header><nav><a href="/">Home</a> | <a href="/docs">Docs</a></nav></header>
+  <main>
+    <article>
+      <h1>Kernel Architecture</h1>
+      <p>Keep the verification kernel small, offline, and strictly deterministic across every run so cryptographic digests remain reproducible across hosts.</p>
+      <p>External boilerplate extractors run out-of-process over a closed stdin and stdout JSON protocol with scrubbed environments and strict byte limits.</p>
+      <table>
+        <thead><tr><th>Boundary</th><th>Guarantee</th></tr></thead>
+        <tbody><tr><td>Kernel</td><td>Deterministic SHA-256</td></tr></tbody>
+      </table>
+    </article>
+  </main>
+  <footer>Copyright 2026 Example Corp</footer>
+</body>
+</html>

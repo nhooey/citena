@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export HOME="${TMPDIR}/home"
+mkdir -p "${HOME}"
+
+jvm_jar="$(find "${citenaJvmLib}" -maxdepth 1 -type f -name '*.jar' | head -n 1)"
+if [ -z "${jvm_jar}" ]; then
+  printf 'Could not find uberjar in %s\n' "${citenaJvmLib}" >&2
+  exit 1
+fi
+
+java -cp "${jvm_jar}" clojure.main -e '
+  (require (quote [clojure.java.io :as io]))
+  (let [js-res (io/resource "citena/viewer/viewer.js")
+        css-res (io/resource "citena/viewer/viewer.css")]
+    (when-not (and js-res css-res)
+      (binding [*out* *err*]
+        (println "Missing viewer resources in citena-jvm:" {:js js-res :css css-res}))
+      (System/exit 1))
+    (let [js-len (count (slurp js-res :encoding "UTF-8"))
+          css-len (count (slurp css-res :encoding "UTF-8"))]
+      (when-not (and (> js-len 1000) (> css-len 200))
+        (binding [*out* *err*]
+          (println "Unexpected viewer asset sizes in citena-jvm:" {:js js-len :css css-len}))
+        (System/exit 1))))
+'
+
+if [ -n "${citenaGraalBin:-}" ]; then
+  if ! grep -a -q 'citena/viewer/viewer.js' "${citenaGraalBin}"; then
+    printf 'Expected embedded citena/viewer/viewer.js resource in citena-graal binary\n' >&2
+    exit 1
+  fi
+  if ! grep -a -q 'citena/viewer/viewer.css' "${citenaGraalBin}"; then
+    printf 'Expected embedded citena/viewer/viewer.css resource in citena-graal binary\n' >&2
+    exit 1
+  fi
+  if ! grep -a -q 'citena-view-model' "${citenaGraalBin}"; then
+    printf 'Expected embedded viewer.js payload marker in citena-graal binary\n' >&2
+    exit 1
+  fi
+  if ! grep -a -q 'tailwindcss' "${citenaGraalBin}"; then
+    printf 'Expected embedded Tailwind viewer.css payload marker in citena-graal binary\n' >&2
+    exit 1
+  fi
+fi
+
+touch "${out}"

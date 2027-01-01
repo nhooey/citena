@@ -2,6 +2,12 @@
   "resources": [
     {
       "glob": "citena/**"
+    },
+    {
+      "glob": "citena/viewer/viewer.js"
+    },
+    {
+      "glob": "citena/viewer/viewer.css"
     }
   ]
 }

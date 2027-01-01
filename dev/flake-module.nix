@@ -20,9 +20,25 @@
     }:
     let
       toolchain = import ../nix/toolchain.nix { inherit pkgs; };
-      inherit (toolchain) pinnedJdk pinnedClojure;
+      inherit (toolchain)
+        pinnedClojure
+        pinnedJdk
+        pinnedNodejs
+        pinnedTailwind
+        ;
       cljPkgs = pkgs.extend inputs.clj-nix.overlays.default;
+      citenaVersion = lib.strings.trim (builtins.readFile ../resources/citena/VERSION);
       sentencePerLine = inputs.document-skills.packages.${system}.markdown-sentence-per-line;
+
+      viewer = import ../nix/viewer.nix {
+        inherit
+          pkgs
+          lib
+          toolchain
+          ;
+        clj-nix = inputs.clj-nix;
+        version = citenaVersion;
+      };
 
       depsCache = cljPkgs.mk-deps-cache {
         clojure = pinnedClojure;
@@ -30,7 +46,7 @@
         lockfile = ../deps-lock.json;
       };
 
-      cljSrc = lib.fileset.toSource {
+      cljBaseSrc = lib.fileset.toSource {
         root = ../.;
         fileset = lib.fileset.unions [
           ../deps.edn
@@ -43,6 +59,12 @@
           ../test
           ../tools
         ];
+      };
+
+      cljSrc = viewer.stageViewerAssets {
+        name = "citena-clj-src-${citenaVersion}";
+        baseSrc = cljBaseSrc;
+        viewerAssets = self.packages.${system}.citena-viewer-assets;
       };
 
       paritySrc = lib.fileset.toSource {
@@ -214,6 +236,25 @@
             pkgs.git
           ];
         } (builtins.readFile ../tools/check-tests);
+
+        viewer-resources = pkgs.runCommand "citena-viewer-resources" {
+          citenaJvmLib = self.packages.${system}.citena-jvm.lib;
+          citenaGraalBin = lib.optionalString supportsGraal "${
+            self.packages.${system}.citena-graal
+          }/bin/citena";
+          nativeBuildInputs = [ pinnedJdk ];
+        } (builtins.readFile ../tools/check-viewer-resources);
+
+        viewer-tests = pkgs.runCommand "citena-viewer-tests" {
+          inherit (viewer) uiDepsCache uiNodeModules;
+          src = viewer.viewerTestSrc;
+          viewerFixture = ../spec/fixtures/viewer/view-model.valid.json;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+            pinnedNodejs
+          ];
+        } (builtins.readFile ../tools/check-viewer-tests);
       }
       // lib.optionalAttrs supportsGraal {
         conformance-graal = mkConformanceCheck {
@@ -238,6 +279,8 @@
           cljPkgs.deps-lock
           config.treefmt.build.wrapper
           inputs.declarative-plans.packages.${system}.plans
+          pinnedNodejs
+          pinnedTailwind
           pkgs.babashka
           pkgs.check-jsonschema
           pkgs.cljfmt
@@ -290,6 +333,12 @@
             command = "nix flake update && nix flake update --flake ./dev";
             help = "Update root and dev flake.lock inputs";
             name = "update-flake";
+          }
+          {
+            category = "dev";
+            command = ''exec "$PRJ_ROOT/tools/update-ui-deps" "$@"'';
+            help = "Regenerate ui/deps-lock.json and ui/package-lock.json";
+            name = "update-ui-deps";
           }
         ];
       };

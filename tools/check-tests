@@ -18,6 +18,7 @@ export CLJ_CONFIG="${HOME}/.clojure"
 export CLJ_CACHE="${TMPDIR}/cp_cache"
 export GITLIBS="${HOME}/.gitlibs"
 export JAVA_TOOL_OPTIONS="-Duser.home=${HOME}"
+export CITENA_REQUIRE_VIEWER_ASSETS=1
 
 clojure -Scp "" -Spath >/dev/null 2>&1 || true
 cd "${work}"

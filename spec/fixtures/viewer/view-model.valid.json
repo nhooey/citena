@@ -1,0 +1,553 @@
+{
+  "schema_version": 1,
+  "document": {
+    "id": "example-guide",
+    "title": "Example Engineering Guide",
+    "description": "Deterministic derived view model fixture for interactive viewer tests.",
+    "tags": [
+      "engineering",
+      "http"
+    ]
+  },
+  "summary": {
+    "total": 5,
+    "origin": {
+      "cited": 3,
+      "original": 1,
+      "uncited": 1
+    },
+    "drift": {
+      "fresh": 1,
+      "ambient_update": 0,
+      "context_drift": 1,
+      "quote_drift": 1,
+      "unanchored": 2
+    },
+    "enforcement": {
+      "blocking": 1,
+      "advisory": 1,
+      "prompt_only": 3
+    }
+  },
+  "sections": [
+    {
+      "id": "sec-http",
+      "title": "HTTP Semantics",
+      "level": 1,
+      "item_ids": [
+        "claim-retry",
+        "claim-cache"
+      ],
+      "summary": {
+        "total": 3,
+        "origin": {
+          "cited": 3,
+          "original": 0,
+          "uncited": 0
+        },
+        "drift": {
+          "fresh": 1,
+          "ambient_update": 0,
+          "context_drift": 1,
+          "quote_drift": 1,
+          "unanchored": 0
+        },
+        "enforcement": {
+          "blocking": 1,
+          "advisory": 0,
+          "prompt_only": 2
+        }
+      },
+      "children": [
+        {
+          "id": "sec-ops",
+          "title": "Operations",
+          "level": 2,
+          "item_ids": [
+            "claim-private"
+          ],
+          "summary": {
+            "total": 1,
+            "origin": {
+              "cited": 1,
+              "original": 0,
+              "uncited": 0
+            },
+            "drift": {
+              "fresh": 0,
+              "ambient_update": 0,
+              "context_drift": 1,
+              "quote_drift": 0,
+              "unanchored": 0
+            },
+            "enforcement": {
+              "blocking": 0,
+              "advisory": 0,
+              "prompt_only": 1
+            }
+          },
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "sec-style",
+      "title": "House Style",
+      "level": 1,
+      "item_ids": [
+        "pref-style",
+        "legacy-uncited"
+      ],
+      "summary": {
+        "total": 2,
+        "origin": {
+          "cited": 0,
+          "original": 1,
+          "uncited": 1
+        },
+        "drift": {
+          "fresh": 0,
+          "ambient_update": 0,
+          "context_drift": 0,
+          "quote_drift": 0,
+          "unanchored": 2
+        },
+        "enforcement": {
+          "blocking": 0,
+          "advisory": 1,
+          "prompt_only": 1
+        }
+      },
+      "children": []
+    }
+  ],
+  "items": [
+    {
+      "id": "claim-retry",
+      "kind": "prose",
+      "title": "Retry idempotent GET requests",
+      "section_id": "sec-http",
+      "section_path": [
+        "sec-http"
+      ],
+      "summary": "Only retry safe and idempotent GET requests with bounded backoff.",
+      "body": "Only retry safe and idempotent GET requests with bounded backoff.",
+      "disposition": "included",
+      "verification_status": "verified",
+      "origin": "cited",
+      "ground_witness_ids": [
+        "w-rfc",
+        "w-priv"
+      ],
+      "ground_source_ids": [
+        "src-rfc",
+        "src-priv"
+      ],
+      "ground_work_ids": [
+        "wk-rfc"
+      ],
+      "pin_cite_ids": [
+        "src-rfc",
+        "src-priv"
+      ],
+      "reasoning_breadcrumbs": [
+        {
+          "from": "claim-retry",
+          "to": "principle-safe-get",
+          "depth": 1,
+          "target_kind": "node",
+          "relation": "derives_from",
+          "warrant": {
+            "kind": "editorial",
+            "summary": "Safe GET methods allow bounded automatic retries."
+          },
+          "reasons": [
+            {
+              "audience": "maintainer",
+              "text": "Grounded in RFC 9110."
+            }
+          ],
+          "maintainer_reasons": [
+            {
+              "audience": "maintainer",
+              "text": "Grounded in RFC 9110."
+            }
+          ],
+          "diverge_notes": [
+            "Cap retry attempts at three to avoid thundering herds."
+          ]
+        }
+      ],
+      "maintainer_reasons": [
+        {
+          "audience": "maintainer",
+          "text": "Derived from RFC 9110 safe methods."
+        }
+      ],
+      "agent_reasons": [
+        {
+          "audience": "agent",
+          "text": "Never auto-retry non-idempotent POST requests."
+        }
+      ],
+      "diverge_notes": [
+        "Use exponential backoff with jitter."
+      ],
+      "rejected_alternatives": [
+        {
+          "option": "Retry all HTTP methods blindly",
+          "reasons": [
+            {
+              "audience": "maintainer",
+              "text": "Violates POST non-idempotency guarantees."
+            }
+          ],
+          "witness_ids": [
+            "w-rfc"
+          ]
+        }
+      ],
+      "drift_badge": {
+        "status": "quote_drift",
+        "reason": "quote_changed",
+        "failed": true,
+        "message": "Pinned quote changed upstream.",
+        "diff": {
+          "expected": "GET is safe.",
+          "actual": "GET is safe and cacheable.",
+          "diff": "--- pinned/rfc.html\n+++ current/rfc.html\n@@ -1,1 +1,1 @@\n-GET is safe.\n+GET is safe and cacheable.",
+          "lines": [
+            "--- pinned/rfc.html",
+            "+++ current/rfc.html",
+            "@@ -1,1 +1,1 @@",
+            "-GET is safe.",
+            "+GET is safe and cacheable."
+          ]
+        },
+        "citations": [
+          {
+            "citation_id": "claim-retry#0",
+            "source_id": "src-rfc",
+            "pin_cite_id": "src-rfc",
+            "status": "quote_drift",
+            "reason": "quote_changed",
+            "failed": true,
+            "diff": {
+              "expected": "GET is safe.",
+              "actual": "GET is safe and cacheable.",
+              "diff": "--- pinned/rfc.html\n+++ current/rfc.html\n@@ -1,1 +1,1 @@\n-GET is safe.\n+GET is safe and cacheable.",
+              "lines": [
+                "--- pinned/rfc.html",
+                "+++ current/rfc.html",
+                "@@ -1,1 +1,1 @@",
+                "-GET is safe.",
+                "+GET is safe and cacheable."
+              ]
+            }
+          }
+        ]
+      },
+      "enforcement_badge": {
+        "mode": "blocking",
+        "highest_strength": "deterministic",
+        "wiring_status": "verified",
+        "fail_policy": "fail_closed",
+        "rule_ids": [
+          "http/retry-idempotent-only"
+        ],
+        "stages": [
+          "nix-check",
+          "pre-commit"
+        ],
+        "tools": [
+          "clj-kondo"
+        ],
+        "buckets": [
+          "local_vcs",
+          "nix_check"
+        ]
+      }
+    },
+    {
+      "id": "claim-cache",
+      "kind": "prose",
+      "title": "Respect Cache-Control directives",
+      "section_id": "sec-http",
+      "section_path": [
+        "sec-http"
+      ],
+      "summary": "Honor no-store on sensitive HTTP responses.",
+      "body": "Honor no-store on sensitive HTTP responses.",
+      "disposition": "included",
+      "verification_status": "verified",
+      "origin": "cited",
+      "ground_witness_ids": [
+        "w-rfc"
+      ],
+      "ground_source_ids": [
+        "src-rfc"
+      ],
+      "ground_work_ids": [
+        "wk-rfc"
+      ],
+      "pin_cite_ids": [
+        "src-rfc#range123456"
+      ],
+      "reasoning_breadcrumbs": [],
+      "maintainer_reasons": [],
+      "agent_reasons": [],
+      "diverge_notes": [],
+      "rejected_alternatives": [],
+      "drift_badge": {
+        "status": "fresh",
+        "failed": false
+      },
+      "enforcement_badge": {
+        "mode": "prompt_only",
+        "rule_ids": [],
+        "stages": [],
+        "tools": []
+      }
+    },
+    {
+      "id": "claim-private",
+      "kind": "prose",
+      "title": "Internal runbook threshold",
+      "section_id": "sec-ops",
+      "section_path": [
+        "sec-http",
+        "sec-ops"
+      ],
+      "summary": "Keep retry budget aligned with [redacted-local-file].",
+      "body": "Keep retry budget aligned with [redacted-local-file].",
+      "disposition": "included",
+      "verification_status": "verified",
+      "origin": "cited",
+      "ground_witness_ids": [
+        "w-priv"
+      ],
+      "ground_source_ids": [
+        "src-priv"
+      ],
+      "ground_work_ids": [],
+      "pin_cite_ids": [
+        "src-priv"
+      ],
+      "reasoning_breadcrumbs": [],
+      "maintainer_reasons": [],
+      "agent_reasons": [],
+      "diverge_notes": [],
+      "rejected_alternatives": [],
+      "drift_badge": {
+        "status": "context_drift",
+        "reason": "semantic_edit",
+        "failed": false,
+        "redacted": true,
+        "diff": {
+          "expected": "[redacted-excerpt]",
+          "actual": "[redacted-excerpt]",
+          "diff": "[redacted-excerpt]"
+        }
+      },
+      "enforcement_badge": {
+        "mode": "prompt_only",
+        "rule_ids": [],
+        "stages": [],
+        "tools": []
+      }
+    },
+    {
+      "id": "pref-style",
+      "kind": "prose",
+      "title": "Prefer explicit keys",
+      "section_id": "sec-style",
+      "section_path": [
+        "sec-style"
+      ],
+      "summary": "Prefer explicit keyword maps over positional tuples.",
+      "body": "Prefer explicit keyword maps over positional tuples.",
+      "disposition": "included",
+      "verification_status": "unsupported",
+      "origin": "original",
+      "ground_witness_ids": [],
+      "ground_source_ids": [],
+      "ground_work_ids": [],
+      "pin_cite_ids": [],
+      "reasoning_breadcrumbs": [],
+      "maintainer_reasons": [
+        {
+          "audience": "maintainer",
+          "text": "Intentional first-party preference."
+        }
+      ],
+      "agent_reasons": [],
+      "diverge_notes": [],
+      "rejected_alternatives": [],
+      "drift_badge": {
+        "status": "unanchored",
+        "failed": false
+      },
+      "enforcement_badge": {
+        "mode": "advisory",
+        "highest_strength": "bypassable_deterministic",
+        "wiring_status": "unverified",
+        "fail_policy": "fail_open",
+        "rule_ids": [
+          "style/explicit-keys"
+        ],
+        "stages": [
+          "pre-commit"
+        ],
+        "tools": [
+          "ast-grep"
+        ],
+        "buckets": [
+          "local_vcs"
+        ]
+      }
+    },
+    {
+      "id": "legacy-uncited",
+      "kind": "prose",
+      "title": "Uncited rule",
+      "section_id": "sec-style",
+      "section_path": [
+        "sec-style"
+      ],
+      "summary": "Avoid deep nesting.",
+      "body": "Avoid deep nesting.",
+      "disposition": "included",
+      "verification_status": "unverified",
+      "origin": "uncited",
+      "ground_witness_ids": [],
+      "ground_source_ids": [],
+      "ground_work_ids": [],
+      "pin_cite_ids": [],
+      "reasoning_breadcrumbs": [],
+      "maintainer_reasons": [],
+      "agent_reasons": [],
+      "diverge_notes": [],
+      "rejected_alternatives": [],
+      "drift_badge": {
+        "status": "unanchored",
+        "failed": false
+      },
+      "enforcement_badge": {
+        "mode": "prompt_only",
+        "rule_ids": [],
+        "stages": [],
+        "tools": []
+      }
+    }
+  ],
+  "pin_cite_cards": {
+    "src-priv": {
+      "pin_cite_id": "src-priv",
+      "source_id": "src-priv",
+      "witness_id": "w-priv",
+      "kind": "local_file",
+      "title": "src-priv",
+      "path": "[redacted-local-file]",
+      "excerpt": "[redacted-excerpt]",
+      "private": true,
+      "redacted": true
+    },
+    "src-rfc": {
+      "pin_cite_id": "src-rfc",
+      "source_id": "src-rfc",
+      "witness_id": "w-rfc",
+      "kind": "web_doc",
+      "work_id": "wk-rfc",
+      "work": {
+        "work_id": "wk-rfc",
+        "title": "HTTP Semantics",
+        "authors": [
+          "IETF"
+        ],
+        "year": 2022
+      },
+      "title": "HTTP Semantics",
+      "authors": [
+        "IETF"
+      ],
+      "year": 2022,
+      "path": "rfc.html",
+      "container": {
+        "kind": "css",
+        "type": "CssSelector",
+        "value": "article main"
+      },
+      "span": {
+        "type": "TextQuoteSelector",
+        "exact": "GET is safe.",
+        "prefix": "Section 9.2.1: ",
+        "suffix": " Clients may retry.",
+        "match_mode": "rendered_text"
+      },
+      "excerpt": "GET is safe.",
+      "hashes": {
+        "file_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "container_exact_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "container_norm_sha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "quote_sha256": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "url": "https://example.org/rfc9110",
+      "version_url": "https://archive.example.org/rfc9110",
+      "version_date": "2026-04-01"
+    },
+    "src-rfc#range123456": {
+      "pin_cite_id": "src-rfc#range123456",
+      "source_id": "src-rfc",
+      "witness_id": "w-rfc",
+      "kind": "web_doc",
+      "work_id": "wk-rfc",
+      "title": "HTTP Caching",
+      "authors": [
+        "IETF"
+      ],
+      "year": 2022,
+      "path": "rfc.html",
+      "container": {
+        "kind": "css",
+        "type": "CssSelector",
+        "value": "section.caching"
+      },
+      "span": {
+        "type": "RangeSelector",
+        "startSelector": {
+          "type": "TextQuoteSelector",
+          "exact": "The no-store response directive"
+        },
+        "endSelector": {
+          "type": "TextQuoteSelector",
+          "exact": "MUST NOT store any part"
+        },
+        "match_mode": "rendered_text"
+      },
+      "excerpt": "The no-store response directive ... MUST NOT store any part",
+      "hashes": {
+        "file_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "quote_sha256": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "url": "https://example.org/rfc9111",
+      "version_url": "https://archive.example.org/rfc9111",
+      "version_date": "2026-04-01"
+    }
+  },
+  "ledgers": [
+    {
+      "ledger_id": "obs-1",
+      "as_of": "2026-04-01",
+      "summary": {
+        "total": 1,
+        "confirmed": 1,
+        "changed": 0,
+        "inconclusive": 0,
+        "expired": 0,
+        "hash_drifted": 0,
+        "hash_missing": 0,
+        "release_triggered": 0
+      }
+    }
+  ]
+}

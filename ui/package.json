@@ -1,0 +1,11 @@
+{
+  "name": "citena-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Static ClojureScript UIx interactive viewer for Citena view-model.json",
+  "dependencies": {
+    "process": "^0.11.10",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

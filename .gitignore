@@ -10,3 +10,7 @@
 /.cpcache
 /.lsp/
 /.nrepl-port
+/ui/.cpcache/
+/ui/.shadow-cljs/
+/ui/node_modules/
+/ui/target/

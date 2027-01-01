@@ -508,6 +508,11 @@
               (doseq [^File f (reverse (file-seq out-dir))]
                 (.delete f)))))
 
+        "normalizer"
+        ;; Exercised directly by `citena.normalizer-conformance-test` and
+        ;; `checks.<system>.normalizer-conformance`.
+        nil
+
         (throw (ex-info (str "Unknown conformance fixture kind: " (:kind case-spec))
                         {:dir label}))))))
 

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Unicode NFC and Surrogate Safety Specification</title>
+  <meta name="author" content="Renée Müller">
+</head>
+<body>
+  <main>
+    <article>
+      <h1>Unicode NFC and Surrogate Safety</h1>
+      <p>International engineering specifications routinely combine accented Latin words like café and naïve, Greek symbols like Ωmega, and CJK terminology such as 日本語テスト inside a single canonical paragraph.</p>
+      <p>Supplementary-plane symbols like 🚀launch🚀 and 🧪verify🧪 occupy four UTF-8 bytes and two UTF-16 code units, so context window slicing around quotes adjacent to emoji must never split a surrogate pair.</p>
+      <p>Deterministic normalizers preserve these code points verbatim without emitting replacement characters or corrupted UTF-16 boundaries across repeated runs.</p>
+    </article>
+  </main>
+</body>
+</html>

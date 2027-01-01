@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Normalizer Wire Protocol Reference</title>
+</head>
+<body>
+  <nav><a href="/">Index</a> | <a href="/api">API</a></nav>
+  <main>
+    <article>
+      <h1>Wire Protocol Reference</h1>
+      <p>Every external normalizer binary reads a single closed JSON request object from standard input and writes one validated JSON response object to standard output.</p>
+      <h2>Exit Code Contract</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Condition</th>
+            <th>Stdout</th>
+            <th>Exit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Valid extraction</td>
+            <td>Closed NormalizerOutput JSON</td>
+            <td>Zero</td>
+          </tr>
+          <tr>
+            <td>Malformed UTF-8 bytes</td>
+            <td>Empty zero bytes</td>
+            <td>Non-zero</td>
+          </tr>
+          <tr>
+            <td>Oversized input payload</td>
+            <td>Empty zero bytes</td>
+            <td>Non-zero</td>
+          </tr>
+        </tbody>
+      </table>
+      <h2>Minimal Request Example</h2>
+      <p>Callers provide protocol_version 1, a canonical media_type, and either raw_utf8 or raw_bytes_base64.</p>
+      <pre><code class="language-json">{
+  "protocol_version": 1,
+  "media_type": "text/html",
+  "raw_utf8": "&lt;article&gt;&lt;p&gt;Hello&lt;/p&gt;&lt;/article&gt;"
+}</code></pre>
+    </article>
+  </main>
+</body>
+</html>

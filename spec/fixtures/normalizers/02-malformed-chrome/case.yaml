@@ -1,0 +1,34 @@
+kind: normalizer
+mode: normalizer
+media_type: text/html
+source: source.html
+url: https://example.org/docs/malformed-chrome
+description: Malformed HTML5 with unclosed paragraphs, inline scripts, stylesheets, HTML comments, and navigation/cookie/sidebar chrome stripped across builtin:jsoup and cmd:rs-trafilatura.
+normalizers:
+  - builtin:jsoup
+  - cmd:rs-trafilatura
+jsoup_config:
+  css_exclude:
+    - nav
+    - aside
+    - .cookie-banner
+    - footer
+must_not_contain:
+  - TRACKING_SCRIPT_SENTINEL
+  - HIDDEN_HTML_COMMENT_SENTINEL
+  - Accept all marketing cookies
+  - Related promo links
+  - Newsletter footer boilerplate
+expected_quotes:
+  - type: TextQuoteSelector
+    exact: omit closing paragraph tags
+    prefix: "frequently "
+    suffix: " and wrap articles"
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: normalized text kernel for the core technical guidance remains completely stable
+    prefix: "cookie banner, the "
+    suffix: "."
+    match_mode: rendered_text
+check_crlf_invariance: true
+check_repeat_byte_identity: true

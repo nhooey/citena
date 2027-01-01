@@ -1,0 +1,20 @@
+kind: normalizer
+mode: normalizer
+media_type: text/markdown
+source: source.md
+description: Shared Markdown conformance fixture validating builtin:commonmark against normalizer.schema.json, CRLF invariance, repeat-run byte identity, Unicode surrogate safety, and W3C TextQuoteSelector resolution.
+normalizers:
+  - builtin:commonmark
+expected_quotes:
+  - type: TextQuoteSelector
+    exact: deterministic across LF and CRLF inputs
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: launch
+    prefix: "🚀"
+    suffix: "🚀"
+    match_mode: rendered_text
+check_crlf_invariance: true
+check_repeat_byte_identity: true
+check_unicode_nfc: true
+check_surrogate_safety: true

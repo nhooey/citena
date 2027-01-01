@@ -204,6 +204,20 @@
           pkg = self.packages.${system}.citena-jvm;
         };
 
+        normalizer-conformance = pkgs.runCommand "citena-normalizer-conformance" {
+          inherit depsCache;
+          CITENA_NORMALIZER_RS_TRAFILATURA = "${
+            self.packages.${system}.citena-normalizer-rs-trafilatura
+          }/bin/citena-normalizer-rs-trafilatura";
+          schemasPackage = self.packages.${system}.schemas;
+          src = cljSrc;
+          nativeBuildInputs = [
+            pinnedClojure
+            pinnedJdk
+            pkgs.check-jsonschema
+          ];
+        } (builtins.readFile ../tools/check-normalizer-conformance);
+
         pulldown-cmark-parity =
           pkgs.runCommand "citena-pulldown-cmark-parity"
             {
@@ -286,6 +300,15 @@
           pkgs.cljfmt
           pkgs.git
           pkgs.jq
+        ];
+
+        env = [
+          {
+            name = "CITENA_NORMALIZER_RS_TRAFILATURA";
+            value = "${
+              self.packages.${system}.citena-normalizer-rs-trafilatura
+            }/bin/citena-normalizer-rs-trafilatura";
+          }
         ];
 
         commands = [

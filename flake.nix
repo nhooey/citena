@@ -139,6 +139,18 @@
             gh = pkgs.gh;
           } (builtins.readFile ./tools/build-capture-adapters);
 
+          rsTrafilaturaSrc = lib.fileset.toSource {
+            root = ./tools/normalizers/citena-normalizer-rs-trafilatura;
+            fileset = ./tools/normalizers/citena-normalizer-rs-trafilatura;
+          };
+
+          citena-normalizer-rs-trafilatura = pkgs.rustPlatform.buildRustPackage {
+            pname = "citena-normalizer-rs-trafilatura";
+            version = citenaVersion;
+            src = rsTrafilaturaSrc;
+            cargoLock.lockFile = ./tools/normalizers/citena-normalizer-rs-trafilatura/Cargo.lock;
+          };
+
           defaultCitena = if supportsGraal then citena-graal else citena-jvm;
         in
         {
@@ -146,6 +158,7 @@
             inherit
               citena-capture-adapters
               citena-jvm
+              citena-normalizer-rs-trafilatura
               citena-viewer-assets
               ;
             citena = defaultCitena;

@@ -1,0 +1,30 @@
+kind: normalizer
+mode: normalizer
+media_type: text/html
+source: source.html
+url: https://example.org/docs/kernel-guide
+description: Canonical semantic HTML5 documentation page exercising navigation/footer stripping, metadata extraction, CRLF invariance, repeat-run byte identity, and W3C TextQuoteSelector resolution across builtin:jsoup and cmd:rs-trafilatura.
+normalizers:
+  - builtin:jsoup
+  - cmd:rs-trafilatura
+jsoup_config:
+  css_exclude:
+    - header
+    - nav
+    - footer
+must_not_contain:
+  - Cookie settings
+  - All rights reserved 2026 Example Documentation Project.
+expected_quotes:
+  - type: TextQuoteSelector
+    exact: exact same digest on every workstation
+    prefix: "reproduces the "
+    suffix: " and build host."
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: scrubbed environments, explicit timeouts, and bounded output drains
+    prefix: "JSON protocol with "
+    suffix: "."
+    match_mode: rendered_text
+check_crlf_invariance: true
+check_repeat_byte_identity: true

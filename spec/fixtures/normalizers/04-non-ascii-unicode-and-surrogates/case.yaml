@@ -1,0 +1,34 @@
+kind: normalizer
+mode: normalizer
+media_type: text/html
+source: source.html
+url: https://example.org/docs/unicode-safety
+description: Non-ASCII Unicode edge fixture combining NFC Latin accents, Greek, CJK, and supplementary-plane UTF-16 surrogate pairs adjacent to W3C TextQuoteSelector anchors.
+normalizers:
+  - builtin:jsoup
+  - cmd:rs-trafilatura
+expected_quotes:
+  - type: TextQuoteSelector
+    exact: café and naïve
+    prefix: "words like "
+    suffix: ", Greek symbols"
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: 日本語テスト
+    prefix: "such as "
+    suffix: " inside a single"
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: launch
+    prefix: "🚀"
+    suffix: "🚀"
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: verify
+    prefix: "🧪"
+    suffix: "🧪"
+    match_mode: rendered_text
+check_crlf_invariance: true
+check_repeat_byte_identity: true
+check_unicode_nfc: true
+check_surrogate_safety: true

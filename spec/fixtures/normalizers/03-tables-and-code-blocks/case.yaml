@@ -1,0 +1,24 @@
+kind: normalizer
+mode: normalizer
+media_type: text/html
+source: source.html
+url: https://example.org/docs/wire-protocol
+description: Technical documentation containing an HTML table and a fenced pre/code JSON block preserved across builtin:jsoup and cmd:rs-trafilatura.
+normalizers:
+  - builtin:jsoup
+  - cmd:rs-trafilatura
+jsoup_config:
+  css_exclude:
+    - nav
+expected_quotes:
+  - type: TextQuoteSelector
+    exact: Closed NormalizerOutput JSON
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: Malformed UTF-8 bytes
+    match_mode: rendered_text
+  - type: TextQuoteSelector
+    exact: '"protocol_version": 1,'
+    match_mode: rendered_text
+check_crlf_invariance: true
+check_repeat_byte_identity: true

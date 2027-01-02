@@ -1,0 +1,152 @@
+cases:
+  - name: bare-antigravity-cli
+    witness:
+      witness_id: w-agy-bare
+      kind: experiment
+      experiment_id: exp-agy-bare
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: antigravity-cli
+  - name: bare-claude-code
+    witness:
+      witness_id: w-claude-bare
+      kind: experiment
+      experiment_id: exp-claude-bare
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: claude-code
+  - name: bare-codex
+    witness:
+      witness_id: w-codex-bare
+      kind: experiment
+      experiment_id: exp-codex-bare
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: codex
+  - name: bare-grok-build
+    witness:
+      witness_id: w-grok-bare
+      kind: experiment
+      experiment_id: exp-grok-bare
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: grok-build
+  - name: bare-opencode
+    witness:
+      witness_id: w-opencode-bare
+      kind: experiment
+      experiment_id: exp-opencode-bare
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: opencode
+  - name: structured-claude-code
+    witness:
+      witness_id: w-claude-meta
+      kind: experiment
+      experiment_id: exp-claude-meta
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        version: "2.1.0"
+        discovery_scopes:
+          - scope.personal
+          - scope.project
+          - scope.plugin
+        discovery_artifacts:
+          - artifact.hooks
+          - artifact.rules
+          - artifact.settings
+          - artifact.skills
+        root_env_override: CLAUDE_CONFIG_DIR
+        lifecycle_events:
+          - session.start
+          - tool.before_execute
+          - tool.after_execute
+          - turn.before_stop
+        lifecycle_capabilities:
+          - observe
+          - block
+          - mutate_input
+          - inject_context
+        hook_mode: block
+        observability_signals:
+          - signal.tool_details
+          - signal.instructions_loaded
+  - name: structured-codex
+    witness:
+      witness_id: w-codex-meta
+      kind: experiment
+      experiment_id: exp-codex-meta
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: codex
+        discovery_scopes:
+          - scope.personal
+          - scope.project
+        discovery_artifacts:
+          - artifact.settings
+          - artifact.skills
+        root_env_override: CODEX_HOME
+        lifecycle_events:
+          - session.start
+          - tool.before_execute
+        lifecycle_capabilities:
+          - observe
+          - block
+        hook_mode: remind
+        observability_signals:
+          - signal.tool_details
+  - name: structured-grok-build
+    witness:
+      witness_id: w-grok-meta
+      kind: experiment
+      experiment_id: exp-grok-meta
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: grok-build
+        root_env_override: GROK_HOME
+        discovery_artifacts:
+          - artifact.hooks
+        lifecycle_events:
+          - tool.before_execute
+        hook_mode: block
+  - name: structured-opencode
+    witness:
+      witness_id: w-opencode-meta
+      kind: experiment
+      experiment_id: exp-opencode-meta
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: opencode
+        root_env_override: OPENCODE_CONFIG_DIR
+        discovery_artifacts:
+          - artifact.plugins_registry
+          - artifact.settings
+        lifecycle_events:
+          - model.messages_transform
+          - tool.before_execute
+        lifecycle_capabilities:
+          - mutate_input
+          - block
+        hook_mode: "off"
+  - name: structured-antigravity-cli
+    witness:
+      witness_id: w-agy-meta
+      kind: experiment
+      experiment_id: exp-agy-meta
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: antigravity-cli
+        discovery_scopes:
+          - scope.personal
+          - scope.project
+        discovery_artifacts:
+          - artifact.hooks
+          - artifact.skills
+        lifecycle_events:
+          - session.start
+          - tool.before_execute
+          - tool.after_execute
+        lifecycle_capabilities:
+          - observe
+          - block
+          - mutate_input
+        hook_mode: block
+        observability_signals:
+          - signal.compaction
+          - signal.tool_details

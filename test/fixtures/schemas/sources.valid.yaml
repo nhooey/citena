@@ -320,7 +320,34 @@ sources:
       kind: experiment
       experiment_id: exp-claimed-1
       observed_at: "2026-04-01T12:00:00Z"
+      harness: claude-code
       attestation:
         tier: local_claimed
         observed_at: "2026-04-01T12:00:00Z"
         host_note: developer-laptop
+  src-code-exp-harness-meta:
+    path: snapshots/exp-harness-meta.json
+    witness:
+      witness_id: w-code-exp-harness-meta
+      kind: experiment
+      experiment_id: exp-harness-meta-1
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        version: "2.1.0"
+        discovery_scopes:
+          - scope.personal
+          - scope.project
+        discovery_artifacts:
+          - artifact.hooks
+          - artifact.settings
+        root_env_override: CLAUDE_CONFIG_DIR
+        lifecycle_events:
+          - session.start
+          - tool.before_execute
+        lifecycle_capabilities:
+          - observe
+          - block
+        hook_mode: block
+        observability_signals:
+          - signal.tool_details

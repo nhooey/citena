@@ -1,0 +1,113 @@
+cases:
+  - name: unknown-bare-harness-id
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-id
+      kind: experiment
+      experiment_id: exp-bad-id
+      observed_at: "2026-04-01T12:00:00Z"
+      harness: custom-unregistered-harness
+  - name: unknown-structured-harness-id
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-struct-id
+      kind: experiment
+      experiment_id: exp-bad-struct-id
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: not-a-canonical-harness
+  - name: unknown-discovery-scope
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-scope
+      kind: experiment
+      experiment_id: exp-bad-scope
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        discovery_scopes:
+          - scope.invalid_scope
+  - name: unknown-discovery-artifact
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-artifact
+      kind: experiment
+      experiment_id: exp-bad-artifact
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        discovery_artifacts:
+          - artifact.invalid_artifact
+  - name: unknown-lifecycle-event
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-event
+      kind: experiment
+      experiment_id: exp-bad-event
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: codex
+        lifecycle_events:
+          - tool.unknown_boundary
+  - name: unknown-lifecycle-capability
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-cap
+      kind: experiment
+      experiment_id: exp-bad-cap
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: opencode
+        lifecycle_capabilities:
+          - arbitrary_side_effect
+  - name: unknown-hook-mode
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-mode
+      kind: experiment
+      experiment_id: exp-bad-mode
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        hook_mode: deny
+  - name: unknown-observability-signal
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-bad-signal
+      kind: experiment
+      experiment_id: exp-bad-signal
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: antigravity-cli
+        observability_signals:
+          - signal.nonexistent
+  - name: mismatched-root-env-override
+    expected_code: schema/invalid-harness-root-env-override
+    witness:
+      witness_id: w-mismatched-env
+      kind: experiment
+      experiment_id: exp-mismatched-env
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        root_env_override: CODEX_HOME
+  - name: undeclared-root-env-override-on-antigravity
+    expected_code: schema/invalid-harness-root-env-override
+    witness:
+      witness_id: w-agy-env
+      kind: experiment
+      experiment_id: exp-agy-env
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: antigravity-cli
+        root_env_override: ANTIGRAVITY_HOME
+  - name: extra-closed-map-key
+    expected_code: schema/invalid
+    witness:
+      witness_id: w-extra-key
+      kind: experiment
+      experiment_id: exp-extra-key
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: claude-code
+        extra_field: true

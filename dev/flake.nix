@@ -15,6 +15,15 @@
 
     dev-systems.url = "github:nix-systems/default";
 
+    agent-harness-specs = {
+      url = "github:nhooey/agent-harness-specs";
+      inputs = {
+        flake-parts.follows = "dev-flake-parts";
+        nixpkgs.follows = "dev-nixpkgs";
+        systems.follows = "dev-systems";
+      };
+    };
+
     declarative-plans = {
       url = "github:nhooey/declarative-plans";
       inputs = {

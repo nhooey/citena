@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repository": "nhooey/agent-harness-specs",
+    "artifact": "dist/registry.json",
+    "rev": "3288906e941e4c17198c194c347470f0f655d008"
+  },
+  "harnesses": [
+    "antigravity-cli",
+    "claude-code",
+    "codex",
+    "grok-build",
+    "opencode"
+  ],
+  "discovery": {
+    "artifact_classes": [
+      "artifact.commands",
+      "artifact.hooks",
+      "artifact.mcp_servers",
+      "artifact.plugins_registry",
+      "artifact.rules",
+      "artifact.settings",
+      "artifact.skills",
+      "artifact.subagents"
+    ],
+    "scopes": [
+      "scope.builtin",
+      "scope.org",
+      "scope.personal",
+      "scope.plugin",
+      "scope.project",
+      "scope.project_local"
+    ],
+    "root_env_overrides": {
+      "CLAUDE_CONFIG_DIR": {
+        "harness": "claude-code",
+        "replaces": "$HOME/.claude"
+      },
+      "CODEX_HOME": {
+        "harness": "codex",
+        "replaces": "$HOME/.codex"
+      },
+      "GROK_HOME": {
+        "harness": "grok-build",
+        "replaces": "$HOME/.grok"
+      },
+      "OPENCODE_CONFIG_DIR": {
+        "harness": "opencode",
+        "replaces": "$XDG_CONFIG_HOME/opencode"
+      }
+    }
+  },
+  "lifecycle": {
+    "events": [
+      "compaction.after",
+      "compaction.before",
+      "model.after_call",
+      "model.after_switch",
+      "model.before_call",
+      "model.before_switch",
+      "model.messages_transform",
+      "model.system_transform",
+      "model.tool_definition_transform",
+      "permission.before_ask",
+      "permission.denied",
+      "permission.elicitation_after",
+      "permission.elicitation_before",
+      "prompt.after_command_execute",
+      "prompt.before_command_expand",
+      "prompt.before_submit",
+      "session.config_changed",
+      "session.cwd_changed",
+      "session.directory_added",
+      "session.end",
+      "session.file_changed",
+      "session.instructions_loaded",
+      "session.setup",
+      "session.shell_env",
+      "session.start",
+      "session.worktree_created",
+      "session.worktree_removed",
+      "subagent.start",
+      "subagent.stop",
+      "subagent.teammate_idle",
+      "task.completed",
+      "task.created",
+      "tool.after_batch",
+      "tool.after_execute",
+      "tool.after_failure",
+      "tool.before_execute",
+      "tool.before_skill_shell",
+      "turn.before_stop",
+      "turn.error",
+      "turn.idle",
+      "turn.interrupt",
+      "turn.notification"
+    ],
+    "capabilities": [
+      "ask_user",
+      "block",
+      "defer",
+      "force_ask",
+      "inject_context",
+      "mutate_input",
+      "mutate_output_blind",
+      "mutate_output_rmw",
+      "observe",
+      "veto_stop"
+    ],
+    "hook_modes": [
+      "off",
+      "remind",
+      "block"
+    ]
+  },
+  "observability": {
+    "signals": [
+      "signal.compaction",
+      "signal.cost_tokens",
+      "signal.instructions_loaded",
+      "signal.skill_activated",
+      "signal.tool_details"
+    ]
+  },
+  "harness_metadata": {
+    "antigravity-cli": {
+      "display_name": "Antigravity CLI",
+      "vendor": "Google",
+      "domains": [
+        "discovery",
+        "lifecycle",
+        "observability",
+        "permissions-sandbox",
+        "plugins",
+        "tools"
+      ]
+    },
+    "claude-code": {
+      "display_name": "Claude Code",
+      "vendor": "Anthropic",
+      "domains": [
+        "discovery",
+        "lifecycle",
+        "observability",
+        "permissions-sandbox",
+        "plugins",
+        "tools"
+      ]
+    },
+    "codex": {
+      "display_name": "OpenAI Codex CLI",
+      "vendor": "OpenAI",
+      "domains": [
+        "discovery",
+        "lifecycle",
+        "observability",
+        "permissions-sandbox",
+        "plugins",
+        "tools"
+      ]
+    },
+    "grok-build": {
+      "display_name": "Grok Build",
+      "vendor": "xAI",
+      "domains": [
+        "discovery",
+        "lifecycle",
+        "observability",
+        "permissions-sandbox",
+        "plugins",
+        "tools"
+      ]
+    },
+    "opencode": {
+      "display_name": "OpenCode",
+      "vendor": "Anomaly",
+      "domains": [
+        "discovery",
+        "lifecycle",
+        "observability",
+        "permissions-sandbox",
+        "plugins",
+        "tools"
+      ]
+    }
+  }
+}

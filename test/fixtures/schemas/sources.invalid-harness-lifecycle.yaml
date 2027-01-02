@@ -1,0 +1,14 @@
+schema_version: 1
+sources:
+  src-bad-harness-lifecycle:
+    witness:
+      witness_id: w-bad-harness-lifecycle
+      kind: experiment
+      experiment_id: exp-bad-harness-2
+      observed_at: "2026-04-01T12:00:00Z"
+      harness:
+        id: codex
+        discovery_scopes:
+          - scope.nonexistent
+        lifecycle_events:
+          - tool.nonexistent_event

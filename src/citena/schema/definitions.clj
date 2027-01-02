@@ -2,6 +2,7 @@
   "Authoritative closed Malli schema definitions and programmatic IR node
   extension helpers backing `citena.schema`."
   (:require
+   [citena.schema.harness-specs :as harness-specs]
    [citena.schema.primitives :as prim]))
 
 (def ^:private policy-entries
@@ -123,7 +124,7 @@
                 [:observed_at [:ref :citena/Iso8601]]
                 [:command {:optional true} [:vector {:min 1} prim/non-empty-string]]
                 [:protocol {:optional true} prim/non-empty-string]
-                [:harness {:optional true} prim/non-empty-string]
+                [:harness {:optional true} [:ref :citena/HarnessRef]]
                 [:model {:optional true} prim/non-empty-string]
                 [:artifact_hashes {:optional true} [:map-of prim/non-empty-string [:ref :citena/Sha256]]]
                 [:details {:optional true} [:map]]
@@ -319,6 +320,31 @@
     :citena/Sha256 prim/sha256-digest
     :citena/VcsRev prim/vcs-rev
     :citena/Iso8601 prim/iso8601-string
+    :citena/HarnessId (into [:enum] harness-specs/canonical-harness-ids)
+    :citena/HarnessDiscoveryArtifactClass (into [:enum] harness-specs/canonical-discovery-artifact-classes)
+    :citena/HarnessDiscoveryScope (into [:enum] harness-specs/canonical-discovery-scopes)
+    :citena/HarnessLifecycleEvent (into [:enum] harness-specs/canonical-lifecycle-events)
+    :citena/HarnessLifecycleCapability (into [:enum] harness-specs/canonical-lifecycle-capabilities)
+    :citena/HarnessHookMode (into [:enum] harness-specs/canonical-hook-modes)
+    :citena/HarnessObservabilitySignal (into [:enum] harness-specs/canonical-observability-signals)
+
+    :citena/HarnessMetadata
+    [:map {:closed true}
+     [:id [:ref :citena/HarnessId]]
+     [:version {:optional true} prim/non-empty-string]
+     [:discovery_scopes {:optional true} [:vector {:min 1} [:ref :citena/HarnessDiscoveryScope]]]
+     [:discovery_artifacts {:optional true} [:vector {:min 1} [:ref :citena/HarnessDiscoveryArtifactClass]]]
+     [:root_env_override {:optional true} prim/non-empty-string]
+     [:lifecycle_events {:optional true} [:vector {:min 1} [:ref :citena/HarnessLifecycleEvent]]]
+     [:lifecycle_capabilities {:optional true} [:vector {:min 1} [:ref :citena/HarnessLifecycleCapability]]]
+     [:hook_mode {:optional true} [:ref :citena/HarnessHookMode]]
+     [:observability_signals {:optional true} [:vector {:min 1} [:ref :citena/HarnessObservabilitySignal]]]]
+
+    :citena/HarnessRef
+    [:or
+     [:ref :citena/HarnessId]
+     [:ref :citena/HarnessMetadata]]
+
     :citena/NormalizerId prim/normalizer-id-schema
     :citena/MediaType prim/media-type-schema
     :citena/NormalizerEnvelopeKind (prim/keyword-enum prim/normalizer-envelope-kind-values)

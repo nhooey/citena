@@ -204,6 +204,17 @@
           pkg = self.packages.${system}.citena-jvm;
         };
 
+        harness-specs = pkgs.runCommand "citena-harness-specs-check" {
+          agentHarnessSpecsRev = inputs.agent-harness-specs.rev;
+          projectJq = ../tools/project-harness-specs.jq;
+          registryJson = inputs.agent-harness-specs.lib.registryJsonPath;
+          shippedHarnessSpecs = ../resources/citena/harness-specs.json;
+          nativeBuildInputs = [
+            pkgs.diffutils
+            pkgs.jq
+          ];
+        } (builtins.readFile ../tools/check-harness-specs);
+
         normalizer-conformance = pkgs.runCommand "citena-normalizer-conformance" {
           inherit depsCache;
           CITENA_NORMALIZER_RS_TRAFILATURA = "${

@@ -5,6 +5,7 @@
    [citena.html :as html]
    [citena.path :as path]
    [citena.result :as result]
+   [citena.schema.harness-specs :as harness-specs]
    [clojure.string :as string]))
 
 (def untrusted-normalizer-top-keys
@@ -279,9 +280,24 @@
 
       nil)))
 
+(defn- check-harness-metadata
+  [path harness]
+  (if (and (map? harness) (contains? harness :root_env_override))
+    (let [hid (:id harness)
+          env-var (:root_env_override harness)]
+      (if (harness-specs/valid-root-env-override? hid env-var)
+        []
+        [(result/error :schema/invalid-harness-root-env-override
+                       (str "root_env_override " (pr-str env-var)
+                            " is not a canonical discovery override for harness " (pr-str hid))
+                       (conj path :root_env_override))]))
+    []))
+
 (defn- check-witness
   [path w]
   (vec (concat (check-witness-identity path w)
+               (when (and (map? w) (= :experiment (:kind w)) (contains? w :harness))
+                 (check-harness-metadata (conj path :harness) (:harness w)))
                (when (and (map? w) (contains? w :attestation))
                  (check-attestation (conj path :attestation) (:attestation w))))))
 
@@ -516,6 +532,9 @@
 
     (:citena/CiSignedAttestation :citena/Attestation)
     (check-attestation [] value)
+
+    (:citena/HarnessMetadata :citena/HarnessRef)
+    (check-harness-metadata [] value)
 
     (:citena/DiscussionWitness :citena/ChangeRequestWitness
                                :citena/LocalCliWitness :citena/CiRunWitness

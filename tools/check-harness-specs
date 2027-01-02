@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+expected="${TMPDIR}/expected-harness-specs.json"
+jq -f "${projectJq}" --arg rev "${agentHarnessSpecsRev}" "${registryJson}" > "${expected}"
+
+if ! diff -u "${shippedHarnessSpecs}" "${expected}"; then
+  printf 'resources/citena/harness-specs.json is out of sync with pinned agent-harness-specs (%s)\n' "${agentHarnessSpecsRev}" >&2
+  exit 1
+fi
+
+touch "${out}"
